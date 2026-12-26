@@ -3,7 +3,7 @@ description: Tell us what does not work
 labels: [bug]
 body:
   - type: textarea
-    attributes: {label: What happened, description: What did you do, what did you expect, what came instead?}
+    attributes: {label: What happened, description: "What did you do, what did you expect, what came instead?"}
     validations: {required: true}
   - type: input
     attributes: {label: Windows version, placeholder: "Windows 11 24H2"}
@@ -14,4 +14,4 @@ body:
   - type: dropdown
     attributes: {label: Administrator rights allowed, options: ["Yes", "No"]}
   - type: textarea
-    attributes: {label: Pictures, description: Look first whether they show private names, servers or folders.}
+    attributes: {label: Pictures, description: "Look first whether they show private names, servers or folders."}

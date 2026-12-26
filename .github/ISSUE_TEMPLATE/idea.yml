@@ -3,7 +3,7 @@ description: Something PcPiper should do
 labels: [enhancement]
 body:
   - type: textarea
-    attributes: {label: What do you want to do, description: The task, not only the button.}
+    attributes: {label: What do you want to do, description: "The task, not only the button."}
     validations: {required: true}
   - type: textarea
     attributes: {label: How could it look}
