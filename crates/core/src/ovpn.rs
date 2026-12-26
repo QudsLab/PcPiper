@@ -1,0 +1,116 @@
+//! OpenVPN for chosen apps. The free program of openvpn.net makes the tunnel; it has to be installed by the person.
+//! Nothing is sent into it by itself: Windows only gets a way out that it never prefers, and the relay begins its
+//! connections at our address inside the tunnel.
+use crate::{model::Tunneled, win, Res};
+use std::{io::{BufRead, BufReader}, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::{Arc, Mutex}};
+
+/// Only these lines are taken over. Others can start programs, load files, or send everything through the tunnel.
+const KEYS: &[&str] = &["remote", "remote-random", "proto", "port", "resolv-retry", "nobind", "float", "cipher", "data-ciphers", "data-ciphers-fallback", "ncp-ciphers", "auth", "tls-version-min", "tls-version-max", "tls-cipher", "tls-ciphersuites", "remote-cert-tls", "remote-cert-eku", "verify-x509-name", "compress", "comp-lzo", "key-direction", "reneg-sec", "tun-mtu", "mssfix", "fragment", "keepalive", "ping", "ping-restart", "ping-exit", "connect-retry", "connect-timeout", "server-poll-timeout", "explicit-exit-notify", "sndbuf", "rcvbuf"];
+const BLOCKS: &[&str] = &["ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "extra-certs"];
+
+/// Checks an OpenVPN file and keeps what a tunnel needs. Returns it with the server, and whether it wants a name and password.
+pub fn clean(text: &str) -> Result<(String, String, bool), String> {
+    let (mut out, mut inside, mut server, mut login, mut ca) = (String::from("client\ndev tun\n"), None::<&str>, String::new(), false, false);
+    for line in text.trim_start_matches('\u{feff}').lines() {
+        let line = line.trim();
+        if let Some(b) = inside {
+            if line.chars().any(char::is_control) { return Err("This file has characters that do not belong in it.".into()); }
+            if line == format!("</{b}>") { inside = None; } else if line.starts_with('<') { return Err(format!("The part <{b}> does not end.")); }
+            out += &format!("{line}\n");
+            continue;
+        }
+        if line.is_empty() || line.starts_with(['#', ';']) { continue; }
+        if let Some(b) = line.strip_prefix('<').and_then(|l| l.strip_suffix('>')) {
+            let Some(b) = BLOCKS.iter().find(|k| **k == b) else { return Err(format!("<{b}> can not be used here.")) };
+            ca |= *b == "ca";
+            inside = Some(b);
+            out += &format!("<{b}>\n");
+            continue;
+        }
+        if line.chars().any(|c| c.is_control() && c != '\t') { return Err("This file has characters that do not belong in it.".into()); }
+        let (key, value) = line.split_once(char::is_whitespace).map_or((line, ""), |(k, v)| (k, v.trim()));
+        if key == "auth-user-pass" { login = true; continue; }
+        if BLOCKS.contains(&key) && value != "[inline]" { return Err(format!("This file needs a second one ({value}). Ask your provider for a file with everything in it.")); }
+        if key == "dev" && value.starts_with("tap") { return Err("Only tunnels of the kind \"tun\" can be used for single apps.".into()); }
+        if !KEYS.contains(&key) { continue; }
+        if key == "remote" && server.is_empty() { server = value.split_whitespace().next().unwrap_or("").into(); }
+        out += &format!("{key} {value}\n");
+    }
+    if inside.is_some() || server.is_empty() || !ca { return Err("This is not a complete OpenVPN file.".into()); }
+    Ok((out, server, login))
+}
+
+/// Only Program Files, where no ordinary program can put another one in its place.
+pub fn program() -> Option<PathBuf> { Some(win::program_files()?.join("OpenVPN").join("bin").join("openvpn.exe")).filter(|p| p.is_file()) }
+
+/// How far a line of the log says it is.
+fn heard(line: &str, t: &mut Tunneled) {
+    const STEPS: [(&str, u8, &str); 5] = [("link remote", 20, "Asking the server"), ("TLS: Initial packet", 40, "The server answered"), ("Peer Connection Initiated", 60, "Checked who the server is"), ("PUSH_REPLY", 80, "Got an address"), ("Initialization Sequence Completed", 100, "")];
+    if let Some(ip) = line.split_once("PUSH_REPLY").and_then(|r| r.1.split_once("ifconfig ")).and_then(|r| r.1.split([' ', ',', '\'']).next()) { t.ip = ip.into(); }
+    if let Some(s) = STEPS.iter().rev().find(|s| line.contains(s.0)) { (t.percent, t.says) = (s.1, s.2.into()); }
+    if line.contains("AUTH_FAILED") { t.error = "The server did not accept the name or password.".into(); }
+    else if line.contains("Access is denied") || line.contains("requires elevation") { t.error = "Windows only lets an administrator start a tunnel.".into(); }
+    else if line.contains("Exiting due to fatal error") && t.error.is_empty() { t.error = format!("OpenVPN stopped: {}", t.says); }
+    else if t.percent < 100 && (line.contains("ERROR") || line.contains("Cannot") || line.contains("Options error")) { t.says = line.chars().take(200).collect(); }
+}
+
+pub struct Ovpn { child: Child, files: [PathBuf; 2], at: Arc<Mutex<Tunneled>> }
+impl Ovpn {
+    pub fn start(dir: &Path, id: &str, text: &str, user: &str, password: &str) -> Res<Ovpn> {
+        let exe = program().ok_or("OpenVPN Community is not here yet. OpenVPN Connect can not be used by others.")?;
+        let (config, _, login) = clean(text)?;
+        let files = [dir.join(format!("{id}.ovpn")), dir.join(format!("{id}.login"))];
+        let mut c = Command::new(exe);
+        std::fs::write(&files[0], config)?;
+        c.arg("--config").arg(&files[0]).args(["--route-nopull", "--route", "0.0.0.0", "0.0.0.0", "vpn_gateway", "9000", "--script-security", "1", "--auth-nocache", "--auth-retry", "none", "--suppress-timestamps", "--verb", "3"]);
+        if login { std::fs::write(&files[1], format!("{}\n{}\n", user.replace(['\r', '\n'], ""), password.replace(['\r', '\n'], "")))?; c.arg("--auth-user-pass").arg(&files[1]); }
+        use std::os::windows::process::CommandExt;
+        const NO_WINDOW: u32 = 0x0800_0000;
+        let at = Arc::new(Mutex::new(Tunneled { id: id.into(), says: "Starting".into(), ..Default::default() }));
+        let child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(NO_WINDOW).spawn();
+        let mut child = match child { Ok(c) => c, Err(e) => { for f in &files { let _ = std::fs::remove_file(f); } return Err(e.into()); } };
+        let (w, gone, out) = (at.clone(), files.clone(), child.stdout.take().unwrap());
+        std::thread::spawn(move || {
+            for l in BufReader::new(out).split(b'\n').map_while(Result::ok) {
+                let mut w = w.lock().unwrap_or_else(|e| e.into_inner());
+                heard(&String::from_utf8_lossy(&l), &mut w);
+                // It has read the keys by now; they do not stay on the disk.
+                if w.percent >= 20 { for f in &gone { let _ = std::fs::remove_file(f); } }
+            }
+        });
+        Ok(Ovpn { child, files, at })
+    }
+    pub fn state(&mut self) -> Tunneled {
+        let mut s = self.at.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if !matches!(self.child.try_wait(), Ok(None)) { s.percent = 0; s.ip.clear(); if s.error.is_empty() { s.error = format!("OpenVPN stopped: {}", s.says); } }
+        if s.percent < 100 { s.ip.clear(); }
+        s
+    }
+}
+impl Drop for Ovpn { fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); for f in &self.files { let _ = std::fs::remove_file(f); } } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn keeps_only_what_a_tunnel_needs() {
+        let file = "# mine\nclient\ndev tun\nremote vpn.x.org 1194 udp\nup C:\\evil.bat\nplugin x.dll\nredirect-gateway def1\nauth-user-pass\ncipher AES-256-GCM\n<ca>\n-----BEGIN\nabc\n</ca>\n";
+        let (t, server, login) = clean(file).unwrap();
+        assert_eq!((server.as_str(), login), ("vpn.x.org", true));
+        assert!(t.contains("cipher AES-256-GCM\n<ca>\n-----BEGIN\nabc\n</ca>\n") && !["evil", "plugin", "redirect", "auth-user"].iter().any(|b| t.contains(b)), "{t}");
+        assert!(clean("remote x 1\nca ca.crt\n").unwrap_err().contains("ca.crt"));
+        assert!(clean("remote x 1\n<up>\nx\n</up>\n").is_err() && clean("hello").is_err() && clean("remote x\n<ca>\nx").is_err() && clean("remote x\n<ca>\n<connection>\n</ca>").is_err());
+    }
+    #[test]
+    fn follows_the_log() {
+        let mut t = Tunneled::default();
+        heard("UDPv4 link remote: [AF_INET]1.2.3.4:1194", &mut t);
+        assert_eq!(t.percent, 20);
+        heard("PUSH: Received control message: 'PUSH_REPLY,route-gateway 10.8.0.1,ifconfig 10.8.0.6 255.255.255.0,peer-id 1'", &mut t);
+        assert_eq!((t.percent, t.ip.as_str()), (80, "10.8.0.6"));
+        heard("Initialization Sequence Completed", &mut t);
+        assert_eq!((t.percent, t.error.as_str()), (100, ""));
+        heard("AUTH: Received control message: AUTH_FAILED", &mut t);
+        assert!(!t.error.is_empty());
+    }
+}

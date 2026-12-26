@@ -1,0 +1,50 @@
+//! Which country an address belongs to, from a table inside the program. Nothing is asked over the network.
+//!
+//! `geo.bin` is made by `tools/geo.mjs`: "WITG", the number of countries, their two letters, the number of
+//! IPv4 and IPv6 ranges, then the starts (4 and 8 bytes) and the country of each range (1 byte).
+use std::net::IpAddr;
+
+static DATA: &[u8] = include_bytes!("geo.bin");
+struct Table { names: &'static [u8], four: &'static [u8], four_of: &'static [u8], six: &'static [u8], six_of: &'static [u8] }
+fn table() -> Table {
+    let n = |o: usize| u32::from_le_bytes(DATA[o..o + 4].try_into().unwrap()) as usize;
+    let (c, a, b) = (n(4), n(8), n(12));
+    let (names, rest) = DATA[16..].split_at(c * 2);
+    let (four, rest) = rest.split_at(a * 4);
+    let (four_of, rest) = rest.split_at(a);
+    let (six, six_of) = rest.split_at(b * 8);
+    Table { names, four, four_of, six, six_of }
+}
+
+/// Two letters, "LAN" for the own network, or empty when nobody knows.
+pub fn country(ip: IpAddr) -> &'static str {
+    let near = match ip {
+        IpAddr::V4(a) => a.is_private() || a.is_link_local() || a.is_loopback() || a.is_multicast() || a.is_broadcast(),
+        IpAddr::V6(a) => a.is_loopback() || a.is_multicast() || a.segments()[0] & 0xfe00 == 0xfc00 || a.segments()[0] & 0xffc0 == 0xfe80,
+    };
+    if near { return "LAN"; }
+    if ip.is_unspecified() { return ""; }
+    let t = table();
+    let which = match ip {
+        IpAddr::V4(a) => last(t.four_of.len(), |i| u32::from_le_bytes(t.four[i * 4..i * 4 + 4].try_into().unwrap()) <= u32::from(a)).map(|i| t.four_of[i]),
+        IpAddr::V6(a) => { let top = (u128::from(a) >> 64) as u64; last(t.six_of.len(), |i| u64::from_le_bytes(t.six[i * 8..i * 8 + 8].try_into().unwrap()) <= top).map(|i| t.six_of[i]) }
+    };
+    match which { Some(i) if i > 0 => { let o = (i as usize - 1) * 2; std::str::from_utf8(&t.names[o..o + 2]).unwrap_or("") } _ => "" }
+}
+/// The last of `n` sorted entries that fits.
+fn last(n: usize, fits: impl Fn(usize) -> bool) -> Option<usize> {
+    let (mut lo, mut hi) = (0, n);
+    while lo < hi { let m = (lo + hi) / 2; if fits(m) { lo = m + 1 } else { hi = m } }
+    lo.checked_sub(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn knows_countries() {
+        let c = |s: &str| country(s.parse().unwrap());
+        assert_eq!((c("192.168.1.1"), c("fe80::1"), c("127.0.0.1"), c("0.0.0.0")), ("LAN", "LAN", "LAN", ""));
+        assert_eq!((c("8.8.8.8"), c("193.0.6.139"), c("2001:4860:4860::8888"), c("202.4.96.1")), ("US", "NL", "US", "BD"));
+    }
+}

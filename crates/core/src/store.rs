@@ -1,0 +1,379 @@
+//! One SQLite file with everything: what each app used, who it talked to, events and settings.
+//! The whole computer is kept twice a second for two days, each app by the minute for two days and by ten
+//! minutes for three months, the network log by the
+//! minute for a week and by the hour for three months.
+//!
+//! Rows hold sums, not averages (percent x seconds, bytes), so two parts of the same minute, for example
+//! around a restart, can simply be added.
+use crate::{model::*, Res};
+use rusqlite::{params, Connection};
+use std::{collections::HashMap, path::Path};
+
+pub const FINE: i64 = 60;
+pub const COARSE: i64 = 600;
+const KEEP_FINE: i64 = 2 * 86400;
+const KEEP_COARSE: i64 = 90 * 86400;
+/// Every sample, two a second, is kept this long.
+const KEEP_EACH: i64 = 2 * 86400;
+pub const HOUR: i64 = 3600;
+const KEEP_TALK_FINE: i64 = 7 * 86400;
+const EACH: usize = 32;
+const MAX_SETTINGS: i64 = 200;
+const MAX_POINTS: i64 = 360;
+/// Points of a small chart.
+pub const WAVE: i64 = 40;
+/// A program that talks to thousands of others (file sharing) would fill the disk.
+const SERVERS_PER_APP: usize = 200;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sum { pub cpu: f64, pub ram: f64, pub gpu: f64, pub read: f64, pub write: f64, pub rx: f64, pub tx: f64 }
+impl Sum {
+    pub fn add(&mut self, o: &Sum) { self.cpu += o.cpu; self.ram += o.ram; self.gpu += o.gpu; self.read += o.read; self.write += o.write; self.rx += o.rx; self.tx += o.tx; }
+}
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct AppId { pub key: String, pub title: String, pub path: String, pub publisher: String, pub version: String }
+
+#[derive(Clone, Debug, Default)]
+pub struct Window { pub start: i64, pub secs: f64, pub cpu_max: f64, pub idle: f64, pub host: Sum, pub apps: HashMap<String, Sum> }
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Line { pub app: String, pub remote: String, pub ip: String, pub port: u16, pub udp: bool }
+/// A line of the network log -> received, sent
+pub type Lines = HashMap<Line, (f64, f64)>;
+
+/// What is remembered about an app between two starts.
+#[derive(Clone, Debug, Default)]
+pub struct Known { pub stamp: String, pub first_net: Option<i64>, pub ports: Vec<u16> }
+
+pub struct Store { db: Connection, ids: HashMap<String, i64> }
+impl Store {
+    pub fn open(file: &Path) -> Res<Store> { Store::with(Connection::open(file)?) }
+    fn with(db: Connection) -> Res<Store> {
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;
+            CREATE TABLE IF NOT EXISTS app(id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE, title TEXT NOT NULL, path TEXT NOT NULL, publisher TEXT NOT NULL DEFAULT '', version TEXT NOT NULL DEFAULT '', stamp TEXT NOT NULL DEFAULT '', first_net INTEGER, ports TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS host_use(step INTEGER, ts INTEGER, secs REAL, cpu_max REAL, cpu REAL, ram REAL, gpu REAL, read REAL, write REAL, rx REAL, tx REAL, idle REAL, PRIMARY KEY(step, ts)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS each(ts INTEGER PRIMARY KEY, data BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS app_use(step INTEGER, ts INTEGER, app INTEGER, cpu REAL, ram REAL, gpu REAL, read REAL, write REAL, rx REAL, tx REAL, PRIMARY KEY(step, ts, app)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS talk(step INTEGER, ts INTEGER, app INTEGER, remote TEXT, ip TEXT, port INTEGER, udp INTEGER, first INTEGER, last INTEGER, rx REAL, tx REAL, PRIMARY KEY(step, ts, app, remote, ip, port, udp)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT NOT NULL, app INTEGER NOT NULL, detail TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS blocked(app INTEGER PRIMARY KEY, since INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, last INTEGER, remote TEXT NOT NULL DEFAULT '');
+            CREATE TABLE IF NOT EXISTS device(mac TEXT PRIMARY KEY, ip TEXT NOT NULL, name TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS secret(key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;")?;
+        Ok(Store { db, ids: HashMap::new() })
+    }
+
+    pub fn write_use(&mut self, step: i64, w: &Window, who: &HashMap<String, AppId>) -> Res<()> {
+        let tx = self.db.transaction()?;
+        {
+            let h = &w.host;
+            tx.prepare_cached("INSERT INTO host_use VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT DO UPDATE SET secs = secs + excluded.secs, idle = idle + excluded.idle, cpu_max = MAX(cpu_max, excluded.cpu_max),
+                cpu = cpu + excluded.cpu, ram = ram + excluded.ram, gpu = gpu + excluded.gpu, read = read + excluded.read, write = write + excluded.write, rx = rx + excluded.rx, tx = tx + excluded.tx")?
+                .execute(params![step, w.start, w.secs, w.cpu_max, h.cpu, h.ram, h.gpu, h.read, h.write, h.rx, h.tx, w.idle])?;
+            let mut put = tx.prepare_cached("INSERT INTO app_use VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT DO UPDATE SET cpu = cpu + excluded.cpu, ram = ram + excluded.ram,
+                gpu = gpu + excluded.gpu, read = read + excluded.read, write = write + excluded.write, rx = rx + excluded.rx, tx = tx + excluded.tx")?;
+            for (key, s) in &w.apps {
+                // Small and idle: not worth a row.
+                if s.cpu < 0.05 * w.secs && s.gpu < 0.05 * w.secs && s.ram < 50e6 * w.secs && s.read + s.write < 65536.0 && s.rx + s.tx < 1.0 { continue; }
+                put.execute(params![step, w.start, id(&tx, &mut self.ids, key, who)?, s.cpu, s.ram, s.gpu, s.read, s.write, s.rx, s.tx])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Samples of about a minute in one row: 32 bytes each.
+    pub fn write_each(&self, l: &[Point]) -> Res<()> {
+        let Some(first) = l.first().map(|p| (p.ts * 1000.0) as i64) else { return Ok(()) };
+        let mut b = Vec::with_capacity(l.len() * EACH);
+        for p in l { let ms = (p.ts * 1000.0) as i64 - first; b.extend((ms as u32 | (p.idle as u32) << 31).to_le_bytes()); for v in [p.cpu, p.ram, p.gpu, p.read, p.write, p.rx, p.tx] { b.extend((v as f32).to_le_bytes()); } }
+        self.db.prepare_cached("INSERT OR REPLACE INTO each VALUES(?1, ?2)")?.execute(params![first, b])?;
+        Ok(())
+    }
+    pub fn each(&self, from: f64, to: f64) -> Res<Vec<Point>> {
+        let mut out = vec![];
+        let mut q = self.db.prepare_cached("SELECT ts, data FROM each WHERE ts > ?1 AND ts <= ?2 ORDER BY ts")?;
+        let mut rows = q.query(params![(from * 1000.0) as i64 - 180_000, (to * 1000.0) as i64])?;
+        while let Some(r) = rows.next()? {
+            let (first, data): (i64, Vec<u8>) = (r.get(0)?, r.get(1)?);
+            for s in data.chunks_exact(EACH) {
+                let n = |i: usize| [s[i * 4], s[i * 4 + 1], s[i * 4 + 2], s[i * 4 + 3]];
+                let (at, f) = (u32::from_le_bytes(n(0)), |i| f32::from_le_bytes(n(i)) as f64);
+                let ts = (first + (at & 0x7fff_ffff) as i64) as f64 / 1000.0;
+                if ts >= from && ts <= to { out.push(Point { ts, cpu: f(1), cpu_max: f(1), ram: f(2), gpu: f(3), read: f(4), write: f(5), rx: f(6), tx: f(7), idle: at >> 31 == 1 }); }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn write_talk(&mut self, now: i64, all: &Lines, who: &HashMap<String, AppId>) -> Res<()> {
+        let mut by_app: HashMap<&str, Vec<_>> = HashMap::new();
+        for (k, v) in all { by_app.entry(&k.app).or_default().push((k, v)); }
+        let tx = self.db.transaction()?;
+        for step in [FINE, HOUR] {
+            let ts = now / step * step;
+            let mut known = tx.prepare_cached("SELECT COUNT(*) FROM talk WHERE step = ?1 AND ts = ?2 AND app = ?3")?;
+            let mut add = tx.prepare_cached("UPDATE talk SET last = ?8, rx = rx + ?9, tx = tx + ?10 WHERE step = ?1 AND ts = ?2 AND app = ?3 AND remote = ?4 AND ip = ?5 AND port = ?6 AND udp = ?7")?;
+            let mut new = tx.prepare_cached("INSERT INTO talk VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9, ?10) ON CONFLICT DO UPDATE SET last = excluded.last, rx = rx + excluded.rx, tx = tx + excluded.tx")?;
+            for (app, list) in &mut by_app {
+                let id = id(&tx, &mut self.ids, app, who)?;
+                let mut n: usize = known.query_row(params![step, ts, id], |r| r.get::<_, i64>(0))? as usize;
+                list.sort_by(|a, b| (b.1 .0 + b.1 .1).total_cmp(&(a.1 .0 + a.1 .1)));
+                for (l, (rx, sent)) in list {
+                    if add.execute(params![step, ts, id, l.remote, l.ip, l.port, l.udp, now, rx, sent])? > 0 { continue; }
+                    if n < SERVERS_PER_APP { new.execute(params![step, ts, id, l.remote, l.ip, l.port, l.udp, now, rx, sent])?; n += 1; }
+                    else { new.execute(params![step, ts, id, "others", "", 0, l.udp, now, rx, sent])?; }
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// What was remembered about the apps. Empty for a new file.
+    pub fn known(&self) -> Res<HashMap<String, Known>> {
+        let out = self.db.prepare("SELECT key, stamp, first_net, ports FROM app")?.query_map([], |r| Ok((r.get(0)?, Known { stamp: r.get(1)?, first_net: r.get(2)?, ports: r.get::<_, String>(3)?.split(',').filter_map(|p| p.parse().ok()).collect() })))?.collect::<Result<_, _>>()?;
+        Ok(out)
+    }
+    pub fn remember(&mut self, a: &AppId, k: &Known) -> Res<()> {
+        let id = id(&self.db, &mut self.ids, &a.key, &HashMap::from([(a.key.clone(), a.clone())]))?;
+        self.db.execute("UPDATE app SET title = ?2, path = ?3, publisher = ?4, version = ?5, stamp = ?6, first_net = ?7, ports = ?8 WHERE id = ?1", params![id, a.title, a.path, a.publisher, a.version, k.stamp, k.first_net, k.ports.iter().map(u16::to_string).collect::<Vec<_>>().join(",")])?;
+        Ok(())
+    }
+    pub fn event(&mut self, ts: i64, kind: &EventKind, a: &AppId, detail: &str) -> Res<()> {
+        let id = id(&self.db, &mut self.ids, &a.key, &HashMap::from([(a.key.clone(), a.clone())]))?;
+        self.db.execute("INSERT INTO event(ts, kind, app, detail) VALUES(?1, ?2, ?3, ?4)", params![ts, serde_json::to_string(kind)?, id, detail])?;
+        Ok(())
+    }
+    pub fn events(&self, limit: u32) -> Res<Vec<Event>> {
+        let rows = self.db.prepare_cached("SELECT e.id, ts, kind, key, title, path, detail FROM event e JOIN app a ON a.id = e.app ORDER BY e.id DESC LIMIT ?1")?
+            .query_map([limit.min(1000)], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?.collect::<Result<Vec<_>, _>>()?;
+        Ok(rows.into_iter().filter_map(|(id, ts, kind, app, title, path, detail)| Some(Event { id, ts, kind: serde_json::from_str(&kind).ok()?, app, title, path, detail })).collect())
+    }
+    pub fn about(&self, app: &str) -> Res<About> {
+        Ok(self.db.query_row("SELECT key, title, path, publisher, version, first_net FROM app WHERE key = ?1", [app], |r| Ok(About { app: r.get(0)?, title: r.get(1)?, path: r.get(2)?, publisher: r.get(3)?, version: r.get(4)?, first_net: r.get(5)? }))?)
+    }
+    pub fn blocked(&self) -> Res<Vec<BlockedApp>> {
+        let out = self.db.prepare_cached("SELECT key, title, path, since, tries, last, remote FROM blocked b JOIN app a ON a.id = b.app ORDER BY since DESC")?
+            .query_map([], |r| Ok(BlockedApp { app: r.get(0)?, title: r.get(1)?, path: r.get(2)?, since: r.get(3)?, tries: r.get(4)?, last: r.get(5)?, remote: r.get(6)?, error: String::new() }))?.collect::<Result<_, _>>()?;
+        Ok(out)
+    }
+    pub fn block(&self, app: &str, on: bool) -> Res<()> {
+        if on { self.db.execute("INSERT INTO blocked(app, since) SELECT id, ?2 FROM app WHERE key = ?1 ON CONFLICT DO NOTHING", params![app, crate::now()])?; }
+        else { self.db.execute("DELETE FROM blocked WHERE app = (SELECT id FROM app WHERE key = ?1)", [app])?; }
+        Ok(())
+    }
+    pub fn tried(&self, app: &str, ts: i64, times: i64, remote: &str) -> Res<()> {
+        self.db.execute("UPDATE blocked SET tries = tries + ?3, last = ?2, remote = ?4 WHERE app = (SELECT id FROM app WHERE key = ?1)", params![app, ts, times, remote])?;
+        Ok(())
+    }
+
+    /// An empty name keeps the one that is known.
+    pub fn device(&self, mac: &str, ip: &str, name: &str, ts: i64) -> Res<()> {
+        self.db.prepare_cached("INSERT INTO device VALUES(?1, ?2, ?3, ?4, ?4) ON CONFLICT DO UPDATE SET ip = excluded.ip, last = excluded.last, name = CASE excluded.name WHEN '' THEN name ELSE excluded.name END")?.execute(params![mac, ip, name, ts])?;
+        Ok(())
+    }
+    pub fn devices(&self) -> Res<Vec<Device>> {
+        let out = self.db.prepare_cached("SELECT mac, ip, name, first, last FROM device ORDER BY last DESC, ip LIMIT 1000")?.query_map([], |r| Ok(Device { mac: r.get(0)?, ip: r.get(1)?, name: r.get(2)?, first: r.get(3)?, last: r.get(4)?, router: false, new: false }))?.collect::<Result<_, _>>()?;
+        Ok(out)
+    }
+
+    /// Stays in the file as Windows locked it. None: forget it.
+    pub fn keep_secret(&self, key: &str, value: Option<&[u8]>) -> Res<()> {
+        match value {
+            Some(v) => { let v = crate::win::locked(v, true).ok_or("Windows could not lock the keys")?; self.db.execute("INSERT INTO secret VALUES(?1, ?2) ON CONFLICT DO UPDATE SET value = excluded.value", params![key, v])? }
+            None => self.db.execute("DELETE FROM secret WHERE key = ?1", [key])?,
+        };
+        Ok(())
+    }
+    pub fn secret(&self, key: &str) -> Res<Option<Vec<u8>>> {
+        use rusqlite::OptionalExtension;
+        let v: Option<Vec<u8>> = self.db.query_row("SELECT value FROM secret WHERE key = ?1", [key], |r| r.get(0)).optional()?;
+        v.map(|v| crate::win::locked(&v, false).ok_or_else(|| "These keys were locked by another computer. Add the file again.".into())).transpose()
+    }
+
+    /// When this file was made.
+    pub fn born(&self) -> Res<i64> {
+        self.db.execute("INSERT INTO setting VALUES('born', ?1) ON CONFLICT DO NOTHING", [crate::now().to_string()])?;
+        Ok(self.setting("born")?.and_then(|v| v.parse().ok()).unwrap_or(0))
+    }
+    pub fn setting(&self, key: &str) -> Res<Option<String>> {
+        use rusqlite::OptionalExtension;
+        Ok(self.db.query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+    }
+    pub fn set(&self, key: &str, value: &str) -> Res<()> {
+        let n: i64 = self.db.query_row("SELECT COUNT(*) FROM setting WHERE key <> ?1", [key], |r| r.get(0))?;
+        if key.len() > 64 || value.len() > 65536 || n >= MAX_SETTINGS { return Err("this setting is too large".into()); }
+        self.db.execute("INSERT INTO setting VALUES(?1, ?2) ON CONFLICT DO UPDATE SET value = excluded.value", [key, value])?;
+        Ok(())
+    }
+
+    pub fn unset(&self, key: &str) -> Res<()> { self.db.execute("DELETE FROM setting WHERE key = ?1", [key])?; Ok(()) }
+
+    pub fn forget_old(&self, now: i64) -> Res<()> {
+        for t in ["host_use", "app_use"] { for (step, keep) in [(FINE, KEEP_FINE), (COARSE, KEEP_COARSE)] { self.db.execute(&format!("DELETE FROM {t} WHERE step = ?1 AND ts < ?2"), params![step, now - keep])?; } }
+        self.db.execute("DELETE FROM each WHERE ts < ?1", [(now - KEEP_EACH) * 1000])?;
+        for (step, keep) in [(FINE, KEEP_TALK_FINE), (HOUR, KEEP_COARSE)] { self.db.execute("DELETE FROM talk WHERE step = ?1 AND ts < ?2", params![step, now - keep])?; }
+        Ok(())
+    }
+
+    pub fn history(&self, now: i64, secs: i64, app: Option<&str>) -> Res<History> {
+        let step = if secs <= 86400 { FINE } else { COARSE };
+        let every = ((secs / MAX_POINTS).max(step) + step - 1) / step * step;
+        // An app without a row used next to nothing, so the time still counts.
+        let sql = match app {
+            None => "SELECT ts / ?3 * ?3 b, SUM(cpu) / SUM(secs), MAX(cpu_max), SUM(ram) / SUM(secs), SUM(gpu) / SUM(secs), SUM(read) / SUM(secs), SUM(write) / SUM(secs), SUM(rx) / SUM(secs), SUM(tx) / SUM(secs), SUM(idle) > 0.5 * SUM(secs) FROM host_use WHERE step = ?1 AND ts >= ?2 AND ?4 IS NULL GROUP BY b ORDER BY b",
+            Some(_) => "SELECT h.ts / ?3 * ?3 b, TOTAL(a.cpu) / SUM(h.secs), COALESCE(MAX(a.cpu / h.secs), 0), TOTAL(a.ram) / SUM(h.secs), TOTAL(a.gpu) / SUM(h.secs), TOTAL(a.read) / SUM(h.secs), TOTAL(a.write) / SUM(h.secs), TOTAL(a.rx) / SUM(h.secs), TOTAL(a.tx) / SUM(h.secs), SUM(h.idle) > 0.5 * SUM(h.secs)
+                FROM host_use h LEFT JOIN app_use a ON a.step = h.step AND a.ts = h.ts AND a.app = (SELECT id FROM app WHERE key = ?4) WHERE h.step = ?1 AND h.ts >= ?2 GROUP BY b ORDER BY b",
+        };
+        let points = self.db.prepare_cached(sql)?.query_map(params![step, now - secs, every, app], |r| Ok(Point { ts: r.get(0)?, cpu: r.get(1)?, cpu_max: r.get(2)?, ram: r.get(3)?, gpu: r.get(4)?, read: r.get(5)?, write: r.get(6)?, rx: r.get(7)?, tx: r.get(8)?, idle: r.get(9)? }))?.collect::<Result<_, _>>()?;
+        Ok(History { from: now - secs, to: now, step: every, points })
+    }
+
+    /// Who used what between two moments. Whole minutes, or ten of them when it is long ago.
+    pub fn apps(&self, now: i64, from: i64, to: i64) -> Res<Vec<AppUse>> {
+        let step = if to - from <= 86400 && from >= now - KEEP_FINE { FINE } else { COARSE };
+        let from = from / step * step;
+        let time: f64 = self.db.query_row("SELECT TOTAL(secs) FROM host_use WHERE step = ?1 AND ts >= ?2 AND ts <= ?3", params![step, from, to], |r| r.get(0))?;
+        let time = time.max(1.0);
+        let out = self.db.prepare_cached("SELECT p.key, p.title, p.path, SUM(cpu), SUM(ram), SUM(gpu), SUM(read), SUM(write), SUM(rx), SUM(tx) FROM app_use a JOIN app p ON p.id = a.app WHERE step = ?1 AND ts >= ?2 AND ts <= ?3 GROUP BY a.app")?
+            .query_map(params![step, from, to], |r| Ok(AppUse { app: r.get(0)?, title: r.get(1)?, path: r.get(2)?, cpu: r.get::<_, f64>(3)? / time, ram: r.get::<_, f64>(4)? / time, gpu: r.get::<_, f64>(5)? / time, read: r.get::<_, f64>(6)? / time, write: r.get::<_, f64>(7)? / time, rx: r.get::<_, f64>(8)? / time, tx: r.get::<_, f64>(9)? / time }))?.collect::<Result<_, _>>()?;
+        Ok(out)
+    }
+
+    /// Small charts for each app, or for each of its servers.
+    pub fn waves(&self, now: i64, secs: i64, lines: bool, app: Option<&str>) -> Res<HashMap<String, Vec<[f32; 2]>>> {
+        let step = if !lines { if secs <= 86400 { FINE } else { COARSE } } else if secs <= 6 * HOUR { FINE } else { HOUR };
+        let n = (secs / step).clamp(2, WAVE);
+        let (wide, from) = (secs as f64 / n as f64, now - secs);
+        let (key, table) = if lines { ("p.key || char(10) || t.remote", "talk") } else { ("p.key", "app_use") };
+        let mut out: HashMap<String, Vec<[f32; 2]>> = HashMap::new();
+        let mut q = self.db.prepare_cached(&format!("SELECT {key} k, CAST((ts - ?2) / ?3 AS INTEGER) b, SUM(rx), SUM(tx) FROM {table} t JOIN app p ON p.id = t.app WHERE step = ?1 AND ts > ?2 AND rx + tx > 0 AND (?4 IS NULL OR p.key = ?4) GROUP BY k, b LIMIT 40000"))?;
+        let mut rows = q.query(params![step, from, wide, app])?;
+        while let Some(r) = rows.next()? {
+            let i = r.get::<_, i64>(1)?.clamp(0, n - 1) as usize;
+            out.entry(r.get(0)?).or_insert_with(|| vec![[0.0; 2]; n as usize])[i] = [(r.get::<_, f64>(2)? / wide) as f32, (r.get::<_, f64>(3)? / wide) as f32];
+        }
+        Ok(out)
+    }
+
+    pub fn talks(&self, now: i64, from: i64, to: i64, app: Option<&str>) -> Res<Vec<Talk>> {
+        // Minutes for a short look, hours for a long one: adding up a week of minutes would take too long.
+        let step = if to - from <= 6 * HOUR && from >= now - KEEP_TALK_FINE { FINE } else { HOUR };
+        let out = self.db.prepare_cached("SELECT p.key, p.title, p.path, remote, ip, port, udp, MIN(first), MAX(last), SUM(rx), SUM(tx) FROM talk t JOIN app p ON p.id = t.app WHERE step = ?1 AND ts >= ?2 AND ts <= ?3 AND (?4 IS NULL OR p.key = ?4)
+            GROUP BY t.app, remote, ip, port, udp ORDER BY SUM(rx) + SUM(tx) DESC, MAX(last) DESC LIMIT 2000")?
+            .query_map(params![step, from / step * step, to, app], |r| Ok(Talk { app: r.get(0)?, title: r.get(1)?, path: r.get(2)?, remote: r.get(3)?, ip: r.get(4)?, country: String::new(), port: r.get(5)?, udp: r.get(6)?, first: r.get(7)?, last: r.get(8)?, rx: r.get(9)?, tx: r.get(10)? }))?.collect::<Result<_, _>>()?;
+        Ok(out)
+    }
+}
+
+fn id(db: &Connection, ids: &mut HashMap<String, i64>, key: &str, who: &HashMap<String, AppId>) -> Res<i64> {
+    if let Some(i) = ids.get(key) { return Ok(*i); }
+    let (title, path) = who.get(key).map_or((key, ""), |a| (&a.title, &a.path));
+    let i = db.query_row("INSERT INTO app(key, title, path) VALUES(?1, ?2, ?3) ON CONFLICT(key) DO UPDATE SET title = excluded.title, path = excluded.path RETURNING id", params![key, title, path], |r| r.get(0))?;
+    ids.insert(key.into(), i);
+    Ok(i)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn store() -> Store { Store::with(Connection::open_in_memory().unwrap()).unwrap() }
+    fn window(start: i64, secs: f64, cpu: f64, rx: f64) -> Window {
+        let s = Sum { cpu: cpu * secs, rx, ..Default::default() };
+        Window { start, secs, cpu_max: cpu, idle: 0.0, host: s.clone(), apps: [("a".to_string(), s)].into() }
+    }
+    #[test]
+    fn halves_of_a_minute_add_up() {
+        let (mut s, who) = (store(), HashMap::new());
+        s.write_use(FINE, &window(6000, 30.0, 10.0, 300.0), &who).unwrap();
+        s.write_use(FINE, &window(6000, 30.0, 30.0, 300.0), &who).unwrap();
+        let mut idle = window(6060, 60.0, 0.0, 0.0);
+        idle.host.cpu = 60.0;
+        s.write_use(FINE, &idle, &who).unwrap();
+        for app in [None, Some("a")] {
+            let h = s.history(6100, 3600, app).unwrap();
+            assert_eq!((h.points.len(), h.points[0].cpu, h.points[0].rx), (2, 20.0, 10.0), "{app:?}");
+        }
+        assert_eq!(s.history(6100, 3600, None).unwrap().points[0].cpu_max, 30.0);
+        assert_eq!(s.history(6100, 3600, Some("a")).unwrap().points[1].cpu, 0.0);
+        let a = &s.apps(6100, 2500, 6100).unwrap()[0];
+        assert_eq!((a.cpu, a.rx), (10.0, 5.0)); // half of the recorded time it did nothing
+    }
+    #[test]
+    fn log_adds_up_and_stays_small() {
+        let (mut s, who) = (store(), HashMap::new());
+        let line = |app: &str, remote: String| Line { app: app.into(), remote, ip: "1.2.3.4".into(), port: 443, udp: false };
+        let one: Lines = [(line("a", "x.org".into()), (5.0, 1.0))].into();
+        s.write_talk(7200, &one, &who).unwrap();
+        s.write_talk(7300, &one, &who).unwrap();
+        let e = s.talks(7300, 7200, 7300, Some("a")).unwrap();
+        assert_eq!((e.len(), e[0].rx, e[0].first, e[0].last), (1, 10.0, 7200, 7300));
+        assert_eq!(s.talks(7300, 7260, 7300, None).unwrap()[0].rx, 5.0); // only the second minute
+        assert_eq!(s.talks(7300, 0, 7300 + 7 * HOUR, None).unwrap()[0].rx, 10.0); // by the hour, not twice
+        let many: Lines = (0..500).map(|i| (line("b", format!("h{i}")), (1.0, 0.0))).collect();
+        s.write_talk(7300, &many, &who).unwrap();
+        let e = s.talks(7300, 7200, 7300, Some("b")).unwrap();
+        assert_eq!((e.len(), e.iter().map(|e| e.rx).sum::<f64>()), (SERVERS_PER_APP + 1, 500.0));
+    }
+    #[test]
+    fn remembers_apps_events_and_settings() {
+        let mut s = store();
+        let a = AppId { key: "a".into(), title: "A".into(), publisher: "P".into(), ..Default::default() };
+        s.remember(&a, &Known { stamp: "1".into(), first_net: Some(5), ports: vec![80, 443] }).unwrap();
+        assert_eq!(s.known().unwrap()["a"].ports, [80, 443]);
+        assert_eq!((s.about("a").unwrap().publisher.as_str(), s.about("a").unwrap().first_net), ("P", Some(5)));
+        s.event(9, &EventKind::PortOpened, &a, "80").unwrap();
+        assert_eq!((s.events(10).unwrap()[0].kind.clone(), s.events(10).unwrap()[0].ts), (EventKind::PortOpened, 9));
+        s.set("theme", "dark").unwrap();
+        s.set("theme", "light").unwrap();
+        assert_eq!((s.setting("theme").unwrap().as_deref(), s.setting("no").unwrap()), (Some("light"), None));
+        assert!(s.set("k", &"x".repeat(70_000)).is_err());
+    }
+    #[test]
+    fn waves_have_the_right_height() {
+        let (mut s, who) = (store(), HashMap::new());
+        s.write_use(FINE, &window(3600, 60.0, 1.0, 9000.0), &who).unwrap();
+        let w = s.waves(7200, 3601, false, None).unwrap();
+        assert_eq!(w["a"].len(), WAVE as usize);
+        assert!((w["a"].iter().map(|v| v[0] as f64).sum::<f64>() * 3601.0 / WAVE as f64 - 9000.0).abs() < 1.0);
+        s.write_talk(7000, &[(Line { app: "a".into(), remote: "x".into(), ip: "1.1.1.1".into(), port: 1, udp: false }, (5.0, 5.0))].into(), &who).unwrap();
+        assert!(s.waves(7200, 3600, true, Some("a")).unwrap().contains_key("a\nx") && s.waves(7200, 3600, true, Some("b")).unwrap().is_empty());
+    }
+    #[test]
+    fn blocked_apps_devices_and_secrets() {
+        let mut s = store();
+        s.remember(&AppId { key: "a".into(), title: "A".into(), ..Default::default() }, &Known::default()).unwrap();
+        s.block("a", true).unwrap();
+        s.block("a", true).unwrap();
+        s.tried("a", 9, 3, "x").unwrap();
+        s.tried("a", 10, 2, "y").unwrap();
+        let b = s.blocked().unwrap();
+        assert_eq!((b.len(), b[0].tries, b[0].last, b[0].remote.as_str()), (1, 5, Some(10), "y"));
+        s.block("a", false).unwrap();
+        assert!(s.blocked().unwrap().is_empty());
+        s.device("AA", "10.0.0.2", "phone", 5).unwrap();
+        s.device("AA", "10.0.0.3", "", 8).unwrap();
+        let d = &s.devices().unwrap()[0];
+        assert_eq!((d.ip.as_str(), d.name.as_str(), d.first, d.last), ("10.0.0.3", "phone", 5, 8));
+        s.keep_secret("vpn", Some(b"key")).unwrap();
+        assert_eq!(s.secret("vpn").unwrap().unwrap(), b"key");
+        assert_ne!(s.db.query_row("SELECT value FROM secret", [], |r| r.get::<_, Vec<u8>>(0)).unwrap(), b"key");
+        s.keep_secret("vpn", None).unwrap();
+        assert!(s.secret("vpn").unwrap().is_none());
+    }
+    #[test]
+    fn forgets() {
+        let mut s = store();
+        s.write_use(FINE, &window(6000, 60.0, 10.0, 1.0), &HashMap::new()).unwrap();
+        s.forget_old(6000 + KEEP_FINE + 61).unwrap();
+        assert!(s.apps(6000, 2400, 6000).unwrap().is_empty());
+        let l: Vec<Point> = (0..120).map(|i| Point { ts: 9000.25 + i as f64 / 2.0, cpu: i as f64, cpu_max: i as f64, rx: 5e9, idle: i > 100, ..Default::default() }).collect();
+        s.write_each(&l).unwrap();
+        assert_eq!(s.each(9001.0, 9002.0).unwrap(), l[2..4]);
+        assert!(s.each(0.0, 1e9).unwrap()[119].idle);
+        s.forget_old(9100 + KEEP_EACH).unwrap();
+        assert!(s.each(0.0, 1e9).unwrap().is_empty());
+    }
+}

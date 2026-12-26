@@ -1,0 +1,304 @@
+//! Programs of others that some ways out need. None of them is inside this program. When the person agrees, the
+//! official file for this kind of computer is taken from its maker, checked, and then used. Where the makers have
+//! none, that is said and nothing else is tried.
+use crate::{fyre, ovpn, tor, vpn, win::{fetch::{self, get}, process}, Res};
+use serde::{Deserialize, Serialize};
+use std::{fs::File, io::{Read, Write}, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex, MutexGuard, OnceLock}};
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub enum Id { Tor, Ovpn, Wire, Fyre }
+/// What the person is told before anything is taken.
+#[derive(Serialize)]
+pub struct Part { pub id: Id, pub name: &'static str, pub maker: &'static str, pub what: &'static str, pub licence: &'static str, pub terms: &'static str, pub from: &'static str, pub size: &'static str, /** What installing it changes. */ pub changes: &'static str, pub admin: bool }
+pub const ALL: [Part; 4] = [
+    Part { id: Id::Tor, name: "Tor", maker: "The Tor Project", what: "Finds the way through the Tor network. This is only the part without a browser.", licence: "Free, open source (BSD)", terms: "https://gitlab.torproject.org/tpo/core/tor/-/raw/main/LICENSE", from: "dist.torproject.org", size: "about 23 MB", changes: "It is unpacked into the folder of PcPiper. Nothing is installed.", admin: false },
+    Part { id: Id::Ovpn, name: "OpenVPN Community", maker: "OpenVPN Inc.", what: "Makes the tunnel for profiles with an .ovpn file.", licence: "Free, open source (GPL 2)", terms: "https://openvpn.net/community-license/", from: "swupdate.openvpn.org", size: "about 6 MB", changes: "It adds a program and a network driver to Windows, without its own window and without a start at sign-in.", admin: true },
+    Part { id: Id::Wire, name: "WireSock Secure Connect", maker: "NTKernel / WireSock", what: "Sends single apps through a WireGuard tunnel, also apps that ignore proxies.", licence: "Free for personal use only, not open source", terms: "https://www.wiresock.net/license/wiresock_eula", from: "wiresock.net", size: "about 19 MB", changes: "Its own installer opens and shows its terms. It adds a program and a network driver to Windows.", admin: true },
+    Part { id: Id::Fyre, name: "ProxiFyre", maker: "Vadim Smirnov (WireSock)", what: "Takes in apps that ignore the proxy setting of Windows and brings them to a profile here.", licence: "Free, open source (AGPL 3)", terms: "https://github.com/wiresock/proxifyre/blob/main/LICENSE", from: "github.com/wiresock", size: "about 3 MB", changes: "It is unpacked into the folder of PcPiper. The first time, the installer of its network driver, Windows Packet Filter, opens as well.", admin: true },
+];
+fn part(id: Id) -> &'static Part { ALL.iter().find(|p| p.id == id).unwrap() }
+
+/// How the maker calls the file for this kind of computer. None: there is no official one.
+fn official(id: Id, os: &str, cpu: &str) -> Option<&'static str> {
+    Some(match (id, os, cpu) {
+        (Id::Tor, "windows", "x86_64") => "windows-x86_64", (Id::Tor, "windows", "x86") => "windows-i686",
+        (Id::Tor, "linux", "x86_64") => "linux-x86_64", (Id::Tor, "linux", "aarch64") => "linux-aarch64",
+        (Id::Tor, "macos", "x86_64") => "macos-x86_64", (Id::Tor, "macos", "aarch64") => "macos-aarch64",
+        (Id::Tor, "android", "x86_64") => "android-x86_64", (Id::Tor, "android", "aarch64") => "android-aarch64", (Id::Tor, "android", "arm") => "android-armv7",
+        (Id::Ovpn, "windows", "x86_64") => "amd64", (Id::Ovpn, "windows", "aarch64") => "arm64", (Id::Ovpn, "windows", "x86") => "x86",
+        (Id::Wire, "windows", "x86_64") => "windows_x64", (Id::Wire, "windows", "aarch64") => "windows_arm64", (Id::Wire, "windows", "x86") => "windows_x32",
+        (Id::Fyre, "windows", "x86_64") => "x64", (Id::Fyre, "windows", "aarch64") => "ARM64", (Id::Fyre, "windows", "x86") => "x86",
+        _ => return None,
+    })
+}
+
+static HOME: OnceLock<PathBuf> = OnceLock::new();
+/// Where what was taken is kept. Told once, when the program starts.
+pub fn keep_in(dir: PathBuf) { let _ = HOME.set(dir); }
+pub fn folder(id: Id) -> Option<PathBuf> { HOME.get().map(|h| h.join(format!("{id:?}").to_lowercase())) }
+/// A program in the folder of a part, at most three folders down.
+pub fn inside(id: Id, name: &str) -> Option<PathBuf> { find(&folder(id)?, name, 3) }
+fn find(dir: &Path, name: &str, deep: u8) -> Option<PathBuf> {
+    let p = dir.join(name);
+    if p.is_file() { return Some(p); }
+    if deep == 0 { return None; }
+    std::fs::read_dir(dir).ok()?.flatten().filter(|d| d.file_type().is_ok_and(|t| t.is_dir())).find_map(|d| find(&d.path(), name, deep - 1))
+}
+pub fn found(id: Id) -> Option<PathBuf> { match id { Id::Tor => tor::program(), Id::Ovpn => ovpn::program(), Id::Wire => vpn::program(), Id::Fyre => fyre::program() } }
+
+#[derive(Serialize, Clone, Default)]
+pub struct Work { pub says: String, pub done: u64, pub total: u64 }
+#[derive(Serialize)]
+pub struct Line { #[serde(flatten)] pub about: &'static Part, pub here: bool, /** Taken by us, so it can be thrown away again. */ pub ours: bool, pub version: String, pub official: bool, pub work: Option<Work>, pub error: String }
+#[derive(Default)]
+struct Now { id: Option<Id>, work: Work, error: Option<(Id, String)> }
+static NOW: Mutex<Option<Now>> = Mutex::new(None);
+static STOP: AtomicBool = AtomicBool::new(false);
+fn now() -> MutexGuard<'static, Option<Now>> { let mut g = NOW.lock().unwrap_or_else(|e| e.into_inner()); g.get_or_insert_default(); g }
+fn says(text: &str) { if let Some(n) = now().as_mut() { n.work = Work { says: text.into(), ..Default::default() }; } }
+
+pub fn list() -> Vec<Line> {
+    let g = now();
+    let n = g.as_ref().unwrap();
+    ALL.iter().map(|p| {
+        let dir = folder(p.id);
+        let here = found(p.id);
+        Line {
+            ours: here.as_ref().zip(dir.as_ref()).is_some_and(|(h, d)| h.starts_with(d)), here: here.is_some(), official: official(p.id, std::env::consts::OS, fetch::processor()).is_some(),
+            version: dir.and_then(|d| std::fs::read_to_string(d.join("version")).ok()).unwrap_or_default(),
+            work: (n.id == Some(p.id)).then(|| n.work.clone()), error: n.error.as_ref().filter(|e| e.0 == p.id).map(|e| e.1.clone()).unwrap_or_default(), about: p,
+        }
+    }).collect()
+}
+pub fn stop() { STOP.store(true, Relaxed); }
+/// Throws away what was taken. Installed programs are left to Windows.
+pub fn remove(id: Id) -> Res<()> {
+    if now().as_ref().unwrap().id.is_some() { return Err("Wait until the download is done.".into()); }
+    let Some(d) = folder(id).filter(|d| d.is_dir()) else { return Ok(()) };
+    if used(&d) { return Err(format!("{} is still in use. Disconnect its profiles first.", part(id).name).into()); }
+    Ok(away(&d)?)
+}
+/// Whether a program from this folder runs. Windows would let us take most of it away meanwhile.
+fn used(d: &Path) -> bool { let d = d.to_string_lossy().to_lowercase(); process::list().iter().any(|p| process::path(p.pid).to_lowercase().starts_with(&d)) }
+/// Out of the way in one step, then thrown away.
+fn away(d: &Path) -> std::io::Result<()> {
+    let old = d.with_extension("old");
+    let _ = std::fs::remove_dir_all(&old);
+    std::fs::rename(d, &old)?;
+    let _ = std::fs::remove_dir_all(&old);
+    Ok(())
+}
+/// Begins to take a part. Only after the person has seen what it is and agreed.
+pub fn take(id: Id) -> Res<()> {
+    let p = part(id);
+    let word = official(id, std::env::consts::OS, fetch::processor()).ok_or_else(|| format!("{} has no official version for this kind of computer.", p.name))?;
+    let home = folder(id).ok_or("There is no folder for it.")?;
+    if used(&home) { return Err(format!("{} is still in use. Disconnect its profiles first.", p.name).into()); }
+    { let mut g = now(); let n = g.as_mut().unwrap(); if n.id.is_some() { return Err("One download at a time.".into()); } *n = Now { id: Some(id), work: Work { says: format!("Asking {}", p.from), ..Default::default() }, error: None }; }
+    STOP.store(false, Relaxed);
+    std::thread::spawn(move || {
+        let temp = home.with_extension("part");
+        let _ = std::fs::remove_dir_all(&temp);
+        let r = std::fs::create_dir_all(&temp).map_err(Into::into).and_then(|_| bring(id, word, &temp, &home));
+        let _ = std::fs::remove_dir_all(&temp);
+        let mut g = now();
+        let n = g.as_mut().unwrap();
+        n.id = None;
+        if let Err(e) = r { n.error = Some((id, e.to_string())); }
+    });
+    Ok(())
+}
+
+fn bring(id: Id, word: &str, temp: &Path, home: &Path) -> Res<()> {
+    match id {
+        Id::Tor => {
+            let v = tor_version(&page("https://aus1.torproject.org/torbrowser/update_3/release/download-windows-x86_64.json")?)?;
+            let (name, at) = (format!("tor-expert-bundle-{word}-{v}.tar.gz"), format!("https://dist.torproject.org/torbrowser/{v}/"));
+            let sum = sum_of(&page(&format!("{at}sha256sums-signed-build.txt"))?, &name).ok_or("The Tor Project lists no checksum for this file.")?;
+            let (file, _held) = load(&format!("{at}{name}"), &temp.join(&name), Some(&sum))?;
+            unpack(&file, temp, home, &v, "tor.exe")
+        }
+        Id::Ovpn => {
+            let (url, name) = newest_ovpn(&page("https://swupdate.openvpn.org/community/releases/").or_else(|_| page("https://openvpn.net/community/"))?, word).ok_or("openvpn.net shows no installer for this kind of computer now.")?;
+            installer(id, &url, &temp.join(name), None, Some("OpenVPN"))
+        }
+        Id::Wire => {
+            let v = newest_wire(&page("https://wiresock.net/wiresock-secure-connect/download")?, word).ok_or("wiresock.net shows no installer for this kind of computer now.")?;
+            installer(id, &format!("https://wiresock.net/_api/download-release.php?product=wiresock-secure-connect&platform={word}&version={v}"), &temp.join(format!("wiresock-secure-connect-{v}.exe")), None, None)
+        }
+        Id::Fyre => {
+                        if !fyre::driver() {
+                says("Asking github.com for the driver");
+                let a = release("ndisapi", &format!(".{word}.msi"))?;
+                let (file, held) = load(&a.url, &temp.join(&a.name), Some(&a.sum))?;
+                let who = fetch::signer(&file).ok_or("The driver is not signed by its maker, so it was not opened.")?;
+                says(&format!("The installer of the driver is open, signed by {who}"));
+                fetch::install(&file, &held, "")?;
+                if !fyre::driver() { return Err("The driver was not installed.".into()); }
+            }
+            says("Asking github.com");
+            let a = release("proxifyre", &format!("-{word}.zip"))?;
+            let (file, _held) = load(&a.url, &temp.join(&a.name), Some(&a.sum))?;
+            unpack(&file, temp, home, &a.version, fyre::EXE)
+        }
+    }
+}
+/// The newest file of a project. GitHub answers its API only 60 times an hour for one address, which all people behind
+/// a VPN share. Its ordinary page tells the same.
+fn release(repo: &str, end: &str) -> Res<Asset> {
+    let at = format!("https://github.com/wiresock/{repo}/releases/");
+    if let Ok(j) = page(&format!("https://api.github.com/repos/wiresock/{repo}/releases/latest")) { return asset(&j, &format!("{at}download/"), end); }
+    let tag = tag_of(&page(&format!("{at}latest"))?, repo).ok_or("Its maker shows no version now.")?;
+    asset_of(&page(&format!("{at}expanded_assets/v{tag}"))?, repo, &tag, end).ok_or_else(|| "Its maker shows no file with a checksum for this kind of computer now.".into())
+}
+/// A short text of a page, up to 4 MB.
+fn page(url: &str) -> Res<String> {
+    let mut all = vec![];
+    get(url, |b, _| { all.extend(b); if all.len() > 4 << 20 { return Err("This page is far too long.".into()); } Ok(()) })?;
+    Ok(String::from_utf8_lossy(&all).into())
+}
+/// Brings a file here and checks it. The returned handle keeps everybody from changing it afterwards.
+fn load(url: &str, to: &Path, sum: Option<&str>) -> Res<(PathBuf, File)> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const MOST: u64 = 150 << 20;
+    let (mut f, mut done) = (File::create(to)?, 0u64);
+    says("Downloading");
+    get(url, |b, total| {
+        if STOP.load(Relaxed) { return Err("You stopped the download.".into()); }
+        done += b.len() as u64;
+        if done > MOST || total > MOST { return Err("This file is far larger than it should be.".into()); }
+        f.write_all(b)?;
+        if let Some(n) = now().as_mut() { (n.work.done, n.work.total) = (done, total); }
+        Ok(())
+    })?;
+    f.sync_all()?;
+    drop(f);
+    says("Checking that it is the file of its maker");
+    let mut held = std::fs::OpenOptions::new().read(true).share_mode(1).open(to)?; // others may only read
+    if let Some(sum) = sum {
+        let mut all = Vec::with_capacity(done as usize);
+        held.read_to_end(&mut all)?;
+        if !fetch::sha256(&all).eq_ignore_ascii_case(sum) { return Err("The file is not the one its maker published, so it was thrown away.".into()); }
+    }
+    Ok((to.into(), held))
+}
+fn installer(id: Id, url: &str, to: &Path, sum: Option<&str>, by: Option<&str>) -> Res<()> {
+    let (file, held) = load(url, to, sum)?;
+    let who = fetch::signer(&file).ok_or("The file is not signed by its maker, so it was not opened.")?;
+    if by.is_some_and(|b| !who.contains(b)) { return Err(format!("The file is signed by {who}, not by its maker, so it was not opened.").into()); }
+    says(&format!("{}, signed by {who}", if id == Id::Ovpn { "Windows is installing it" } else { "Its installer is open" }));
+    // Only the tunnel and its drivers. The OpenVPN window would start at every sign-in and ask for files of its own.
+    fetch::install(&file, &held, if id == Id::Ovpn { "/qb ADDLOCAL=OpenVPN,Drivers,Drivers.OvpnDco,Drivers.TAPWindows6" } else { "" })?;
+    if found(id).is_none() { return Err("The installer was closed, but the program is not there yet.".into()); }
+    Ok(())
+}
+/// Windows brings a program for archives. The new folder takes the place of the old one only when all is there.
+fn unpack(file: &Path, temp: &Path, home: &Path, version: &str, must: &str) -> Res<()> {
+    use std::os::windows::process::CommandExt;
+    says("Unpacking");
+    let out = temp.join("new");
+    std::fs::create_dir_all(&out)?;
+    let r = std::process::Command::new(fetch::system_folder().join("tar.exe")).arg("-xf").arg(file).arg("-C").arg(&out).creation_flags(0x0800_0000).output().map_err(|_| "This Windows has no program to unpack it.")?;
+    if !r.status.success() || find(&out, must, 3).is_none() { return Err("The file could not be unpacked.".into()); }
+    std::fs::write(out.join("version"), version)?;
+    if home.exists() { away(home)?; }
+    Ok(std::fs::rename(out, home)?)
+}
+
+// ---------- reading what the makers publish
+fn plain(v: &str) -> bool { !v.is_empty() && v.len() < 20 && v.starts_with(|c: char| c.is_ascii_digit()) && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '.') }
+fn tor_version(json: &str) -> Res<String> {
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| "The Tor Project did not say which version is the newest.")?;
+    v["version"].as_str().filter(|v| plain(v)).map(Into::into).ok_or_else(|| "The Tor Project did not say which version is the newest.".into())
+}
+fn sum_of(list: &str, name: &str) -> Option<String> { list.lines().filter_map(|l| l.split_once(char::is_whitespace)).find(|(_, n)| n.trim().trim_start_matches('*') == name).map(|(s, _)| s.to_string()).filter(|s| s.len() == 64) }
+fn numbers(v: &str) -> Vec<u32> { v.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect() }
+/// Pages list several versions: the highest one counts.
+fn newest_ovpn(html: &str, word: &str) -> Option<(String, String)> {
+    const AT: &str = "https://swupdate.openvpn.org/community/releases/";
+    let end = format!("-{word}.msi");
+    let name = html.match_indices("OpenVPN-").filter_map(|(i, _)| { let n = &html[i..]; let n = &n[..n.find(".msi")? + 4]; (n.len() < 60 && n.ends_with(&end) && n.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))).then_some(n) }).max_by_key(|n| numbers(n.strip_suffix(&end).unwrap_or(n)))?;
+    Some((format!("{AT}{name}"), name.into()))
+}
+fn newest_wire(html: &str, word: &str) -> Option<String> {
+    let mark = format!("product=wiresock-secure-connect&platform={word}&version=");
+    let html = html.replace("&amp;", "&").replace("\\u0026", "&");
+    html.match_indices(&mark).map(|(i, m)| html[i + m.len()..].chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<String>()).filter(|v| plain(v)).max_by_key(|v| numbers(v))
+}
+#[derive(Debug, PartialEq)]
+struct Asset { name: String, url: String, sum: String, version: String }
+fn asset(json: &str, at: &str, end: &str) -> Res<Asset> {
+    let v: serde_json::Value = serde_json::from_str(json)?;
+    let version = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_string();
+    let a = v["assets"].as_array().into_iter().flatten().find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(end))).ok_or("Its maker shows no file for this kind of computer now.")?;
+    let (name, url) = (a["name"].as_str().unwrap_or(""), a["browser_download_url"].as_str().unwrap_or(""));
+    let sum = a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|s| s.len() == 64).ok_or("Its maker lists no checksum for this file.")?;
+    if !plain(&version) || !url.starts_with(at) || !name.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) { return Err("The page of its maker looks different than expected.".into()); }
+    Ok(Asset { name: name.into(), url: url.into(), sum: sum.into(), version })
+}
+
+fn tag_of(html: &str, repo: &str) -> Option<String> { let m = format!("/wiresock/{repo}/releases/tag/v"); let t: String = html.split_once(&m)?.1.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.').collect(); plain(&t).then_some(t) }
+/// The link to the file, and the first checksum after it, before the next link.
+fn asset_of(html: &str, repo: &str, version: &str, end: &str) -> Option<Asset> {
+    let mark = format!("href=\"/wiresock/{repo}/releases/download/v{version}/");
+    html.split(&mark).skip(1).find_map(|r| {
+        let (name, after) = r.split_once('"')?;
+        let sum = after.split_once("sha256:")?.1.get(..64)?;
+        (name.ends_with(end) && name.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) && sum.chars().all(|c| c.is_ascii_hexdigit())).then(|| Asset { name: name.into(), url: format!("https://github.com/wiresock/{repo}/releases/download/v{version}/{name}"), sum: sum.into(), version: version.into() })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn knows_where_there_is_none() {
+        assert_eq!(official(Id::Tor, "windows", "aarch64"), None);
+        assert_eq!(official(Id::Wire, "linux", "x86_64"), None);
+        assert_eq!(official(Id::Tor, "android", "aarch64"), Some("android-aarch64"));
+        assert!(ALL.iter().all(|p| official(p.id, "windows", "x86_64").is_some() && official(p.id, "plan9", "x86_64").is_none()));
+    }
+    #[test]
+    fn reads_what_makers_publish() {
+        assert_eq!(tor_version(r#"{"version":"16.0.4"}"#).unwrap(), "16.0.4");
+        assert!(tor_version(r#"{"version":"../../x"}"#).is_err() && tor_version("no").is_err());
+        let s = "a".repeat(64);
+        assert_eq!(sum_of(&format!("{}  other.gz\n{s}  tor.gz\n", "b".repeat(64)), "tor.gz"), Some(s.clone()));
+        let page = "<a href=\"https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.9-I002-amd64.msi\">OpenVPN-2.7.10-I001-amd64.msi</a> OpenVPN-2.7.11-I001-arm64.msi OpenVPN-GUI";
+        assert_eq!(newest_ovpn(page, "amd64").unwrap().0, "https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.10-I001-amd64.msi");
+        assert_eq!(newest_ovpn("nothing", "amd64"), None);
+        assert_eq!(newest_wire("x?product=wiresock-secure-connect&amp;platform=windows_x64&amp;version=3.9.1.0\" ..product=wiresock-secure-connect&amp;platform=windows_x64&amp;version=3.10.1.0\"", "windows_x64").unwrap(), "3.10.1.0");
+        let j = |url: &str| format!(r#"{{"tag_name":"v2.12.0","assets":[{{"name":"ProxiFyre-v2.12.0-x64.zip.sha256"}},{{"name":"ProxiFyre-v2.12.0-x64.zip","browser_download_url":"{url}","digest":"sha256:{s}"}}]}}"#);
+        assert_eq!(asset(&j("https://good/x"), "https://good/", "-x64.zip").unwrap().version, "2.12.0");
+        assert!(asset(&j("https://bad/x"), "https://good/", "-x64.zip").is_err() && asset(&j("https://good/x"), "https://good/", "-ARM64.zip").is_err());
+        let html = format!("<a href=\"/wiresock/p/releases/tag/v2.1\">..<a href=\"/wiresock/p/releases/download/v2.1/p-x86.zip\"> no sum <a href=\"/wiresock/p/releases/download/v2.1/p-x64.zip\"> <b>sha256:{s}</b>");
+        let t = tag_of(&html, "p").unwrap();
+        assert_eq!(asset_of(&html, "p", &t, "-x64.zip").unwrap(), Asset { name: "p-x64.zip".into(), url: "https://github.com/wiresock/p/releases/download/v2.1/p-x64.zip".into(), sum: s.clone(), version: "2.1".into() });
+        assert_eq!(asset_of(&html, "p", &t, "-x86.zip"), None); // never the sum of another file
+    }
+    /// Asks the real makers, and takes the real Tor. Only by hand: `cargo test -- --ignored makers`.
+    #[test]
+    #[ignore]
+    fn asks_the_real_makers() {
+        let dir = std::env::temp_dir().join(format!("parts{}", std::process::id()));
+        keep_in(dir.clone());
+        take(Id::Tor).unwrap();
+        let t = std::time::Instant::now();
+        while list()[0].work.is_some() { assert!(t.elapsed().as_secs() < 120); std::thread::sleep(std::time::Duration::from_millis(200)); }
+        let l = &list()[0];
+        assert!(l.here && l.ours && l.error.is_empty(), "{}", l.error);
+        let v = std::process::Command::new(found(Id::Tor).unwrap()).arg("--version").output().unwrap();
+        println!("{} in {:?}: {}", l.version, t.elapsed(), String::from_utf8_lossy(&v.stdout).lines().next().unwrap_or(""));
+        // The installer of OpenVPN is fetched and checked, never opened here.
+        let (url, name) = newest_ovpn(&page("https://swupdate.openvpn.org/community/releases/").or_else(|_| page("https://openvpn.net/community/")).unwrap(), "amd64").unwrap();
+        let (file, _held) = load(&url, &dir.join(name), None).unwrap();
+        println!("{url} signed by {:?}", fetch::signer(&file));
+        assert!(fetch::signer(&file).unwrap().contains("OpenVPN"));
+        println!("WireSock {:?}", newest_wire(&page("https://wiresock.net/wiresock-secure-connect/download").unwrap(), "windows_x64").unwrap());
+        for (repo, end) in [("ndisapi", ".x64.msi"), ("proxifyre", "-x64.zip")] { println!("{:?}", release(repo, end).unwrap()); }
+        assert!(load("https://dist.torproject.org/robots.txt", &dir.join("x"), Some(&"0".repeat(64))).is_err());
+        drop(_held);
+        remove(Id::Tor).unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

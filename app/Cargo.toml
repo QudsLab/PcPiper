@@ -1,0 +1,19 @@
+[package]
+name = "whoisthere-app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "whoisthere"
+path = "src/main.rs"
+
+[dependencies]
+whoisthere-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wry = "0.53"
+tao = "0.34"
+png = "0.17"
+windows-sys.workspace = true
+windows-service = "0.8"
