@@ -1,0 +1,33 @@
+# Contributing
+
+Bug reports, ideas and code are all welcome.
+
+## Tell us about a bug
+
+Open an [issue](https://github.com/QudsLab/PcPiper/issues/new/choose) with your version of Windows, what you did, what you expected and what happened. Look through screenshots first: they can show app names, servers and folders. Never attach `whoisthere.db`; it holds your history.
+
+Security problems go [here](SECURITY.md), not into an issue.
+
+## Change the code
+
+1. For anything large, open an issue first, so nobody works for nothing.
+2. Fork, make a branch, and keep one change in one pull request.
+3. Run `cargo test --workspace`. Some tests read your real hardware, so run them on Windows.
+4. Look at every page you changed at 1280 and at 1920 pixels, dark and light, and add a picture.
+
+The most important rule is in [DESIGN.md](DESIGN.md): **simple first.** What few people need goes behind one settings button.
+
+## Where things are
+
+- `crates/core`: `win` asks Windows (`wall` blocks apps, `lan` finds devices), `engine` makes rates and history, `store` is the database, `vpn` runs WireSock, `relay`, `tor` and `ovpn` send apps through proxies, `fyre` runs ProxiFyre, `parts` fetches programs of others, `disk` measures drives, `ipc` is the pipe between window and collector.
+- `app`: the window (wry), and in `helper.rs` the part that runs with administrator rights, with the page in `app/ui`: plain JavaScript and CSS, no framework. See `DESIGN.md`.
+
+```powershell
+cargo test --workspace
+```
+
+The test that blocks a program skips itself without administrator rights.
+
+A debug build keeps its own data in `target\debug\data` and reads the page from `app/ui`, so a changed page only needs to be loaded again.
+
+New parts by others need a license that fits the GPL-3.0, and a line in [THIRD-PARTY.md](THIRD-PARTY.md). By sending a change you agree that it is published under the GPL-3.0.
