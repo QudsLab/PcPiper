@@ -54,7 +54,7 @@ export class Flow {
       const p = (q, y = 1 - q) => [3 * y * y * q * m + 3 * y * q * q * m + q * q * q * w, y * y * y * y0 + 3 * y * y * q * y0 + 3 * y * q * q * y1 + q * q * q * y1];
       let seed = 0; for(let i = 0; i < l.k.length; i += 3) seed = (seed * 31 + l.k.charCodeAt(i)) % 997;
       const run = (many, colour, back, slow) => { c.fillStyle = colour; for(let i = 0; i < many; i++){ const q = (time / slow + seed / 997 + i / many) % 1; for(let n = 0; n < 5; n++){ const z = q - n * .008; if(z < 0) continue; const [x, y] = p(back ? 1 - z : z); c.globalAlpha = (1 - n / 5) * .95; c.beginPath(); c.arc(x, y, Math.min(3, 1.5 + l.wide * .12) - n * .25, 0, 7); c.fill(); } } };
-      if(l.rx > 0) run(1 + Math.round(l.wide / 5), col, true, 3600); if(l.tx > 0 || !busy) run(1 + (busy ? Math.round(l.wide / 9) : 0), col, false, busy ? 4400 : 7000);
+      if(l.rx > 0) run(1 + Math.round(l.wide / 5), col, true, 9000); if(l.tx > 0 || !busy) run(1 + (busy ? Math.round(l.wide / 9) : 0), col, false, busy ? 11000 : 15000);
     }
     c.globalAlpha = 1;
     for(const n of this.ends.values()) if(n.total){ const k = Math.max(6, n.total); c.fillStyle = focus && focus !== n.id ? css('--hair2') : n.side === 'c' && n.key !== '\0' && !this.kinds ? landColour(n.key) : rx; c.beginPath(); c.roundRect(n.side === 'a' ? 0 : w - 3, n.y - k / 2, 3, k, 1.5); c.fill(); }

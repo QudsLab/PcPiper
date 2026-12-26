@@ -1,6 +1,6 @@
 //! Puts the picture and the name of the program into it. A .res file is simple enough to write by hand, so no resource
 //! compiler is needed.
-fn main() {
+pub fn main() {
     println!("cargo:rerun-if-changed=icon.ico");
     println!("cargo:rerun-if-changed=ui");
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc") { return; }

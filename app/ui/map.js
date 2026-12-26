@@ -32,6 +32,7 @@ const WIDE = flat(180, 0)[0] * 2, TOP = flat(0, 84)[1], LOW = flat(0, -57)[1], E
 
 export class World {
   constructor(home, {home: here, choose, space, small}){
+    this.went = new Map(); // how far the lights of each country are
     Object.assign(this, {here, choose, space, items: new Map(), most: 0, chosen: null, over: null, z: 1, cx: 0, cy: (TOP + LOW) / 2, w: 0, t: 0, small, base: document.createElement('canvas'), land: null, moved: 0});
     this.canvas = h('canvas.world', {tabIndex: 0, role: 'application', 'aria-label': 'World map. Arrow keys move, plus and minus zoom, 0 shows everything. The list beside it has the same countries.'});
     this.tip = h('div.tip.glass', {hidden: true});
@@ -107,7 +108,7 @@ export class World {
     if(fresh){ this.paint(k, ox, oy, w, t, d); l = this.land = {k, ox, oy, look, time}; this.moved = 0; }
     c.drawImage(this.base, ...place());
     const home = byCode.get(this.here), from = home ? at(home.mid) : null;
-    const say = [];
+    const say = [], passed = Math.min(100, Math.max(0, time - (this.last ?? time))); this.last = time;
     if(from) for(const [code, i] of this.items){
       if(code === this.here) continue;
       const to = at(byCode.get(code).mid), far = Math.hypot(to[0] - from[0], to[1] - from[1]), top = [(from[0] + to[0]) / 2, Math.min(from[1], to[1]) - far * .22 + Math.abs(from[1] - to[1]) * .2];
@@ -117,11 +118,11 @@ export class World {
       if(this.chosen === code){ c.globalAlpha = .16; c.lineWidth = 7; c.stroke(); } c.globalAlpha = (bright ? .95 : .55) * dim; c.lineWidth = thick; c.stroke();
       if(!still.matches){
         // Received comes home, sent goes out.
-        const slow = 1400 + far * 3, shift = (code.charCodeAt(0) * 7 + code.charCodeAt(1) * 13) % 100 / 100;
-        const run = i.parts?.length ? i.parts : [{colour: i.colour, rx: i.rx, tx: i.tx}], busy = i.rx + i.tx > 0; let nth = 0;
+        const slow = 5000 + far * 9, went = (this.went.get(code) || 0) + passed / slow, shift = (code.charCodeAt(0) * 7 + code.charCodeAt(1) * 13) % 100 / 100;
+        this.went.set(code, went); const run = i.parts?.length ? i.parts : [{colour: i.colour, rx: i.rx, tx: i.tx}], busy = i.rx + i.tx > 0; let nth = 0;
         for(const q0 of run) for(const [part, back] of [[q0.rx, true], [q0.tx, false]]){
           if(!part && (busy || back)) continue;
-          const col = q0.colour, p = (time / slow + shift + (back ? .5 : 0) + nth++ * .17) % 1;
+          const col = q0.colour, p = (went + shift + (back ? .5 : 0) + nth++ * .17) % 1;
           for(let n = 0; n < 7; n++){ const q = p - n * .014; if(q < 0) continue; const [x, y] = on(back ? 1 - q : q); c.globalAlpha = (1 - n / 7) * dim; c.fillStyle = col; c.beginPath(); c.arc(x, y, 2.8 - n * .28, 0, 7); c.fill(); }
         }
       }
@@ -135,11 +136,11 @@ export class World {
   /** The own network: a router right beside this computer. */
   near([x, y], time, full){
     const {c} = this, ry = y + 54, col = css('--soft'); c.strokeStyle = col; c.lineWidth = 1.2; c.globalAlpha = .7; c.beginPath(); c.moveTo(x, y + 7); c.lineTo(x, ry - 15); c.stroke();
-    if(!still.matches) for(const back of [0, 1]){ const p = (time / 1700 + back * .5) % 1; c.globalAlpha = .9; c.fillStyle = css('--ink'); c.beginPath(); c.arc(x, y + 7 + (ry - 22 - y) * (back ? 1 - p : p), 1.9, 0, 7); c.fill(); }
+    if(!still.matches) for(const back of [0, 1]){ const p = (time / 4500 + back * .5) % 1; c.globalAlpha = .9; c.fillStyle = css('--ink'); c.beginPath(); c.arc(x, y + 7 + (ry - 22 - y) * (back ? 1 - p : p), 1.9, 0, 7); c.fill(); }
     c.globalAlpha = 1; c.fillStyle = css('--tagbg'); c.strokeStyle = css('--hair2'); c.beginPath(); c.roundRect(x - 15, ry - 15, 30, 30, 8); c.fill(); c.stroke();
     c.save(); c.translate(x - 10, ry - 10); c.scale(20 / 24, 20 / 24); c.strokeStyle = css('--ink'); c.lineWidth = 1.7; c.lineCap = 'round'; c.stroke(ROUTER); c.restore(); full.push([x - 15, ry - 15, x + 15, ry + 15]); this.name('Own network', [x + 8, ry], full);
   }
-  dot(x, y, r, colour, time){ const {c} = this, a = c.globalAlpha, p = still.matches ? .3 : time / 2200 % 1; c.globalAlpha = a * (1 - p) * .5; c.strokeStyle = colour; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, r + p * 14, 0, 7); c.stroke(); c.globalAlpha = a; c.fillStyle = css('--page'); c.beginPath(); c.arc(x, y, r + 1.5, 0, 7); c.fill(); c.fillStyle = colour; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); }
+  dot(x, y, r, colour, time){ const {c} = this, a = c.globalAlpha, p = still.matches ? .3 : time / 4000 % 1; c.globalAlpha = a * (1 - p) * .5; c.strokeStyle = colour; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, r + p * 14, 0, 7); c.stroke(); c.globalAlpha = a; c.fillStyle = css('--page'); c.beginPath(); c.arc(x, y, r + 1.5, 0, 7); c.fill(); c.fillStyle = colour; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); }
   /** A name beside its place, on the first side that is free. When none is, it is left out. */
   name(text, [x, y], full, code){
     const {c} = this; c.font = '500 12px ' + TEXT; c.textAlign = 'left'; c.textBaseline = 'middle'; const pic = code && flag(code), more = pic ? 23 : 0, w = c.measureText(text).width + 14 + more, t = 22;

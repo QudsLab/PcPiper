@@ -20,7 +20,7 @@ These need no administrator rights and no driver. While a profile is on, the pro
 - The first start of Tor uses the list of relays that Tor Browser already has, if there is one. In tests it took 5 to 12 seconds. Choosing a country makes it slower, and few countries have many exits.
 - **OpenVPN** needs administrator rights and the free [OpenVPN Community](https://openvpn.net/community/) program; OpenVPN Connect is not enough. Its tunnel only carries the chosen apps, which come through the proxy setting as above. Scripts in the `.ovpn` file are left out.
 - **Apps that ignore the proxy setting:** ProxiFyre can bring them in, for each profile that you choose. It holds back UDP, because the relay only carries TCP. Names of websites are still looked up the normal way, and apps that run as administrator may go around it.
-- **Proxifier, ProxyCap and others** can lead apps here too: SOCKS5 with the login that "Copy login" gives. The user name picks the profile, and a profile that is off refuses. Leave out `whoisthere.exe` and `tor.exe` in their rules, or connections go in circles.
+- **Proxifier, ProxyCap and others** can lead apps here too: SOCKS5 with the login that "Copy login" gives. The user name picks the profile, and a profile that is off refuses. Leave out `PcPiper.exe` and `tor.exe` in their rules, or connections go in circles.
 
 ## Programs of others
 
@@ -39,7 +39,7 @@ It only touches the places in `crates/core/src/junk.rs`: your own temporary file
 
 ## What is kept
 
-One SQLite file, `data\whoisthere.db`, in the folder of the program: two samples a second of the whole computer for 2 days, every minute for 2 days, every ten minutes for 90 days, contacted servers for 90 days. VPN profiles and proxy passwords in it are encrypted for this computer. The last scan of each drive is a file of its own in `data\disk` (about 30 MB for 3.5 million files). To remove everything, delete the folder. Nothing is sent anywhere, and the content of packets is never read.
+One SQLite file, `data\whoisthere.db`, in the folder of the program: two samples a second of the whole computer for 2 days, every minute for 2 days, every ten minutes for 90 days, contacted servers for 90 days. VPN profiles and proxy passwords in it are encrypted for this computer. The last scan of each drive is a file of its own in `data\disk` (about 30 MB for 3.5 million files). To remove everything, delete the folder; installed, it is `%LOCALAPPDATA%\Programs\PcPiper`, and removing PcPiper in Windows asks whether the history goes too. Nothing is sent anywhere, and the content of packets is never read.
 
 ## How the numbers are made
 

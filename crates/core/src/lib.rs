@@ -11,7 +11,7 @@ pub mod fyre;
 pub mod geo;
 pub mod ipc;
 pub mod junk;
-pub mod model;
+pub use whoisthere_model as model;
 pub mod ovpn;
 pub mod parts;
 pub mod relay;

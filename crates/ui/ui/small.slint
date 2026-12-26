@@ -1,0 +1,50 @@
+import { Look } from "look.slint";
+import { Word, Num, Dot, IconButton, Cells, Reading } from "parts.slint";
+
+// The content alone, so a phone can show the same at the top of its first page.
+export component Board inherits Rectangle {
+    in property <bool> speeds: true; in property <string> down; in property <string> up;
+    in property <bool> chart: true; in property <image> picture; in property <length> tall: 30px;
+    in property <string> busiest; in property <[Reading]> readings; in property <bool> buttons: true;
+    callback open; callback shut;
+    height: column.preferred-height;
+    column := VerticalLayout {
+        x: 0px; y: 0px; width: 100%; spacing: 8px; alignment: start;
+        Rectangle {
+            height: Look.hit;
+            if root.speeds: HorizontalLayout {
+                x: 0px; spacing: 6px; alignment: start;
+                VerticalLayout { alignment: center; Dot { background: Look.rx; } } Num { text: root.down; font-size: 12px; min-width: 66px; }
+                VerticalLayout { alignment: center; Dot { background: Look.tx; } } Num { text: root.up; font-size: 12px; min-width: 66px; }
+            }
+            if root.buttons: HorizontalLayout {
+                x: parent.width - self.width; width: self.preferred-width; spacing: 5px;
+                IconButton { icon: @image-url("../icons/grow.svg"); label: "Open PcPiper"; clicked => { root.open(); } }
+                IconButton { icon: @image-url("../icons/close.svg"); label: "Close"; clicked => { root.shut(); } }
+            }
+        }
+        if root.chart: Image { height: root.tall; source: root.picture; image-fit: fill; accessible-role: image; accessible-label: "Traffic of the last minutes"; }
+        if root.busiest != "": Word { text: root.busiest; font-size: 12px; color: Look.body; overflow: elide; }
+        if root.readings.length > 0: HorizontalLayout { padding-right: 3px; Cells { readings: root.readings; } }
+    }
+}
+
+export component SmallWindow inherits Window {
+    in property <bool> speeds <=> board.speeds; in property <string> down <=> board.down; in property <string> up <=> board.up;
+    in property <bool> chart <=> board.chart; in property <image> picture <=> board.picture; in property <length> tall <=> board.tall;
+    in property <string> busiest <=> board.busiest; in property <[Reading]> readings <=> board.readings;
+    out property <length> needs: board.height + 21px;
+    callback open <=> board.open; callback shut <=> board.shut; callback drag; callback menu(string, string);
+    title: "PcPiper, small"; no-frame: true; always-on-top: true; width: 250px; background: Look.panel; default-font-family: Look.words;
+    ContextMenuArea {
+        Menu {
+            Menu { title: "Graph"; MenuItem { title: "Bars"; activated => { root.menu("kind", "bars"); } } MenuItem { title: "Dots"; activated => { root.menu("kind", "dots"); } } MenuItem { title: "Line"; activated => { root.menu("kind", "line"); } } }
+            Menu { title: "Shows the last"; MenuItem { title: "1 minute"; activated => { root.menu("span", "60"); } } MenuItem { title: "5 minutes"; activated => { root.menu("span", "300"); } } MenuItem { title: "10 minutes"; activated => { root.menu("span", "600"); } } }
+            Menu { title: "Height"; MenuItem { title: "Low"; activated => { root.menu("tall", "30"); } } MenuItem { title: "Middle"; activated => { root.menu("tall", "48"); } } MenuItem { title: "High"; activated => { root.menu("tall", "76"); } } }
+            Menu { title: "Colours"; MenuItem { title: "Sky and amber"; activated => { root.menu("pair", "sky"); } } MenuItem { title: "Iris and teal"; activated => { root.menu("pair", "iris"); } } MenuItem { title: "Blue and rose"; activated => { root.menu("pair", "rose"); } } MenuItem { title: "Violet and orange"; activated => { root.menu("pair", "violet"); } } MenuItem { title: "Aqua and copper"; activated => { root.menu("pair", "aqua"); } } MenuItem { title: "Lime and blue"; activated => { root.menu("pair", "lime"); } } MenuItem { title: "Jade and violet"; activated => { root.menu("pair", "jade"); } } }
+            Menu { title: "Theme"; MenuItem { title: "Ash"; activated => { root.menu("theme", "ash"); } } MenuItem { title: "Coal"; activated => { root.menu("theme", "coal"); } } MenuItem { title: "Paper"; activated => { root.menu("theme", "paper"); } } MenuItem { title: "Sand"; activated => { root.menu("theme", "sand"); } } }
+        }
+        TouchArea { mouse-cursor: grab; pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.drag(); } } double-clicked => { root.open(); } }
+        board := Board { x: 13px; y: 10px; width: parent.width - 23px; }
+    }
+}

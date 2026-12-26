@@ -20,7 +20,10 @@ The most important rule is in [DESIGN.md](DESIGN.md): **simple first.** What few
 ## Where things are
 
 - `crates/core`: `win` asks Windows (`wall` blocks apps, `lan` finds devices), `engine` makes rates and history, `store` is the database, `vpn` runs WireSock, `relay`, `tor` and `ovpn` send apps through proxies, `fyre` runs ProxiFyre, `parts` fetches programs of others, `disk` measures drives, `ipc` is the pipe between window and collector.
-- `app`: the window (wry), and in `helper.rs` the part that runs with administrator rights, with the page in `app/ui`: plain JavaScript and CSS, no framework. See `DESIGN.md`.
+- `crates/ui`: everything that is seen, drawn with Slint and tiny-skia. It knows nothing of Windows, so a phone can use it too.
+- `crates/model`: what core and window say to each other.
+- `native`: the program: its windows, the installer (`setup.rs`), and example data for pictures (`demo.rs`, `PCPIPER_DEMO=1` in a debug build).
+- `app`: the window before this one, with a browser in it. `native` still uses its `backend.rs`, `helper.rs` (the part with administrator rights), `icon.rs`, `space.rs` and `tunnels.rs`; the rest will go.
 
 ```powershell
 cargo test --workspace
@@ -28,6 +31,6 @@ cargo test --workspace
 
 The test that blocks a program skips itself without administrator rights.
 
-A debug build keeps its own data in `target\debug\data` and reads the page from `app/ui`, so a changed page only needs to be loaded again.
+A debug build keeps its own data in `target\debug\data`.
 
 New parts by others need a license that fits the GPL-3.0, and a line in [THIRD-PARTY.md](THIRD-PARTY.md). By sending a change you agree that it is published under the GPL-3.0.

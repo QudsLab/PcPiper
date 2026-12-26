@@ -3,11 +3,11 @@
 - **Panels with space between them.** 14 px between panels and to the edges of the window. No panel touches another.
 - **The thinnest line the screen can draw** (`--thin`), one colour for borders and one for lines inside.
 - **Pictures big, numbers small.** Graphs, maps, rings and dots get the room. Numbers are 12 to 15 px.
-- **No gradients,** in backgrounds or in charts. Fills are one flat, light tint.
+- **No gradients** and no glow, in backgrounds or in areas. Fills are one flat, light tint. The one exception is the line of a graph, when the person chooses one of the chrome sets; it has no area under it.
 - **No page titles.** The bar already says where you are. The title is only there for screen readers.
 - **Two typefaces:** Space Grotesk for words, JetBrains Mono for numbers, times and addresses.
 - **Colour means something:** the first colour is received, read and anything with a single value; the second is sent and written; amber is new, red is blocked or nearly full. Received is always above the line, sent below.
-- **The person chooses the colours.** Four themes and seven pairs, a fixed set, in `app/ui/look.js`. Dark is neutral ash grey, never navy. Never write a colour into a page; use the variables.
+- **The person chooses the colours.** Twelve themes, seven pairs and eight chrome sets, a fixed set, in `crates/ui/src/look.rs`. Dark is neutral ash grey, never navy. Never write a colour into a page; use the variables.
 - **Small charts are bars** (or dots or lines, if chosen), never thin spikes.
 - **The top of a chart is 5 to 25% above its largest value** (`top()` in `kit.js`), counted from what is really drawn.
 - **Nothing is written as 0**, never as a hyphen. What is not known says so in words.

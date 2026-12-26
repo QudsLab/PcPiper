@@ -12,7 +12,7 @@ Resource monitor, network map, firewall and per-app VPN for Windows, in one file
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20and%2011-0a78d1)
 ![Rust](https://img.shields.io/badge/made%20with-Rust-c25a06)
-[![Version](https://img.shields.io/github/v/tag/QudsLab/PcPiper?label=version)](CHANGELOG.md)
+[![Version](https://img.shields.io/github/v/release/QudsLab/PcPiper?include_prereleases&label=version)](https://github.com/QudsLab/PcPiper/releases)
 
 [Pictures](#pictures) · [Comparison](#comparison) · [Start](#start) · [How it works](docs/how-it-works.md) · [Contribute](CONTRIBUTING.md)
 
@@ -20,11 +20,12 @@ Resource monitor, network map, firewall and per-app VPN for Windows, in one file
 
 </div>
 
-- **One file, nothing to install.** Everything it keeps is in one folder beside it.
+- **One file.** Install it, or run it as it is. Everything it keeps is in one folder beside it.
+- **Light.** Its own window without a browser inside: about 45 to 65 MB of memory, about 100 with a drive open in Disk space.
 - **Nothing is sent anywhere.** No account, no telemetry. The content of packets is never read.
 - **Free software,** under the GPL.
 
-> PcPiper is young (0.1). It works on the computers it was made on; please tell us where it does not.
+> PcPiper is young: 0.0.1 is a development version. It works on the computers it was made on; please tell us where it does not.
 
 ## Pictures
 
@@ -33,10 +34,12 @@ Resource monitor, network map, firewall and per-app VPN for Windows, in one file
 | ![Traffic, live](docs/traffic.png) | ![Apps and countries as lines](docs/lines.png) |
 | **System** | **VPN and proxies for chosen apps** |
 | ![Processor, memory, graphics, disk and network](docs/system.png) | ![VPN page](docs/vpn.png) |
-| **Firewall** | **Light theme** |
-| ![Firewall](docs/firewall.png) | ![Traffic in the light theme](docs/light.png) |
+| **Firewall** | **Disk space** |
+| ![Firewall](docs/firewall.png) | ![Folders and files of a drive](docs/disk.png) |
+| **Twelve themes, eight kinds of chrome for the lines** | **Light, too** |
+| ![The panel for themes and colours](docs/looks.png) | ![Traffic in a light theme](docs/light.png) |
 
-Real pictures from a real computer; private apps and its place are left out. The small window stays on top of others:
+The real program with example data. The small window stays on top of others:
 
 <img src="docs/small.png" width="250" alt="Small window">
 
@@ -57,13 +60,14 @@ Real pictures from a real computer; private apps and its place are left out. The
 | Firewall profiles | Not yet | Premium | No |
 | Warning of ARP spoofing and evil twin networks | Not yet | Premium | No |
 | Watching other computers | No | Yes | No |
-| Installer and signed program | Not yet | Yes | Part of Windows |
+| Installer | Yes | Yes | Part of Windows |
+| Signed program | Not yet | Yes | Part of Windows |
 
 GlassWire as listed on its [pricing](https://www.glasswire.com/pricing/) and [feature](https://www.glasswire.com/features/) pages in December 2026. Something wrong? [Tell us](https://github.com/QudsLab/PcPiper/issues).
 
 ## What it does
 
-- **Traffic:** a live graph, received above and sent below, from 5 minutes to a month. Pull the slider or click a moment to see the apps, servers, types and countries of that time.
+- **Traffic:** a live graph of what is received and sent, from 5 minutes to a month. Pull the slider or click a moment to see the apps, servers, types and countries of that time.
 - **Map:** the countries your apps talk to, live or over a period, as a dotted map or as lines from each app to each country. Every country has its flag and its own colour; a switch colours by protocol instead (HTTPS, HTTP/3, HTTP, DNS). Your own network stands there as a router. A web socket looks like HTTPS or HTTP from outside, so it is not told apart.
 - **Apps:** every app with its use. One app opens its own network log, resources and processes. Each process has its last minute, command line, user, rights, parent, times, memory, open connections, and a way to end it.
 - **Log:** every connection and event as a diary, with search.
@@ -73,24 +77,29 @@ GlassWire as listed on its [pricing](https://www.glasswire.com/pricing/) and [fe
 - **Disk space:** every folder and file of a drive as a tree with sizes, and the same as a map. Known files say what they are and carry the logo of their program, such as Docker's disk. The last scan of each drive is kept; "Scan again" makes a new one while the old one stays in view. "Largest" lists the largest files, "Clean up" removes temporary files, crash dumps, caches and the Recycle Bin.
 - **Small window:** speeds, processor, memory, graphics, temperatures, on top of other windows, in the same theme. Choose what it shows; its graph has its own style, colours, height and time. With it open, the counting goes on after the big one is closed.
 
-Not there yet: speed limits for each app, ad and tracker blocking, looking into requests, the temperature of the processor, an installer, and Linux, macOS and Android.
+Not there yet: speed limits for each app, ad and tracker blocking, looking into requests, the temperature of the processor, and Linux, macOS and Android.
 
 ## Start
 
-You need Windows 10 or 11 (64-bit) and [Rust](https://rustup.rs).
+You need Windows 10 or 11 (64-bit). Take one of the two files from [Releases](https://github.com/QudsLab/PcPiper/releases):
+
+- **PcPiper-0.0.1-setup.exe** installs it for you, without administrator rights. It stands in the Start menu, and Windows removes it again under Settings, Apps, Installed apps. Removing asks whether the history goes too.
+- **PcPiper-0.0.1-portable.zip** needs no installing. Unpack it anywhere; to remove it, delete the folder.
+
+The program is not signed yet, so Windows may show "Windows protected your PC". The release lists the SHA-256 of both files. Compare it before you choose "Run anyway", or build it yourself with [Rust](https://rustup.rs):
 
 ```powershell
 git clone https://github.com/QudsLab/PcPiper
 cd PcPiper
 .\build.ps1
-.\output\whoisthere.exe
+.\output\PcPiper.exe
 ```
 
-That one file is the whole program (its file is still called `whoisthere.exe`, the first name of PcPiper). To remove it, delete the folder.
+That one file is the whole program, and its own installer when it has "setup" in its name.
 
 Most of it works as a normal user. Windows only lets administrators see the bytes of each app, block apps and start tunnels; PcPiper asks when you first need that. [What it does with these rights](docs/how-it-works.md#administrator-rights).
 
-**Keys:** `Ctrl+1` to `Ctrl+9` open the sections in the bar, `Ctrl+K` finds sections, apps and countries. Drag the bar to any side of the window; a double click on its grip puts it back. The palette in the title bar has four themes, seven pairs of colours and the look of the small window.
+**Keys:** `Ctrl+1` to `Ctrl+9` open the sections in the bar, `Ctrl+K` finds sections, apps and countries. Drag the bar to any side of the window; a double click on its grip puts it back. The palette in the title bar has twelve themes, seven pairs of colours, eight kinds of chrome for lines, and the look of the small window.
 
 ## Help
 

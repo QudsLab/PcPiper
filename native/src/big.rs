@@ -1,0 +1,201 @@
+//! The large window: what it asks for and what its buttons do. How it looks and counts is in `pcpiper_ui`.
+use crate::*;
+use pcpiper_ui::{kit::{art_bytes, decode}, look, shell::{Look, Shell, Win}, traffic::{Event, Talk, Traffic, RANGES}};
+use slint::Image;
+use std::{cell::{Cell, RefCell}, collections::HashSet, time::{Instant, SystemTime, UNIX_EPOCH}};
+
+thread_local! {
+    static PAGE: RefCell<Option<Traffic>> = const { RefCell::new(None) };
+    static SHELL: RefCell<Option<Shell>> = const { RefCell::new(None) };
+    /// When the shell has to be drawn again.
+    static DUE: Cell<Option<Instant>> = const { Cell::new(None) };
+    static DRESSED: RefCell<Option<Look>> = const { RefCell::new(None) };
+}
+fn shell<T>(f: impl FnOnce(&mut Shell) -> T) -> Option<T> { SHELL.with(|s| s.try_borrow_mut().ok().and_then(|mut s| s.as_mut().map(f))) }
+/// Something changed: draw it now.
+pub fn wake(w: &slint::Weak<BigWindow>) { DUE.set(None); tick(w.clone(), Duration::ZERO); }
+/// Does something with the page. Only the thread of the windows may.
+fn with<T>(w: &BigWindow, f: impl FnOnce(&mut Traffic, &BigWindow) -> T) -> Option<T> { PAGE.with(|p| p.try_borrow_mut().ok().and_then(|mut p| p.as_mut().map(|p| f(p, w)))) }
+fn clock() -> f64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()) }
+pub fn point(p: &whoisthere_core::model::Point) -> Point { Point { ts: p.ts, rx: p.rx, tx: p.tx, idle: p.idle } }
+
+/// How far the clock on the wall is ahead of the world's, in seconds.
+fn zone() -> i64 {
+    use windows_sys::Win32::System::Time::*;
+    unsafe {
+        let mut z: TIME_ZONE_INFORMATION = std::mem::zeroed();
+        let extra = match GetTimeZoneInformation(&mut z) { TIME_ZONE_ID_DAYLIGHT => z.DaylightBias, TIME_ZONE_ID_STANDARD => z.StandardBias, _ => 0 };
+        -(z.Bias + extra) as i64 * 60
+    }
+}
+const TIME_ZONE_ID_STANDARD: u32 = 1;
+const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
+
+pub fn open(w: &BigWindow) {
+    let _ = w.show();
+    SEEN.big.store(true, Relaxed);
+    let win = w.window();
+    win.set_minimized(false);
+    round(win); badge(win);
+    win.with_winit_window(|w| w.focus_window());
+    tick(w.as_weak(), Duration::from_millis(1));
+}
+/// Colours and kinds of graphs, for the whole window.
+fn dress(w: &BigWindow, l: &Look) {
+    let c = look::dress(w, l.theme(), &l.pair, &l.line);
+    let hair = look::colours(l.theme(), &l.pair, &l.line).0[4];
+    with(w, |p, w| { (p.colours, p.hair, p.kind, p.small) = (c, hair, l.graph, l.small); p.restyle(w); });
+}
+/// What the shell wants from the window.
+fn wishes(w: &BigWindow) {
+    let win = w.window();
+    for wish in shell(|s| s.wins()).unwrap_or_default() { match wish {
+        Win::Drag => { win.with_winit_window(|w| w.drag_window()); }
+        Win::Small => w.invoke_small(),
+        Win::Minimize => win.set_minimized(true),
+        Win::Maximize => win.set_maximized(!win.is_maximized()),
+        Win::Close => { let _ = w.hide(); closed(w); }
+        Win::Full(on) => win.set_fullscreen(on),
+        Win::Look => {}
+    } }
+}
+/// Nobody looks any more, and the small window may stay for days: what is not needed is given back.
+fn closed(w: &BigWindow) {
+    SEEN.big.store(false, Relaxed);
+    shell(|s| s.closed());
+    for (tag, job) in shell(|s| s.jobs()).unwrap_or_default() { does::it(w.as_weak(), tag, job); }
+}
+/// Draws, and comes back when the picture has moved far enough to be seen.
+fn tick(w: slint::Weak<BigWindow>, after: Duration) {
+    thread_local! { static TIMER: slint::Timer = slint::Timer::default(); }
+    TIMER.with(|t| t.start(slint::TimerMode::SingleShot, after, move || {
+        let Some(b) = w.upgrade() else { return };
+        if !SEEN.big.load(Relaxed) { return; }
+        let win = b.window();
+        if win.with_winit_window(|w| w.is_minimized().unwrap_or(false)).unwrap_or(false) { return tick(w.clone(), Duration::from_millis(300)); }
+        b.set_large(win.is_maximized());
+        thread_local! { static SIZE: Cell<(u32, u32, f32)> = const { Cell::new((0, 0, 0.0)) }; static GRAPH: Cell<(f32, f32, f32)> = const { Cell::new((0.0, 0.0, 0.0)) }; }
+        let size = (win.size().width, win.size().height, win.scale_factor());
+        if SIZE.replace(size) != size { DUE.set(None); }
+        let mut next = Duration::from_millis(300);
+        if DUE.get().is_none_or(|d| d <= Instant::now()) {
+            // The traffic has pictures of its own, so its colours come before the first frame in them.
+            if let Some(l) = shell(|s| s.look().clone()) { if DRESSED.with(|d| d.borrow().as_ref() != Some(&l)) { dress(&b, &l); DRESSED.set(Some(l)); } }
+            let wait = shell(|s| s.frame(&b, clock())).unwrap_or(Duration::from_millis(100));
+            DUE.set(Some(Instant::now() + wait));
+            for (tag, job) in shell(|s| s.jobs()).unwrap_or_default() { does::it(b.as_weak(), tag, job); }
+            wishes(&b);
+            let traffic = b.get_page() == 0;
+            if SEEN.traffic.swap(traffic, Relaxed) != traffic && traffic { b.invoke_again(); }
+        }
+        if let Some(d) = DUE.get() { next = next.min(d.saturating_duration_since(Instant::now())); }
+        if b.get_page() == 0 {
+            let size = (b.get_graph_width(), b.get_graph_height(), win.scale_factor());
+            if GRAPH.replace(size) != size { with(&b, |p, w| p.window_changed(w)); }
+            next = next.min(with(&b, |p, w| p.paint(w, clock())).unwrap_or(Duration::from_millis(50)));
+        }
+        tick(w.clone(), next.max(Duration::from_millis(1)));
+    }));
+}
+/// The answer to something the shell asked.
+pub fn answer(w: &slint::Weak<BigWindow>, tag: pcpiper_ui::shell::Tag, a: pcpiper_ui::shell::Answer) { shell(|s| s.answer(tag, a)); wake(w); }
+
+pub fn prepare(w: &BigWindow, small: slint::Weak<SmallWindow>, tell: mpsc::Sender<()>) {
+    PAGE.with(|p| *p.borrow_mut() = Some(Traffic::new(w, zone())));
+    SHELL.with(|s| { let mut new = Shell::new(w, zone()); new.start(); *s.borrow_mut() = Some(new); });
+    let me = w.as_weak();
+    w.window().on_close_requested(move || { if let Some(w) = me.upgrade() { closed(&w); } slint::CloseRequestResponse::HideWindow });
+    let say = tell.clone();
+    w.on_small(move || { if let Some(s) = small.upgrade() { if SEEN.small.load(Relaxed) { s.invoke_shut(); } else { little::open(&s); let _ = say.send(()); } } });
+    let say = tell.clone();
+    w.on_again(move || { let _ = say.send(()); });
+    macro_rules! to { ($name:ident, |$s:ident $(, $a:ident)*| $f:expr) => { { let me = w.as_weak(); w.$name(move |$($a),*| { if shell(|$s| $f).unwrap_or(false) { wake(&me); } }); } } }
+    to!(on_pointer, |s, what, x, y| s.point(what, x, y));
+    to!(on_wheel, |s, x, y, by| s.wheel(x, y, by));
+    to!(on_act, |s, key| { s.act(key); true });
+    to!(on_edited, |s, i, text| { s.edited(i, &text); true });
+    to!(on_done, |s, _i| { s.entered(); true });
+    { let me = w.as_weak(); w.on_typed(move |k, ctrl, shift| { let ours = shell(|s| s.key(&k, ctrl, shift)).unwrap_or(false); if ours { wake(&me); } ours }); }
+    let me = w.as_weak();
+    w.on_allow(move || { shell(|s| s.cx.count()); wake(&me); });
+    // An event in the graph leads to the log, to that event.
+    let me = w.as_weak();
+    w.on_tagged(move |i| { let Some(w) = me.upgrade() else { return }; if let Some(id) = with(&w, |p, w| p.tagged(w, i)).flatten() { shell(|s| s.show_event(id)); if let Some(n) = with(&w, |p, _| p.wish()) { *WISH.lock().unwrap() = n; } wake(&me); } });
+
+    // What a click changes in the page, and then what has to be asked for anew.
+    macro_rules! on { ($name:ident, |$p:ident, $w:ident $(, $a:ident)*| $f:expr) => { {
+        let (me, tell) = (w.as_weak(), tell.clone());
+        w.$name(move |$($a),*| { if let Some(w) = me.upgrade() {
+            let (ask, wish) = with(&w, |$p, $w| { let ask: bool = $f; (ask, $p.wish()) }).unwrap_or((false, *WISH.lock().unwrap()));
+            *WISH.lock().unwrap() = wish;
+            if ask { let _ = tell.send(()); }
+            tick(w.as_weak(), Duration::from_millis(4));
+        } });
+    } } }
+    on!(on_choose_range, |p, w, i| { p.choose_range(w, i as usize); true });
+    on!(on_resume, |p, w| { p.resume(w); true });
+    on!(on_narrow, |p, w, col, key| { p.narrow(w, col as usize, key.to_string()); false });
+    on!(on_point, |p, w, what, x| p.point(w, what, x));
+    on!(on_zoom, |p, w, x, by| { p.zoom(w, x, by as f64); true });
+    on!(on_slide, |p, w, what, x| p.slide(w, what, x));
+    on!(on_whole, |p, w| { p.whole(w); true });
+}
+pub struct Work { w: slint::Weak<BigWindow>, asked: Option<(Wish, Instant)>, waves: Option<(f64, Instant)>, events: Option<Instant>, had: HashSet<String> }
+impl Work {
+    pub fn new(w: slint::Weak<BigWindow>) -> Work { Work { w, asked: None, waves: None, events: None, had: HashSet::new() } }
+    /// False: the windows are gone.
+    pub fn show(&mut self, s: &Snapshot, live: &[Point], to: f64) -> bool {
+        let wish = *WISH.lock().unwrap();
+        let counted = s.traffic == whoisthere_core::model::Traffic::On;
+        let shot = s.clone();
+        if !SEEN.traffic.load(Relaxed) { return self.w.upgrade_in_event_loop(move |w| { shell(|s| s.snapshot(shot)); wake(&w.as_weak()); }).is_ok(); }
+        let now = wish.range == RANGES[0];
+        // A long time changes slowly.
+        let due = |last: &Option<(f64, Instant)>, secs: u64| last.is_none_or(|(r, at)| r != wish.range || at.elapsed() >= Duration::from_secs(secs));
+        let fresh = now || self.asked.is_none_or(|(w, at)| w != wish || at.elapsed() >= Duration::from_secs(if wish.range <= 10800.0 { 10 } else { 30 }));
+        let (rx, tx) = (s.host.rx, s.host.tx);
+        let mut news = None;
+        if fresh {
+            self.asked = Some((wish, Instant::now()));
+            let (points, step, to, part) = if now { (live.to_vec(), 0.5, to, false) } else { history(wish) };
+            let end = if now { clock() - 1.9 } else { to };
+            let (a, b) = wish.chosen.unwrap_or((end - wish.range * (1.0 - wish.part.0), end - wish.range * (1.0 - wish.part.1)));
+            let talks = match ask(&Request::Talks { from: a.floor() as i64, to: b.ceil() as i64, app: None }) { Ok(Reply::Talks(l)) => l, _ => vec![] };
+            let talks: Vec<Talk> = talks.into_iter().map(|t| Talk { app: t.app, title: t.title, path: t.path, remote: t.remote, country: t.country, port: t.port, udp: t.udp, rx: t.rx, tx: t.tx }).collect();
+            news = Some((points, step, to, part, talks));
+        }
+        let waves = (counted && due(&self.waves, if now { 3 } else { 30 })).then(|| {
+            self.waves = Some((wish.range, Instant::now()));
+            match ask(&Request::Waves { secs: wish.range as i64, lines: false, app: None }) { Ok(Reply::Waves(m)) => m.into_iter().map(|(k, v)| (k, v.into_iter().map(|p| p.map(f64::from)).collect())).collect(), _ => std::collections::HashMap::<String, Vec<[f64; 2]>>::new() }
+        });
+        let events = self.events.is_none_or(|at| at.elapsed() >= Duration::from_secs(5)).then(|| {
+            self.events = Some(Instant::now());
+            match ask(&Request::Events { limit: 200 }) { Ok(Reply::Events(l)) => l.into_iter().map(|e| Event { id: e.id, ts: e.ts as f64, title: e.title, bad: matches!(e.kind, EventKind::Blocked) }).collect(), _ => vec![] }
+        });
+        // Pictures are taken from the files once, before the names that need them are shown.
+        let (mut icons, mut flags) = (vec![], vec![]);
+        if let Some((.., talks)) = &news { for t in talks {
+            if !t.path.is_empty() && self.had.insert(t.path.clone()) { if let Some(p) = icon::png(&t.path).and_then(|b| decode(&b)) { icons.push((t.path.clone(), p)); } }
+            if t.country.len() == 2 && self.had.insert(t.country.clone()) { if let Some(p) = art_bytes(&format!("flag/{}.png", t.country.to_lowercase())).and_then(decode) { flags.push((t.country.clone(), p)); } }
+        } }
+        self.w.upgrade_in_event_loop(move |w| {
+            shell(|s| s.snapshot(shot)); wake(&w.as_weak());
+            w.set_down(pcpiper_ui::text::rate(rx).into()); w.set_up(pcpiper_ui::text::rate(tx).into());
+            with(&w, |p, w| {
+                p.icons.extend(icons.into_iter().map(|(k, b)| (k, Image::from_rgba8(b)))); p.flags.extend(flags.into_iter().map(|(k, b)| (k, Image::from_rgba8(b))));
+                if let Some((points, step, to, part, talks)) = news { p.history(w, wish, points, step, to, part); p.talks(w, talks, counted); }
+                if let Some(m) = waves { p.waves(w, m); }
+                if let Some(l) = events { p.events(l); }
+            });
+        }).is_ok()
+    }
+}
+/// A long time in minutes. When only a short part of it is looked at, every sample of that part.
+fn history(w: Wish) -> (Vec<Point>, f64, f64, bool) {
+    let end = clock();
+    let (a, b) = (end - w.range * (1.0 - w.part.0), end - w.range * (1.0 - w.part.1));
+    if b - a <= 7200.0 && w.range > 7200.0 && a > end - 172800.0 {
+        if let Ok(Reply::History(h)) = ask(&Request::Fine { from: a, to: b }) { if h.points.len() > 5 { return (h.points.iter().map(point).collect(), h.step as f64, end, true); } }
+    }
+    match ask(&Request::History { secs: w.range as i64, app: None }) { Ok(Reply::History(h)) => (h.points.iter().map(point).collect(), h.step as f64, h.to as f64, false), _ => (vec![], 60.0, end, false) }
+}

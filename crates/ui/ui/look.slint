@@ -1,0 +1,18 @@
+// Colours and sizes. The values come from `look.rs`, never from a page.
+import "../fonts/SpaceGrotesk-Regular.ttf";
+import "../fonts/SpaceGrotesk-Medium.ttf";
+import "../fonts/JetBrainsMono-Regular.ttf";
+
+export global Look {
+    in property <color> page; in property <color> panel; in property <color> bar; in property <color> raise;
+    in property <color> hair; in property <color> hair2; in property <color> ink; in property <color> body;
+    in property <color> soft; in property <color> faint; in property <color> land; in property <color> grid;
+    in property <color> rx; in property <color> tx; in property <color> bad: #e5484d; in property <color> fresh: #e8b04b; in property <color> chosen;
+    // Fingers need more room than a mouse.
+    in property <bool> touch;
+    out property <length> hit: touch ? 44px : 22px;
+    // Pictures of charts are sharp only on whole points.
+    public pure function whole(l: length) -> length { return floor(l / 1px) * 1px; }
+    out property <string> words: "Space Grotesk";
+    out property <string> numbers: "JetBrains Mono";
+}

@@ -1,0 +1,301 @@
+//! What every page is drawn with. A page says each time what is seen and asks at once whether it was pressed;
+//! only what is different from the last time reaches the screen. It knows points, not whether a mouse or a finger made them.
+use crate::{chart::Kind, look, signs::sign, Area, BigWindow, El, Input, Layer};
+use slint::{Color, ComponentHandle, Image, Model, ModelRc, VecModel};
+use std::{collections::HashMap, hash::{DefaultHasher, Hash, Hasher}, rc::Rc};
+
+pub type Id = u64;
+pub fn id(what: &str, of: impl Hash) -> Id { let mut h = DefaultHasher::new(); (what, of).hash(&mut h); h.finish() | 1 }
+
+/// A rectangle. Pages are laid out by cutting pieces off it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct R { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+pub fn r(x: f32, y: f32, w: f32, h: f32) -> R { R { x, y, w: w.max(0.0), h: h.max(0.0) } }
+impl R {
+    pub fn right(&self) -> f32 { self.x + self.w }
+    pub fn low(&self) -> f32 { self.y + self.h }
+    pub fn mid(&self) -> f32 { self.y + self.h / 2.0 }
+    pub fn inset(&self, x: f32, y: f32) -> R { r(self.x + x, self.y + y, self.w - 2.0 * x, self.h - 2.0 * y) }
+    pub fn cut_top(&mut self, h: f32) -> R { let c = r(self.x, self.y, self.w, h.min(self.h)); self.y += c.h; self.h -= c.h; c }
+    pub fn cut_low(&mut self, h: f32) -> R { let h = h.min(self.h); self.h -= h; r(self.x, self.y + self.h, self.w, h) }
+    pub fn cut_left(&mut self, w: f32) -> R { let c = r(self.x, self.y, w.min(self.w), self.h); self.x += c.w; self.w -= c.w; c }
+    pub fn cut_right(&mut self, w: f32) -> R { let w = w.min(self.w); self.w -= w; r(self.x + self.w, self.y, w, self.h) }
+    /// One of `n` beside each other.
+    pub fn col(&self, i: usize, n: usize, gap: f32) -> R { let w = (self.w - gap * (n as f32 - 1.0)) / n as f32; r(self.x + i as f32 * (w + gap), self.y, w, self.h) }
+    pub fn has(&self, (x, y): (f32, f32)) -> bool { x >= self.x && x < self.right() && y >= self.y && y < self.low() }
+    pub fn both(&self, o: &R) -> R { let (x, y) = (self.x.max(o.x), self.y.max(o.y)); r(x, y, self.right().min(o.right()) - x, self.low().min(o.low()) - y) }
+    pub fn centre(&self, w: f32, h: f32) -> R { r(self.x + (self.w - w) / 2.0, self.y + (self.h - h) / 2.0, w, h) }
+}
+
+/// Words, words that stand out, numbers.
+pub const W: u8 = 0; pub const B: u8 = 1; pub const N: u8 = 2;
+/// Left, right, middle.
+pub const AL: u8 = 0; pub const AR: u8 = 1; pub const AC: u8 = 2;
+
+/// The colours of the theme, as 0xAARRGGBB.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tones { pub page: u32, pub panel: u32, pub bar: u32, pub raise: u32, pub hair: u32, pub hair2: u32, pub ink: u32, pub body: u32, pub soft: u32, pub faint: u32, pub land: u32, pub grid: u32, pub rx: u32, pub tx: u32, pub bad: u32, pub fresh: u32, pub chosen: u32, pub dark: bool, pub fx: look::Fx, /** For kinds of files and of traffic. */ pub kinds: [u32; 7] }
+impl Tones {
+    pub fn of(theme: &str, pair: &str, fx: &str) -> Tones {
+        let (t, c) = look::colours(theme, pair, fx);
+        let dark = look::is_dark(theme);
+        let [page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid] = t.map(|v| 0xff00_0000 | v);
+        let kinds = if dark { [0xff7d7d7d, 0xff3f93f0, 0xffd9801f, 0xff1fa37a, 0xff9a6cf0, 0xffe0568a, 0xffa88a1a] } else { [0xffaeb5be, 0xff5a9fe6, 0xffe39a55, 0xff4bb291, 0xffa284ea, 0xffe27b9f, 0xffc2a63c] };
+        Tones { page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid, rx: 0xff00_0000 | c.rx, tx: 0xff00_0000 | c.tx, bad: if dark { 0xffe5484d } else { 0xffc42b3a }, fresh: if dark { 0xffe8b04b } else { 0xffa66e00 }, chosen: 0x1a00_0000 | ink & 0xff_ffff, dark, fx: c.fx, kinds }
+    }
+    pub fn pair(&self) -> look::Colours { look::Colours { rx: self.rx & 0xff_ffff, tx: self.tx & 0xff_ffff, line: self.hair2 & 0xff_ffff, grid: self.grid & 0xff_ffff, fx: self.fx } }
+}
+pub fn thin(c: u32, part: f32) -> u32 { ((part.clamp(0.0, 1.0) * 255.0) as u32) << 24 | c & 0xff_ffff }
+
+/// A picture with a number of its own, so two of them are compared at once.
+#[derive(Clone, Default)]
+pub struct Pic { pub n: u64, pub i: Image }
+#[derive(Clone, Default)]
+pub struct Piece { pub r: R, pub fill: u32, pub line: u32, pub round: f32, pub thick: f32, pub text: String, pub size: f32, pub font: u8, pub ink: u32, pub align: u8, pub wrap: bool, pub pic: Pic, pub sharp: bool, pub tint: u32, pub say: String, pub key: i32, pub on: bool }
+impl PartialEq for Piece {
+    fn eq(&self, o: &Piece) -> bool { self.r == o.r && self.fill == o.fill && self.line == o.line && self.round == o.round && self.thick == o.thick && self.size == o.size && self.font == o.font && self.ink == o.ink && self.align == o.align && self.wrap == o.wrap && self.pic.n == o.pic.n && self.sharp == o.sharp && self.tint == o.tint && self.key == o.key && self.on == o.on && self.text == o.text && self.say == o.say }
+}
+fn colour(c: u32) -> Color { Color::from_argb_encoded(c) }
+impl Piece { fn el(&self) -> El { El { x: self.r.x, y: self.r.y, w: self.r.w, h: self.r.h, fill: colour(self.fill), line: colour(self.line), round: self.round, thick: self.thick, text: self.text.as_str().into(), size: self.size, font: self.font as i32, ink: colour(self.ink), align: self.align as i32, wrap: self.wrap, pic: self.pic.i.clone(), drawn: self.pic.n != 0, sharp: self.sharp, tint: colour(self.tint), say: self.say.as_str().into(), key: self.key, on: self.on } } }
+
+#[derive(Clone, Copy, Default)]
+struct Hit { id: Id, r: R, cursor: u8 }
+/// What the pointer does to something.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Touch { pub over: bool, pub click: bool, pub held: bool, pub twice: bool }
+#[derive(Clone, PartialEq, Default)]
+struct Field { id: Id, r: R, hint: String, secret: bool, stamp: i32, wanted: bool }
+struct Kept { stamp: u64, pic: Pic, used: u64 }
+struct Shown { r: R, els: Vec<Piece>, model: Rc<VecModel<El>> }
+
+pub struct Ui {
+    pub t: Tones, pub scale: f32, pub size: (f32, f32), pub clock: f64, pub mouse: (f32, f32), pub from: (f32, f32), pub esc: bool, pub enter: bool, pub keys: String,
+    /// When something moves: how many seconds until it is drawn again.
+    pub soon: f64,
+    /// How charts are drawn, large and small.
+    pub graph: Kind, pub small: Kind,
+    /// How long lists were the last time.
+    talls: HashMap<Id, f32>,
+    layers: Vec<(R, Vec<Piece>)>, stack: Vec<usize>, hits: Vec<Hit>, old: Vec<Hit>, spots: Vec<Id>, scrolls: Vec<(Id, R, f32)>, offs: HashMap<Id, f32>,
+    began: Id, hot: Id, held: Id, clicked: Id, twice: Id, focus: Id, inside: bool, ring: bool, grabbed: f32,
+    count: usize, fields: Vec<Field>, was: Vec<Field>, texts: HashMap<Id, (String, i32)>, wanted: Id,
+    cache: HashMap<u64, Kept>, serial: u64, turn: u64, areas_was: Vec<R>,
+    shown: Vec<Shown>, top: Rc<VecModel<Layer>>, inputs: Rc<VecModel<Input>>, areas: Rc<VecModel<Area>>,
+}
+impl Ui {
+    pub fn new(w: &BigWindow) -> Ui {
+        let u = Ui { t: Tones::of("ash", "sky", ""), scale: 1.0, size: (0.0, 0.0), clock: 0.0, mouse: (-1.0, -1.0), from: (0.0, 0.0), esc: false, enter: false, keys: String::new(), soon: 9.0, graph: Kind::Line, small: Kind::Bars, talls: HashMap::new(), layers: vec![], stack: vec![], hits: vec![], old: vec![], spots: vec![], scrolls: vec![], offs: HashMap::new(), began: 0, hot: 0, held: 0, clicked: 0, twice: 0, focus: 0, inside: false, ring: false, grabbed: 0.0,
+            count: 0, fields: vec![], was: vec![], texts: HashMap::new(), wanted: 0, cache: HashMap::new(), serial: 0, turn: 0, areas_was: vec![], shown: vec![], top: Default::default(), inputs: Default::default(), areas: Default::default() };
+        w.set_layers(ModelRc::from(u.top.clone())); w.set_inputs(ModelRc::from(u.inputs.clone())); w.set_areas(ModelRc::from(u.areas.clone()));
+        u
+    }
+    pub fn begin(&mut self, w: &BigWindow, clock: f64) {
+        self.scale = w.window().scale_factor();
+        let s = w.window().size().to_logical(self.scale);
+        self.size = (s.width, s.height); self.clock = clock; self.soon = 9.0; self.turn += 1;
+        self.layers.clear(); self.hits.clear(); self.spots.clear(); self.scrolls.clear(); self.fields.clear();
+        self.stack.clear(); self.layer(r(0.0, 0.0, s.width, s.height));
+    }
+    /// Shows what was said since `begin`. True: something was pressed, so it has to be said once more.
+    pub fn end(&mut self, w: &BigWindow, areas: Vec<R>) -> bool {
+        let again = self.clicked != 0 || self.twice != 0 || self.esc || self.enter || !self.keys.is_empty();
+        self.clicked = 0; self.twice = 0; self.began = 0; self.esc = false; self.enter = false; self.keys.clear();
+        for (i, (at, els)) in std::mem::take(&mut self.layers).into_iter().enumerate() {
+            if i == self.shown.len() { let model = Rc::new(VecModel::default()); self.top.push(Layer { x: at.x, y: at.y, w: at.w, h: at.h, els: ModelRc::from(model.clone()) }); self.shown.push(Shown { r: at, els: vec![], model }); }
+            let s = &mut self.shown[i];
+            if s.r != at { s.r = at; self.top.set_row_data(i, Layer { x: at.x, y: at.y, w: at.w, h: at.h, els: ModelRc::from(s.model.clone()) }); }
+            for (k, p) in els.iter().enumerate() { match s.els.get(k) { Some(o) if o == p => {} Some(_) => s.model.set_row_data(k, p.el()), None => s.model.push(p.el()) } }
+            for _ in els.len()..s.els.len() { s.model.remove(els.len()); }
+            s.els = els;
+        }
+        let n = self.count;
+        while self.shown.len() > n { self.shown.pop(); self.top.remove(self.shown.len()); }
+        if self.fields != self.was {
+            for (i, f) in self.fields.iter().enumerate() {
+                if self.was.get(i) == Some(f) { continue; }
+                let v = Input { x: f.r.x, y: f.r.y, w: f.r.w, h: f.r.h, key: i as i32, text: self.texts.get(&f.id).map_or("", |t| &t.0).into(), hint: f.hint.as_str().into(), secret: f.secret, stamp: f.stamp, wanted: f.wanted };
+                if i < self.inputs.row_count() { self.inputs.set_row_data(i, v); } else { self.inputs.push(v); }
+            }
+            while self.inputs.row_count() > self.fields.len() { self.inputs.remove(self.inputs.row_count() - 1); }
+            self.was = self.fields.clone();
+        }
+        if areas != self.areas_was {
+            for (i, a) in areas.iter().enumerate() { let v = Area { x: a.x, y: a.y, w: a.w, h: a.h }; if i < self.areas.row_count() { self.areas.set_row_data(i, v); } else { self.areas.push(v); } }
+            while self.areas.row_count() > areas.len() { self.areas.remove(self.areas.row_count() - 1); }
+            self.areas_was = areas;
+        }
+        self.old = std::mem::take(&mut self.hits);
+        let was = self.hot; self.aim();
+        w.set_cursor(self.old.iter().rev().find(|h| h.id == self.hot).map_or(0, |h| h.cursor as i32));
+        if self.turn % 240 == 0 { let t = self.turn; self.cache.retain(|_, k| t - k.used < 240); }
+        again || was != self.hot
+    }
+    fn aim(&mut self) { self.hot = if self.held != 0 { self.held } else if !self.inside { 0 } else { self.old.iter().rev().find(|h| h.r.has(self.mouse)).map_or(0, |h| h.id) }; }
+
+    // ---------- what the window tells
+    /// True: something may look different now.
+    pub fn point(&mut self, what: i32, x: f32, y: f32) -> bool {
+        let was = self.hot;
+        if what != 3 { self.mouse = (x, y); self.inside = true; }
+        match what {
+            0 => { self.aim(); self.held = self.hot; self.began = self.hot; self.from = self.mouse; self.ring = false; self.focus = 0; true }
+            2 => { let h = std::mem::take(&mut self.held); self.aim(); if h != 0 && self.hot == h { self.clicked = h; } true }
+            3 => { self.inside = false; if self.held == 0 { self.mouse = (-1.0, -1.0); } self.aim(); true }
+            4 => { self.aim(); self.twice = self.hot; true }
+            _ => { self.aim(); self.held != 0 || was != self.hot || self.old.iter().any(|h| h.id == self.hot && h.cursor >= 2) }
+        }
+    }
+    /// The wheel. True: a list moved. False: whoever is under the pointer may use it.
+    pub fn wheel(&mut self, x: f32, y: f32, by: f32) -> bool {
+        self.mouse = (x, y);
+        let Some((id, _, most)) = self.scrolls.iter().rev().find(|s| s.1.has((x, y))).copied() else { return false };
+        let o = self.offs.entry(id).or_default(); *o = (*o - by * 1.4).clamp(0.0, most); true
+    }
+    pub fn act(&mut self, key: i32) { if let Some(id) = self.spots.get(key as usize) { self.clicked = *id; } }
+    pub fn edited(&mut self, i: i32, text: &str) { if let Some(f) = self.was.get(i as usize) { let e = self.texts.entry(f.id).or_default(); e.0 = text.into(); } }
+    /// True: it was for us.
+    pub fn key(&mut self, k: &str, shift: bool) -> bool {
+        match k {
+            "\u{1b}" => self.esc = true,
+            "\t" | "\u{19}" => {
+                let n = self.spots.len(); if n == 0 { return false; }
+                let at = self.spots.iter().position(|s| *s == self.focus);
+                self.focus = self.spots[match (at, shift || k != "\t") { (None, false) => 0, (None, true) => n - 1, (Some(i), false) => (i + 1) % n, (Some(i), true) => (i + n - 1) % n }]; self.ring = true;
+            }
+            "\n" | " " if self.focus != 0 => self.clicked = self.focus,
+            "\n" => self.enter = true,
+            _ => { self.keys = k.into(); }
+        }
+        true
+    }
+    pub fn enter(&mut self) { self.enter = true; }
+
+    // ---------- layers
+    fn at(&mut self) -> &mut (R, Vec<Piece>) { let i = *self.stack.last().unwrap(); &mut self.layers[i] }
+    /// What follows lies over everything before it and is cut off at `at`.
+    pub fn layer(&mut self, at: R) { self.layers.push((at, vec![])); self.count = self.layers.len(); self.stack.push(self.layers.len() - 1); }
+    pub fn close(&mut self) { if self.stack.len() > 1 { self.stack.pop(); } }
+    /// A list that can be longer than its place. `f` gets the rectangle of all of it; what is outside is not made.
+    pub fn scroll(&mut self, id: Id, at: R, inside: f32, f: impl FnOnce(&mut Ui, R)) {
+        let most = (inside - at.h).max(0.0);
+        let bar = r(at.right() - 9.0, at.y, 9.0, at.h);
+        let tall = (at.h * at.h / inside.max(1.0)).max(28.0);
+        let grip = id ^ 0x5c;
+        if self.held == grip { let d = (self.mouse.1 - self.from.1) / (at.h - tall).max(1.0) * most; let v = (self.grabbed + d).clamp(0.0, most); self.offs.insert(id, v); }
+        let off = { let o = self.offs.entry(id).or_default(); *o = o.clamp(0.0, most); *o };
+        if self.held != grip { self.grabbed = if self.hot == grip { off } else { self.grabbed }; }
+        self.layer(at); let i = self.scrolls.len(); self.scrolls.push((id, at, most));
+        f(self, r(at.x, at.y - off.round(), at.w, inside));
+        if most > 1.0 {
+            let y = at.y + (at.h - tall) * off / most;
+            let t = self.hit_as(grip, bar, 0);
+            self.rect(r(at.right() - 4.0, y, 3.0, tall), if t.over || t.held { self.t.soft } else { self.t.hair2 }, 0, 1.5);
+        }
+        self.scrolls[i].2 = most; self.close();
+    }
+    /// The same when only drawing it tells how long it is: `f` gives that back.
+    pub fn flow(&mut self, id: Id, at: R, f: impl FnOnce(&mut Ui, R) -> f32) {
+        let was = self.talls.get(&id).copied().unwrap_or(at.h); let mut now = was;
+        self.scroll(id, at, was, |ui, p| now = f(ui, p));
+        if (now - was).abs() > 0.5 { self.talls.insert(id, now); self.soon = 0.008; }
+    }
+    /// When it is drawn again at the latest.
+    pub fn again(&mut self, secs: f64) { self.soon = self.soon.min(secs); }
+    pub fn scroll_to(&mut self, id: Id, y: f32) { self.offs.insert(id, y.max(0.0)); }
+    /// Whether anything of it would be seen.
+    pub fn seen(&mut self, at: R) -> bool { let c = self.at().0; let b = c.both(&at); b.w > 0.0 && b.h > 0.0 }
+
+    // ---------- things
+    pub fn push(&mut self, mut p: Piece) -> bool {
+        let l = self.at(); let b = l.0.both(&p.r); if b.w <= 0.0 || b.h <= 0.0 { return false; }
+        p.r.x -= l.0.x; p.r.y -= l.0.y; l.1.push(p); true
+    }
+    pub fn rect(&mut self, r: R, fill: u32, line: u32, round: f32) { self.push(Piece { r, fill, line, round, thick: if line >> 24 != 0 { 1.0 } else { 0.0 }, ..Default::default() }); }
+    pub fn text(&mut self, r: R, text: &str, size: f32, ink: u32, font: u8, align: u8) { if !text.is_empty() && r.w > 2.0 { self.push(Piece { r, text: text.into(), size, ink, font, align, ..Default::default() }); } }
+    pub fn word(&mut self, r: R, text: &str, size: f32, ink: u32) { self.text(r, text, size, ink, W, AL); }
+    pub fn num(&mut self, r: R, text: &str, size: f32, ink: u32) { self.text(r, text, size, ink, N, AR); }
+    /// Words over several lines. Gives back how high they are.
+    pub fn para(&mut self, at: R, text: &str, size: f32, ink: u32) -> f32 {
+        let (mut lines, mut w, space) = (1, 0.0, wide(" ", size, W));
+        for p in text.split(' ') { let n = wide(p, size, W); if w > 0.0 && w + space + n > at.w - 1.0 { lines += 1; w = n; } else { w += if w > 0.0 { space + n } else { n }; } }
+        let h = lines as f32 * (size * 1.32).ceil() + 2.0;
+        self.push(Piece { r: r(at.x, at.y, at.w, h + 4.0), text: text.into(), size, ink, wrap: true, ..Default::default() }); h
+    }
+    pub fn picture(&mut self, r: R, pic: Pic, sharp: bool, tint: u32) { if pic.n != 0 { self.push(Piece { r, pic, sharp, tint, ..Default::default() }); } }
+    /// One of our own drawings, in one colour.
+    pub fn sign(&mut self, name: &str, x: f32, y: f32, size: f32, tint: u32) { let p = self.kept(id("sign", name), 0, |_| Image::load_from_svg_data(sign(name)).unwrap_or_default()); self.picture(r(x, y, size, size), p, false, tint); }
+    /// Makes a picture only when its `stamp` is another one than before.
+    pub fn kept(&mut self, key: u64, stamp: u64, make: impl FnOnce(f32) -> Image) -> Pic {
+        let turn = self.turn;
+        if let Some(k) = self.cache.get_mut(&key) { if k.stamp == stamp { k.used = turn; return k.pic.clone(); } }
+        self.serial += 1;
+        let i = make(self.scale);
+        let pic = Pic { n: if i.size().width == 0 { 0 } else { self.serial }, i };
+        self.cache.insert(key, Kept { stamp, pic: pic.clone(), used: turn }); pic
+    }
+    pub fn forget(&mut self) { self.cache.clear(); }
+
+    // ---------- touching
+    /// `cursor`: 0 arrow, 1 finger, 2 hand that grabs, 3 cross. With the last two every move is told.
+    pub fn hit_as(&mut self, id: Id, at: R, cursor: u8) -> Touch {
+        let c = self.at().0; let at = c.both(&at);
+        if at.w > 0.0 && at.h > 0.0 { self.hits.push(Hit { id, r: at, cursor }); }
+        Touch { over: self.hot == id, click: self.clicked == id, held: self.held == id, twice: self.twice == id }
+    }
+    pub fn hit(&mut self, id: Id, at: R) -> Touch { self.hit_as(id, at, 1) }
+    /// A place that can be pressed, with a name for those who do not see it, and for the keyboard.
+    pub fn spot(&mut self, id: Id, at: R, say: &str, round: f32, fill: u32, over: u32) -> Touch { self.spot_on(id, at, say, round, fill, over, false) }
+    #[allow(clippy::too_many_arguments)]
+    pub fn spot_on(&mut self, id: Id, at: R, say: &str, round: f32, fill: u32, over: u32, on: bool) -> Touch {
+        let t = self.hit(id, at); let key = self.spots.len() as i32; self.spots.push(id);
+        let ring = self.ring && self.focus == id;
+        self.push(Piece { r: at, fill: if t.over || t.held { over } else { fill }, line: if ring { self.t.ink } else { 0 }, thick: if ring { 1.5 } else { 0.0 }, round, say: say.into(), key, on, ..Default::default() });
+        t
+    }
+    /// Nothing under it can be touched.
+    pub fn cover(&mut self, id: Id, at: R) -> Touch { self.hit_as(id, at, 0) }
+    /// It was pressed just now.
+    pub fn began(&self, id: Id) -> bool { self.began == id }
+    /// The window has taken the pointer: it will not tell when it is let go.
+    pub fn let_go(&mut self) { self.held = 0; }
+    pub fn is_hot(&self, id: Id) -> bool { self.hot == id }
+    pub fn holds(&self, id: Id) -> bool { self.held == id }
+
+    // ---------- typing
+    pub fn field(&mut self, id: Id, at: R, hint: &str, secret: bool) -> String {
+        let (text, n) = self.texts.entry(id).or_default().clone();
+        // Half seen in a list: it is drawn, but nobody can type in it.
+        let c = self.at().0; if c.both(&at) != at { self.still(at, &text, hint, secret); return text; }
+        let wanted = self.wanted == id;
+        self.fields.push(Field { id, r: at, hint: hint.into(), secret, stamp: (id as i32 & 0xffff) << 12 | n & 0xfff, wanted }); if wanted { self.wanted = 0; }
+        text
+    }
+    pub fn typed(&self, id: Id) -> String { self.texts.get(&id).map(|t| t.0.clone()).unwrap_or_default() }
+    pub fn put(&mut self, id: Id, text: &str) { let e = self.texts.entry(id).or_default(); e.0 = text.into(); e.1 += 1; }
+    pub fn want(&mut self, id: Id) { self.texts.entry(id).or_default().1 += 1; self.wanted = id; }
+    pub fn count_fields(&self) -> usize { self.fields.len() }
+    /// Something lies over these fields: they are drawn, but nobody can type in them.
+    pub fn still_fields(&mut self, from: usize) {
+        for f in self.fields.split_off(from) {
+            let text = self.typed(f.id); self.still(f.r, &text, &f.hint, f.secret);
+        }
+    }
+    fn still(&mut self, at: R, text: &str, hint: &str, secret: bool) {
+        let t = self.t; self.rect(at, t.bar, t.hair2, 8.0);
+        if text.is_empty() { self.word(at.inset(12.0, 0.0), hint, 14.0, t.faint) } else { self.word(at.inset(12.0, 0.0), if secret { "••••" } else { text }, 14.0, t.ink) }
+    }
+}
+
+/// How wide a text is, from the fonts themselves.
+pub fn wide(text: &str, size: f32, font: u8) -> f32 {
+    thread_local! { static WIDTHS: std::cell::RefCell<HashMap<(u8, char), f32>> = Default::default(); static FACES: [ttf_parser::Face<'static>; 3] = [ttf_parser::Face::parse(include_bytes!("../fonts/SpaceGrotesk-Regular.ttf"), 0).unwrap(), ttf_parser::Face::parse(include_bytes!("../fonts/SpaceGrotesk-Medium.ttf"), 0).unwrap(), ttf_parser::Face::parse(include_bytes!("../fonts/JetBrainsMono-Regular.ttf"), 0).unwrap()]; }
+    WIDTHS.with(|w| { let mut w = w.borrow_mut(); text.chars().map(|c| *w.entry((font, c)).or_insert_with(|| FACES.with(|f| { let f = &f[font as usize]; f.glyph_index(c).and_then(|g| f.glyph_hor_advance(g)).map_or(if c as u32 > 0x2e80 { 1.0 } else { 0.6 }, |a| a as f32 / f.units_per_em() as f32) }))).sum::<f32>() * size })
+}
+
+#[test]
+fn cuts_and_measures() {
+    let mut a = r(10.0, 10.0, 100.0, 50.0);
+    assert_eq!((a.cut_left(30.0), a.cut_right(20.0), a), (r(10.0, 10.0, 30.0, 50.0), r(90.0, 10.0, 20.0, 50.0), r(40.0, 10.0, 50.0, 50.0)));
+    assert_eq!(r(0.0, 0.0, 100.0, 10.0).col(1, 2, 10.0), r(55.0, 0.0, 45.0, 10.0));
+    assert!((wide("00", 10.0, N) - 12.0).abs() < 0.1 && wide("Traffic", 14.0, W) > 35.0 && wide("Traffic", 14.0, W) < 60.0);
+}

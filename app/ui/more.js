@@ -3,9 +3,10 @@ import {h, set, list, ask, post, day, ago, svg, icon, empty, toggle, pick} from 
 
 /** Says why something can not work yet, with the button that changes it. */
 export const needs = (app, text) => h('div.ask', null, h('span', null, text), h('button.main', {onclick: app.count}, 'Allow as administrator'));
-let browsers = []; post('disk', 'Browsers').then(l => { if(Array.isArray(l)) browsers = l; }).catch(() => {});
-/** Every app that has a program of its own: browsers first, also those that do not run, then the ones that are online. */
-export function apps(shot){ const m = new Map(browsers.map(b => [b.app, {...b, net: 0, idle: true, browser: true}])); for(const p of shot?.procs || []) if(p.path && !p.app.startsWith('svc:') && p.app !== 'svchost.exe'){ const a = m.get(p.app) || {app: p.app, title: p.title, path: p.path, net: 0}; a.idle = false; a.net += p.rx + p.tx; m.set(p.app, a); } const online = new Set((shot?.conns || []).filter(c => c.remote).map(c => c.app)); return [...m.values()].map(a => ({...a, online: online.has(a.app)})).sort((a, b) => !!b.browser - !!a.browser || b.online - a.online || a.title.localeCompare(b.title)); }
+let known = []; post('disk', 'Programs').then(l => { if(Array.isArray(l)) known = l; }).catch(() => {});
+/** Every app that has a program of its own, also those that do not run: browsers, games, the ones that are online, the rest. */
+export function apps(shot){ const m = new Map(known.map(k => [k.app, {...k, net: 0, idle: true}])); for(const p of shot?.procs || []) if(p.path && !p.app.startsWith('svc:') && p.app !== 'svchost.exe'){ const a = m.get(p.app) || {app: p.app, title: p.title, path: p.path, net: 0}; a.idle = false; a.net += p.rx + p.tx; m.set(p.app, a); } const online = new Set((shot?.conns || []).filter(c => c.remote).map(c => c.app)); return [...m.values()].map(a => ({...a, online: online.has(a.app)})).sort((a, b) => first(b) - first(a) || b.online - a.online || a.title.localeCompare(b.title)); }
+const first = a => a.kind === 'browser' ? 2 : a.kind === 'game' ? 1 : 0;
 export const fits = (a, q) => !q || a.title.toLowerCase().includes(q) || a.path.toLowerCase().includes(q);
 
 let part = 'apps';

@@ -1,0 +1,26 @@
+[package]
+name = "pcpiper-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Nothing of one system belongs here: the same parts are for Windows and for phones.
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2"] }
+tiny-skia = "0.11"
+ttf-parser = "0.25"
+serde.workspace = true
+serde_json.workspace = true
+whoisthere-model = { path = "../model" }
+
+[build-dependencies]
+slint-build = "1.19"
+
+# Each system brings its own way to open a window: phones here, computers in `native`.
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["backend-android-activity-06"] }
+
+[dev-dependencies]
+slint = { version = "1.19", default-features = false, features = ["backend-winit", "renderer-software"] }

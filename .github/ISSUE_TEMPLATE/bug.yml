@@ -9,7 +9,7 @@ body:
     attributes: {label: Windows version, placeholder: "Windows 11 24H2"}
     validations: {required: true}
   - type: input
-    attributes: {label: PcPiper version, placeholder: "0.1.0"}
+    attributes: {label: PcPiper version, placeholder: "0.0.1"}
     validations: {required: true}
   - type: dropdown
     attributes: {label: Administrator rights allowed, options: ["Yes", "No"]}

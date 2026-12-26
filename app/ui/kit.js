@@ -73,7 +73,8 @@ const P = {
   router: '<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.500h.01M11 16.500h.01M17 13V8M8.500 5.500a12 12 0 0 1 7 0M10.500 8.500a6 6 0 0 1 3 0"/>', windows: '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>', program: '<rect x="3" y="5" width="18" height="14" rx="2.500"/><path d="M3 9.500h18M6.500 7.300h.01M9 7.300h.01"/>',
   grow: '<path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/>', shrink: '<path d="M20 10h-6V4M14 10l7-7M4 14h6v6M10 14l-7 7"/>', key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3"/>', chip: '<rect x="4" y="6" width="16" height="12" rx="2"/><circle cx="9" cy="12" r="2.500"/><path d="M15 9v6M8 18v3M12 18v3M16 18v3"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>',
   gear: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
-  look: '<path d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 2-2 0-1.500-1-2 0-3s5 1 6.500-1.500C22 9 17 3 12 3z"/><circle cx="8" cy="10" r=".8"/><circle cx="12" cy="7.500" r=".8"/><circle cx="16" cy="10" r=".8"/>', disk: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M12 11h9M3 14h9"/>', flow: '<path d="M3 6c9 0 9 12 18 12M3 18c9 0 9-12 18-12"/>', pause: '<path d="M9 5v14M15 5v14"/>', play: '<path d="M8 5l11 7-11 7z"/>', more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>', find: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.500 4.500"/>', pin: '<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>', open: '<path d="M5 12h14M13 6l6 6-6 6"/>',
+  look: '<path d="M12 3a9 9 0 1 0 0 18c1.500 0 2-1 2-2 0-1.500-1-2 0-3s5 1 6.500-1.500C22 9 17 3 12 3z"/><circle cx="8" cy="10" r=".8"/><circle cx="12" cy="7.500" r=".8"/><circle cx="16" cy="10" r=".8"/>', ram: '<path d="M3 7h18v3.200a1.800 1.800 0 0 0 0 3.600V17H3v-3.200a1.800 1.800 0 0 0 0-3.600z"/><path d="M7.500 10v4M12 10v4M16.500 10v4M6.500 17v2.500M10.200 17v2.500M13.800 17v2.500M17.500 17v2.500"/>', gpu: '<path d="M3 4v16"/><rect x="3" y="6" width="18.500" height="11" rx="1.800"/><circle cx="8.700" cy="11.500" r="2.700"/><circle cx="16" cy="11.500" r="2.700"/><path d="M7 17v2.500h7V17"/>',
+  drive: '<rect x="5" y="3" width="14" height="18" rx="2.200"/><circle cx="12" cy="10" r="4.500"/><path d="M12 10l-3 6.500M12 10h.01M16 18h.01"/>', ssd: '<rect x="4" y="4.500" width="16" height="15" rx="2.200"/><path d="M8 8.500h8v4.500H8zM8 16.300h.01M12 16.300h.01M16 16.300h.01"/>', disk: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M12 11h9M3 14h9"/>', flow: '<path d="M3 6c9 0 9 12 18 12M3 18c9 0 9-12 18-12"/>', pause: '<path d="M9 5v14M15 5v14"/>', play: '<path d="M8 5l11 7-11 7z"/>', more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>', find: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.500 4.500"/>', pin: '<path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/>', open: '<path d="M5 12h14M13 6l6 6-6 6"/>',
   firewall: '<path d="M12 3l8 3v5c0 5-3.500 8.500-8 10-4.500-1.500-8-5-8-10V6z"/>', devices: '<rect x="3" y="5" width="13" height="10" rx="1.500"/><path d="M7 19h5"/><rect x="17" y="10" width="4.500" height="9" rx="1"/>', vpn: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', Blocked: '<circle cx="12" cy="12" r="8.500"/><path d="M6 6l12 12"/>',
   FirstNetwork: '<path d="M4 12a8 8 0 0 1 16 0M8 12a4 4 0 0 1 8 0"/><circle cx="12" cy="13" r="1.500"/>', ProgramChanged: '<path d="M20 12a8 8 0 1 1-2.500-5.800M20 3v4h-4"/>', PortOpened: '<path d="M6 21V4h9v17M3 21h18M15 6h3v15"/>',
 };
@@ -152,24 +153,40 @@ export function empty(home, text){ home._rows?.clear(); if(home.childElementCoun
 /** A switch. `put` changes how it looks without calling back. */
 export function toggle(label, change){ const e = h('button.switch', {role: 'switch', 'aria-label': label, 'aria-checked': 'false', onclick: () => { const v = e.getAttribute('aria-checked') !== 'true'; e.put(v); change(v); }}, h('i')); e.put = v => e.setAttribute('aria-checked', String(v)); return e; }
 
-/** One column of a small chart: a bar or a pile of dots, away from the line at `y`. `up` is -1 or 1. */
-export function column(c, x, wide, y, tall, up, dots){
-  if(tall <= 0) return;
-  if(!dots){ c.beginPath(); c.roundRect(x, up < 0 ? y - tall : y, wide, tall, Math.min(1.5, wide / 2)); c.fill(); return; }
-  const gap = wide + 1.2; for(let k = 0; k < Math.max(1, Math.round(tall / gap)); k++){ c.beginPath(); c.arc(x + wide / 2, y + up * (k + .5) * gap, wide / 2, 0, 7); c.fill(); }
+/** Dots as a pattern: a whole grid costs as much as a few boxes. `S` is the distance of two, on whole pixels. */
+const tiles = new Map();
+export function dotted(c, colour, size){
+  const k = devicePixelRatio, n = Math.max(3, Math.round(size * k)), key = colour + n; let p = tiles.get(key);
+  if(!p){ if(tiles.size > 60) tiles.clear(); const t = h('canvas', {width: n, height: n}), g = t.getContext('2d'); g.fillStyle = colour; g.beginPath(); g.arc(n / 2, n / 2, n * .3, 0, 7); g.fill(); tiles.set(key, p = c.createPattern(t, 'repeat')); }
+  return {S: n / k, /** One dot has its corner here. */ at(x, y){ p.setTransform(new DOMMatrix([1 / k, 0, 0, 1 / k, x, y])); c.fillStyle = p; }};
 }
-/** Received above, sent below, small enough for a row. Each has its own height: it shows when, the number beside it how much. */
+/** A full grid of dots, lit from the ground at `y`. `get(k)` tells of each column: {lit: [[colour, part of 1], ...] on top of each other, peak, shade}. */
+export function dotGrid(c, x, n, y, size, rows, get){
+  const off = css('--grid'), S = dotted(c, off, size).S, by = new Map(), put = (col, k, from, to) => { if(to > from) (by.get(col) || by.set(col, []).get(col)).push([k, from, to]); };
+  const row = v => v > 0 ? Math.max(1, Math.round(v * rows)) : 0;
+  for(let k = 0; k < n; k++){ const {lit, peak = 0, shade} = get(k); let at = 0; for(const [col, v] of lit){ const to = Math.min(rows, at + row(v)); put(col, k, at, to); at = to; } const top = Math.min(rows, Math.max(at, row(peak))); if(shade) put(shade + '66', k, at, top); put(off, k, shade ? top : at, rows); }
+  for(const [col, l] of by){ dotted(c, col, size).at(x, y); for(const [k, a, b] of l) c.fillRect(x + k * S, y - b * S, S, (b - a) * S); }
+}
+/** Bars on top of each other, standing on `y`. `parts` are [colour, height]. */
+export function pile(c, x, wide, y, parts){ for(const [col, tall] of parts) if(tall > 0){ c.fillStyle = col; c.beginPath(); c.roundRect(x, y - tall, wide, tall, Math.min(1.5, wide / 2, tall / 2)); c.fill(); y -= tall + 1; } }
+/** What stands for a part of the computer, in a ring that shows how much of it is used, or in a plain circle. */
+export const dial = (name, ring) => h('span.dial' + (ring ? '' : '.flat'), null, ring, svg(name));
+/** Something stands still and this lets it go on. Always red, so it is found at once. */
+export const resume = go => h('button.main.stopped', {hidden: true, title: 'Show the present again', onclick: go}, svg('play'), 'Resume');
+/** Received and sent, small enough for a row, both from the same ground: lines lie over each other, bars and dots stand on each other. */
 export function wave(label, own){
   const e = h('canvas.wave', {role: 'img', 'aria-label': label || 'Traffic over the time'}); let v = null, w = 0, t = 0, was = '';
   const draw = () => {
-    if(!w) return; const c = e.getContext('2d'), mid = Math.round(t * .6) + .5; c.clearRect(0, 0, w, t); c.lineWidth = 1;
-    c.strokeStyle = css('--hair2'); c.beginPath(); c.moveTo(0, mid); c.lineTo(w, mid); c.stroke(); if(!v) return;
-    const most = Math.max(1, ...v.map(p => Math.max(p[0], p[1] * 1.5)));
-    for(const [i, col, up] of [[0, css('--rx'), -1], [1, css('--tx'), 1]]){
-      c.fillStyle = c.strokeStyle = col; const n = v.length, high = k => v[k][i] > 0 ? Math.max(1.5, v[k][i] / most * (mid - 2)) : 0;
-      const kind = own?.kind || style.small; if(kind === 'line'){ c.beginPath(); for(let k = 0; k < n; k++) c.lineTo(k / (n - 1) * w, mid + up * high(k)); c.lineWidth = 1.3; c.lineJoin = 'round'; c.stroke(); c.lineTo(w, mid); c.lineTo(0, mid); c.fillStyle = col + '40'; c.fill(); continue; }
-      const step = w / n, wide = Math.max(1.5, Math.min(kind === 'dots' ? 3 : 5, step * .62)); for(let k = 0; k < n; k++) column(c, k * step + (step - wide) / 2, wide, mid + up, high(k), up, kind === 'dots');
+    if(!w) return; const c = e.getContext('2d'), kind = own?.kind || style.small, rx = css('--rx'), tx = css('--tx'); c.clearRect(0, 0, w, t);
+    const most = Math.max(1, ...(v || []).map(p => kind === 'line' ? Math.max(p[0], p[1]) : p[0] + p[1]));
+    if(kind === 'dots'){ const S = dotted(c, rx, 4).S, n = Math.floor(w / S); return dotGrid(c, (w - n * S) / 2, n, t, 4, Math.floor(t / S), k => { const [a, b] = v ? v[Math.floor(k / n * v.length)] : [0, 0]; return {lit: [[rx, a / most], [tx, b / most]]}; }); }
+    c.lineWidth = 1; c.strokeStyle = css('--hair2'); c.beginPath(); c.moveTo(0, t - .5); c.lineTo(w, t - .5); c.stroke(); if(!v) return;
+    const n = v.length, base = t - 1, high = q => q > 0 ? Math.max(1.5, q / most * (base - 2)) : 0;
+    if(kind === 'line'){
+      const path = i => { c.beginPath(); for(let k = 0; k < n; k++) c.lineTo(k / (n - 1) * w, base - high(v[k][i])); }; c.lineWidth = 1.3; c.lineJoin = 'round';
+      for(const [i, col] of [[0, rx], [1, tx]]){ path(i); c.lineTo(w, base); c.lineTo(0, base); c.fillStyle = col + '38'; c.fill(); } for(const [i, col] of [[0, rx], [1, tx]]){ path(i); c.strokeStyle = col; c.stroke(); } return;
     }
+    const step = w / n, wide = Math.max(1.5, Math.min(5, step * .62)); for(let k = 0; k < n; k++) pile(c, k * step + (step - wide) / 2, wide, base, [[rx, high(v[k][0])], [tx, high(v[k][1])]]);
   };
   sharp(e, (a, b) => { w = a; t = b; draw(); });
   e.data = n => { const key = theme + (own?.kind || style.small) + (n ? n.join() : ''); if(key === was) return; was = key; v = n?.length > 1 ? n : null; draw(); };

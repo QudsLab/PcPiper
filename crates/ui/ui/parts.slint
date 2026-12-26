@@ -1,0 +1,89 @@
+import { Look } from "look.slint";
+
+export component Word inherits Text { font-family: Look.words; font-size: 11.5px; color: Look.soft; vertical-alignment: center; }
+export component Num inherits Text { font-family: Look.numbers; font-size: 11.5px; color: Look.ink; vertical-alignment: center; }
+
+export component Dot inherits Rectangle { width: 8px; height: 8px; border-radius: 4px; }
+
+export component IconButton inherits Rectangle {
+    in property <image> icon; in property <string> label; callback clicked;
+    width: max(24px, Look.touch ? Look.hit : 0px); height: Look.hit; border-radius: 6px;
+    background: touch.has-hover || focus.has-focus ? Look.hair2 : Look.raise;
+    accessible-role: button; accessible-label: label; accessible-action-default => { root.clicked(); }
+    Image { source: root.icon; colorize: Look.ink; width: 14px; height: 14px; }
+    focus := FocusScope { width: 0px; height: 0px; key-pressed(e) => { if (e.text == Key.Return || e.text == " ") { root.clicked(); return accept; } reject } }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+export component Meter inherits Rectangle {
+    in property <float> share; in property <bool> hot;
+    height: 3px; border-radius: 1.5px; background: Look.grid;
+    Rectangle { x: 0px; height: 100%; width: parent.width * clamp(root.share, 0, 1); border-radius: 1.5px; background: root.hot ? Look.bad : Look.rx; animate width { duration: 300ms; easing: ease-out; } }
+}
+
+export struct Reading { name: string, value: string, share: float, hot: bool }
+
+export component Cell inherits Rectangle {
+    in property <Reading> reading; height: 23px;
+    accessible-role: text; accessible-label: reading.name + " " + reading.value;
+    Word { x: 0px; y: 0px; height: 16px; text: root.reading.name; }
+    Num { x: parent.width - self.width; y: 0px; height: 16px; text: root.reading.value; }
+    Meter { y: 20px; x: 0px; width: 100%; share: root.reading.share; hot: root.reading.hot; }
+}
+
+// Readings beside each other, as many columns as fit: two in the small window, two on a phone, more on a tablet.
+export component Cells inherits Rectangle {
+    in property <[Reading]> readings; in property <length> least: 96px;
+    property <length> gap: 16px; property <int> columns: max(1, floor((self.width + gap) / (least + gap)));
+    property <length> one: (self.width - (columns - 1) * gap) / columns;
+    height: readings.length == 0 ? 0px : ceil(readings.length / columns) * 31px - 8px;
+    for r[i] in root.readings: Cell { x: mod(i, root.columns) * (root.one + root.gap); y: floor(i / root.columns) * 31px; width: root.one; reading: r; }
+}
+
+export component Panel inherits Rectangle { background: Look.panel; border-radius: 12px; border-width: 1px; border-color: Look.hair2; }
+
+// A button with words. `loud` stands out, `red` lets something go on that stands still.
+export component Press inherits Rectangle {
+    in property <string> text; in property <image> icon; in property <bool> loud; in property <bool> red; callback clicked;
+    width: line.preferred-width + 28px; height: max(32px, Look.touch ? Look.hit : 0px); border-radius: 8px;
+    background: red ? (area.has-hover ? #d5394a : #c42b3a) : loud ? Look.ink : area.has-hover ? Look.raise : transparent;
+    border-width: red || loud ? 0px : 1px; border-color: Look.hair2;
+    accessible-role: button; accessible-label: text; accessible-action-default => { root.clicked(); }
+    line := HorizontalLayout { alignment: center; spacing: 8px;
+        if root.icon.width > 0: VerticalLayout { alignment: center; Image { source: root.icon; colorize: root.red ? #fff : root.loud ? Look.page : Look.ink; width: 14px; height: 14px; } }
+        Word { text: root.text; font-size: 14px; font-weight: 540; color: root.red ? #fff : root.loud ? Look.page : Look.ink; }
+    }
+    area := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+// One of a few.
+export component Pick inherits Rectangle {
+    in property <[string]> options; in property <int> chosen; callback choose(int);
+    width: line.preferred-width + 6px; height: max(34px, Look.touch ? Look.hit : 0px); border-radius: 9px; background: Look.raise; border-width: 1px; border-color: Look.hair;
+    line := HorizontalLayout { x: 3px; y: 3px; width: self.preferred-width; height: parent.height - 6px; spacing: 1px;
+        for o[i] in root.options: Rectangle {
+            width: word.preferred-width + 22px; border-radius: 6px; background: root.chosen == i ? Look.chosen : transparent;
+            accessible-role: button; accessible-label: o; accessible-action-default => { root.choose(i); }
+            word := Word { text: o; font-size: 13px; color: root.chosen == i || area.has-hover ? Look.ink : Look.soft; }
+            area := TouchArea { mouse-cursor: pointer; clicked => { root.choose(i); } }
+        }
+    }
+}
+
+export component Figure inherits Rectangle {
+    in property <string> name; in property <string> value; in property <color> colour: transparent; in property <length> least: 92px; property <bool> dotted: colour.alpha > 0;
+    width: max(least, max(number.preferred-width, word.preferred-width + (dotted ? 14px : 0px))); height: 40px;
+    if root.dotted: Dot { x: 0px; y: 6px; width: 7px; height: 7px; background: root.colour; }
+    word := Word { x: root.dotted ? 14px : 0px; y: 0px; height: 19px; text: root.name; font-size: 13px; }
+    number := Num { x: 0px; y: 20px; height: 20px; text: root.value; font-size: 15px; letter-spacing: -0.3px; color: root.dotted ? root.colour : Look.ink; }
+}
+
+// What does not fit is scrolled; the bar is thin and only there when it is needed.
+export component Scroll inherits Rectangle {
+    in property <length> inside; clip: true;
+    flick := Flickable { width: 100%; height: 100%; interactive: Look.touch; content-height: max(root.inside, root.height); content-width: root.width; @children }
+    if root.inside > root.height + 1px: Rectangle {
+        x: parent.width - 3px; width: 3px; border-radius: 1.5px; background: Look.hair2;
+        height: max(24px, root.height * root.height / root.inside); y: (root.height - self.height) * clamp(-flick.content-y / (root.inside - root.height), 0, 1);
+    }
+}

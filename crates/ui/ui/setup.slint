@@ -1,0 +1,34 @@
+import { Look } from "look.slint";
+import { Word, Press, IconButton } from "parts.slint";
+
+component Tick inherits Rectangle {
+    in property <string> text; in-out property <bool> on; height: max(30px, Look.touch ? Look.hit : 0px);
+    accessible-role: checkbox; accessible-label: text; accessible-checked: on; accessible-action-default => { root.on = !root.on; }
+    Rectangle { x: 0px; width: 18px; height: 18px; border-radius: 5px; background: root.on ? Look.ink : transparent; border-width: 1px; border-color: root.on ? Look.ink : area.has-hover ? Look.soft : Look.hair2;
+        if root.on: Path { width: 10px; height: 8px; viewbox-width: 10; viewbox-height: 8; stroke: Look.page; stroke-width: 2px; commands: "M1 4 L4 7 L9 1"; } }
+    Word { x: 28px; text: root.text; font-size: 14px; color: Look.body; }
+    area := TouchArea { mouse-cursor: pointer; clicked => { root.on = !root.on; } }
+}
+
+// Puts the program on this computer, or takes it away.
+export component SetupWindow inherits Window {
+    in property <string> heading; in property <string> about; in property <string> place; in property <string> trouble;
+    in property <string> go; in property <bool> done; in property <string> tick; in-out property <bool> ticked; in property <string> leave: "Cancel";
+    callback act; callback shut; callback drag;
+    title: root.heading; no-frame: true; width: 480px; height: 316px; background: Look.panel; default-font-family: Look.words;
+    TouchArea { moved => { if (self.pressed) { root.drag(); } } }
+    IconButton { x: parent.width - 38px; y: 14px; icon: @image-url("../icons/close.svg"); label: "Close"; clicked => { root.shut(); } }
+    Image { x: 28px; y: 28px; width: 56px; height: 56px; source: @image-url("../icons/app.png"); }
+    Text { x: 102px; y: 28px; height: 30px; width: 320px; text: root.heading; font-size: 21px; font-weight: 540; color: Look.ink; vertical-alignment: center; }
+    Word { x: 102px; y: 58px; height: 24px; width: 350px; text: root.about; font-size: 14px; overflow: elide; }
+    Rectangle { x: 28px; y: 112px; width: parent.width - 56px; height: 62px; border-radius: 10px; border-width: 1px; border-color: Look.hair2; background: Look.bar;
+        Word { x: 14px; y: 9px; height: 18px; text: "Folder"; font-size: 12px; }
+        Text { x: 14px; y: 29px; height: 22px; width: parent.width - 28px; text: root.place; font-family: Look.numbers; font-size: 12px; color: Look.ink; overflow: elide; vertical-alignment: center; }
+    }
+    if root.tick != "" && !root.done: Tick { x: 28px; y: 186px; width: parent.width - 56px; text: root.tick; on <=> root.ticked; }
+    if root.trouble != "": Text { x: 28px; y: 218px; width: parent.width - 56px; height: 36px; text: root.trouble; font-size: 13px; color: Look.bad; wrap: word-wrap; vertical-alignment: center; }
+    HorizontalLayout { x: 28px; y: parent.height - 56px; width: parent.width - 56px; height: 34px; spacing: 10px; alignment: end;
+        Press { text: root.leave; clicked => { root.shut(); } }
+        if root.go != "": Press { text: root.go; loud: true; clicked => { root.act(); } }
+    }
+}

@@ -1,0 +1,111 @@
+import { Look } from "look.slint";
+import { Word, Num, Dot, Panel, Press, Pick, Figure, Scroll } from "parts.slint";
+
+// `sign` stands where there is no picture: 1 a part of Windows, 2 a program, 3 the own network.
+export struct Row { key: string, name: string, picture: image, sign: int, flag: bool, amount: string, rx: float, tx: float, wave: image, waves: bool, chosen: bool }
+export struct Mark { x: length, text: string }
+export struct Tag { x: length, text: string, bad: bool, event: int }
+
+component Line inherits Rectangle {
+    in property <Row> it; in property <bool> counted; callback clicked;
+    height: counted ? 38px : 33px; border-radius: 7px; background: it.chosen ? Look.chosen : area.has-hover ? Look.raise : transparent;
+    accessible-role: button; accessible-label: it.name + ", " + it.amount; accessible-action-default => { root.clicked(); }
+    property <length> left: it.sign == 0 && it.picture.width == 0 ? 8px : it.flag || it.sign == 3 ? 42px : 39px;
+    property <length> middle: 16px;
+    if it.picture.width > 0: Image { x: 8px; y: root.middle - self.height / 2; width: it.flag ? 24px : 21px; height: it.flag ? 18px : 21px; source: it.picture; image-fit: contain; image-rendering: smooth;
+        if it.flag: Rectangle { border-width: 1px; border-color: Look.hair; } }
+    if it.sign > 0: Rectangle { x: 8px; y: root.middle - 10.5px; width: 21px; height: 21px; border-radius: 5px; background: it.sign == 3 ? transparent : Look.raise;
+        Image { width: it.sign == 3 ? 19px : 13px; height: self.width; colorize: Look.ink; source: it.sign == 1 ? @image-url("../icons/windows.svg") : it.sign == 2 ? @image-url("../icons/program.svg") : @image-url("../icons/router.svg"); } }
+    Word { x: root.left; y: 0px; height: 2 * root.middle; width: max(0px, (it.waves ? parent.width - 94px - root.wide : parent.width - amount.preferred-width - 18px) - self.x); text: it.name; font-size: 14px; color: Look.ink; overflow: elide; }
+    // Where it is narrow, the name matters more than the oldest part of the chart.
+    property <length> wide: self.width < 290px ? 44px : 84px;
+    if it.waves: Rectangle { x: parent.width - 86px - root.wide; y: root.middle - 12px; width: root.wide; height: 24px; clip: true; Image { x: parent.width - 84px; width: 84px; height: 24px; source: it.wave; image-fit: fill; } }
+    amount := Num { x: parent.width - self.width - 8px; y: 0px; height: 2 * root.middle; text: it.amount; font-size: 13px; }
+    if root.counted: Rectangle { x: 8px; y: 31px; width: parent.width - 16px; height: 3px; border-radius: 1.5px; background: Look.grid;
+        Rectangle { x: 0px; width: parent.width * it.rx; border-radius: 1.5px; background: Look.rx; }
+        Rectangle { x: parent.width * it.rx + 2px; width: max(0px, parent.width * it.tx - 2px); border-radius: 1.5px; background: Look.tx; }
+    }
+    area := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
+component Column inherits Panel {
+    in property <string> title; in property <string> count; in property <[Row]> rows; in property <bool> counted; in property <bool> offer; callback clicked(string); callback allow;
+    property <length> each: counted ? 38px : 33px;
+    Word { x: 16px; y: 14px; height: 20px; text: root.title; font-size: 14px; font-weight: 540; color: Look.ink; }
+    Num { x: 16px + title-width.preferred-width + 9px; y: 14px; height: 20px; text: root.count; font-size: 13px; color: Look.soft; }
+    title-width := Word { visible: false; text: root.title; font-size: 14px; font-weight: 540; }
+    if root.offer: Word { x: parent.width - self.width - 16px; y: 14px; height: 20px; text: "Show bytes"; font-size: 13px; color: ask.has-hover ? Look.ink : Look.soft; ask := TouchArea { mouse-cursor: pointer; clicked => { root.allow(); } }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Look.hair2; } }
+    Scroll { x: 8px; y: 42px; width: parent.width - 16px; height: parent.height - 43px; inside: root.rows.length * root.each + 10px;
+        for r[i] in root.rows: Line { x: 0px; y: i * root.each; width: parent.width; it: r; counted: root.counted; clicked => { root.clicked(r.key); } }
+    }
+    if root.rows.length == 0: Word { x: 16px; y: 56px; text: "Nothing in this time."; font-size: 14px; }
+}
+
+export component TrafficPage inherits Rectangle {
+    in property <string> down; in property <string> up; in property <string> total; in property <int> range; in property <string> stopped;
+    in property <image> picture; in property <image> strip; in property <[Mark]> marks; in property <[Tag]> tags; in property <string> highest; in property <string> half; in property <bool> boxed;
+    in property <length> chosen-from; in property <length> chosen-wide: 0px;
+    in property <bool> pointed; in property <length> pointed-x; in property <length> pointed-rx; in property <length> pointed-tx; in property <bool> pointed-dots; in property <string> pointed-time; in property <string> pointed-down; in property <string> pointed-up;
+    in property <float> from; in property <float> to: 1;
+    in property <[Row]> apps; in property <[Row]> servers; in property <[Row]> kinds; in property <[Row]> lands; in property <string> n-apps; in property <string> n-servers; in property <string> n-kinds; in property <string> n-lands; in property <bool> counted;
+    out property <length> graph-width: Look.whole(card.width - 54px); out property <length> graph-height: Look.whole(max(40px, stage.height - 70px));
+    out property <length> strip-width: Look.whole(card.width - 42px); out property <length> strip-height: 42px;
+    callback choose-range(int); callback resume; callback allow; callback narrow(int, string);
+    // How the graph is pointed at: 0 down, 1 moved, 2 up, 3 left it; the strip the same.
+    callback point(int, length); callback zoom(length, float); callback slide(int, length); callback whole; callback tagged(int);
+    property <length> gap: 14px; property <length> lists: Look.whole(min(36% * (self.height + 88px), 310px)); property <length> each: Look.whole((self.width - 3 * gap) / 4);
+
+    card := Panel {
+        x: 0px; y: 0px; width: 100%; height: parent.height - root.lists - root.gap;
+        Figure { x: 20px; y: 14px; name: "Receiving"; value: root.down; colour: Look.rx; }
+        Figure { x: 136px; y: 14px; name: "Sending"; value: root.up; colour: Look.tx; }
+        Figure { x: 252px; y: 14px; name: "Total in this time"; value: root.total; }
+        ranges := Pick { x: parent.width - self.width - 20px; y: 16px; options: ["5 min", "3 hours", "24 hours", "Week", "Month"]; chosen: root.range; choose(i) => { root.choose-range(i); } }
+        if root.stopped != "": HorizontalLayout { x: ranges.x - self.preferred-width - 24px; y: 16px; width: self.preferred-width; height: 34px; spacing: 16px;
+            Word { text: root.stopped; font-size: 13px; }
+            VerticalLayout { alignment: center; Press { red: true; text: "Resume"; icon: @image-url("../icons/play.svg"); clicked => { root.resume(); } } }
+        }
+        stage := Rectangle {
+            x: 20px; y: 66px; width: parent.width - 40px; height: parent.height - 66px - 70px;
+            plot := Rectangle { x: 0px; y: 44px; width: root.graph-width; height: root.graph-height; clip: true;
+                Image { x: 0px; y: 0px; width: 100%; height: 100%; source: root.picture; image-fit: fill; image-rendering: pixelated; accessible-role: image; accessible-label: "Traffic over the time"; }
+                if root.chosen-wide > 0px: Rectangle { x: root.chosen-from; width: root.chosen-wide; background: Look.chosen; border-width: 1px; border-color: Look.soft; }
+                if root.pointed: Rectangle { x: root.pointed-x; width: 1px; background: Look.ink; }
+                if root.pointed && root.pointed-dots: Dot { x: root.pointed-x - 4px; y: root.pointed-tx - 4px; background: Look.tx; }
+                if root.pointed && root.pointed-dots: Dot { x: root.pointed-x - 4px; y: root.pointed-rx - 4px; background: Look.rx; }
+            }
+            Rectangle { x: 0px; y: plot.y + plot.height - 1px; width: 100%; height: 1px; background: Look.hair2; }
+            for text[i] in [root.highest, root.half]: Rectangle { x: 0px; y: plot.y + i * plot.height / 2 + 1px; width: label.preferred-width + 6px; height: 17px; background: root.boxed ? Look.panel : transparent; label := Num { x: 2px; text: text; font-size: 11px; color: Look.soft; } }
+            for m in root.marks: Num { x: m.x - self.width / 2; y: plot.y + plot.height + 5px; height: 18px; text: m.text; font-size: 11px; color: Look.soft; }
+            area := TouchArea { x: 0px; y: 0px; width: root.graph-width; height: 100%; mouse-cursor: crosshair;
+                pointer-event(e) => { if (e.button == PointerEventButton.left) { if (e.kind == PointerEventKind.down) { root.point(0, self.mouse-x); } if (e.kind == PointerEventKind.up) { root.point(2, self.mouse-x); } } if (e.kind == PointerEventKind.move) { root.point(1, self.mouse-x); } }
+                scroll-event(e) => { root.zoom(self.mouse-x, e.delta-y > 0 ? 0.8 : 1.25); accept }
+                changed has-hover => { if (!self.has-hover) { root.point(3, 0px); } }
+            }
+            for t in root.tags: Rectangle { x: t.x; y: 11px; width: min(112px, tag.preferred-width + 26px); height: 21px; border-radius: 6px; background: Look.raise;
+                Dot { x: 7px; width: 6px; height: 6px; background: t.bad ? Look.bad : Look.fresh; }
+                tag := Word { x: 18px; width: parent.width - 26px; height: 100%; text: t.text; font-size: 12px; color: Look.ink; overflow: elide; }
+                TouchArea { mouse-cursor: pointer; clicked => { root.tagged(t.event); } }
+            }
+            if root.pointed: Rectangle { x: root.pointed-x > plot.width / 2 ? root.pointed-x - self.width - 14px : root.pointed-x + 14px; y: plot.y + 12px; width: 150px; height: 74px; border-radius: 9px; background: Look.raise; border-width: 1px; border-color: Look.hair2;
+                Num { x: 13px; y: 8px; height: 18px; text: root.pointed-time; font-size: 12px; color: Look.soft; }
+                Dot { x: 13px; y: 34px; width: 7px; height: 7px; background: Look.rx; } Num { x: 27px; y: 28px; height: 18px; text: root.pointed-down; font-size: 13px; }
+                Dot { x: 13px; y: 54px; width: 7px; height: 7px; background: Look.tx; } Num { x: 27px; y: 48px; height: 18px; text: root.pointed-up; font-size: 13px; }
+            }
+        }
+        Rectangle {
+            x: 20px; y: parent.height - 58px; width: parent.width - 40px; height: 44px; border-radius: 6px; background: Look.bar; border-width: 1px; border-color: Look.hair2;
+            Image { x: 1px; y: 1px; width: root.strip-width; height: root.strip-height; source: root.strip; image-fit: fill; image-rendering: pixelated; }
+            Rectangle { x: parent.width * root.from; width: parent.width * (root.to - root.from); height: 100%; border-radius: 6px; background: Look.chosen; border-width: 1px; border-color: Look.soft;
+                Rectangle { x: -2px; width: 5px; height: 16px; border-radius: 2.5px; background: Look.soft; }
+                Rectangle { x: parent.width - 3px; width: 5px; height: 16px; border-radius: 2.5px; background: Look.soft; } }
+            TouchArea { mouse-cursor: pointer; double-clicked => { root.whole(); }
+                pointer-event(e) => { if (e.button == PointerEventButton.left) { if (e.kind == PointerEventKind.down) { root.slide(0, self.mouse-x); } if (e.kind == PointerEventKind.up) { root.slide(2, self.mouse-x); } } if (e.kind == PointerEventKind.move && self.pressed) { root.slide(1, self.mouse-x); } } }
+        }
+    }
+    Column { x: 0px; y: parent.height - root.lists; width: root.each; height: root.lists; title: "Apps"; count: root.n-apps; rows: root.apps; counted: root.counted; offer: !root.counted; allow => { root.allow(); } clicked(k) => { root.narrow(0, k); } }
+    Column { x: root.each + root.gap; y: parent.height - root.lists; width: root.each; height: root.lists; title: "Servers"; count: root.n-servers; rows: root.servers; counted: root.counted; clicked(k) => { root.narrow(1, k); } }
+    Column { x: 2 * (root.each + root.gap); y: parent.height - root.lists; width: root.each; height: root.lists; title: "Traffic type"; count: root.n-kinds; rows: root.kinds; counted: root.counted; clicked(k) => { root.narrow(2, k); } }
+    Column { x: 3 * (root.each + root.gap); y: parent.height - root.lists; width: parent.width - self.x; height: root.lists; title: "Countries"; count: root.n-lands; rows: root.lands; counted: root.counted; clicked(k) => { root.narrow(3, k); } }
+}
