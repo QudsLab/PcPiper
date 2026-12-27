@@ -20,12 +20,12 @@ Resource monitor, network map, firewall and per-app VPN for Windows, in one file
 
 </div>
 
-- **One file.** Install it, or run it as it is. Everything it keeps is in one folder beside it.
-- **Light.** Its own window without a browser inside: about 45 to 65 MB of memory, about 100 with a drive open in Disk space.
-- **Nothing is sent anywhere.** No account, no telemetry. The content of packets is never read.
+- **One file.** It is the installer, the program and the updater. Everything it keeps is in one folder of your own.
+- **Light.** Its own window without a browser inside: about 40 to 75 MB of memory, more with a large drive open in Disk.
+- **PcPiper collects nothing about you.** No account needed, no telemetry, no crash reports. What it writes down stays in its own folder.
 - **Free software,** under the GPL.
 
-> PcPiper is young: 0.0.1 is a development version. It works on the computers it was made on; please tell us where it does not.
+> PcPiper is young. This page describes 0.0.2, which is not released yet: its installer and source follow soon. What you can download today is 0.0.1, with fewer pages. It works on the computers it was made on; please tell us where it does not.
 
 ## Pictures
 
@@ -34,8 +34,12 @@ Resource monitor, network map, firewall and per-app VPN for Windows, in one file
 | ![Traffic, live](docs/traffic.png) | ![Apps and countries as lines](docs/lines.png) |
 | **System** | **VPN and proxies for chosen apps** |
 | ![Processor, memory, graphics, disk and network](docs/system.png) | ![VPN page](docs/vpn.png) |
-| **Firewall** | **Disk space** |
+| **Firewall** | **Disk** |
 | ![Firewall](docs/firewall.png) | ![Folders and files of a drive](docs/disk.png) |
+| **Speed test at three places** | **Every connection, written down** |
+| ![Download, upload and delay of three places](docs/speed.png) | ![The log](docs/log.png) |
+| **Packets, kept and readable** | **Each screen, as far as it takes orders** |
+| ![Packets of the last half hour](docs/packets.png) | ![Brightness and colours of each screen](docs/screens.png) |
 | **Twelve themes, eight kinds of chrome for the lines** | **Light, too** |
 | ![The panel for themes and colours](docs/looks.png) | ![Traffic in a light theme](docs/light.png) |
 
@@ -65,41 +69,57 @@ The real program with example data. The small window stays on top of others:
 
 GlassWire as listed on its [pricing](https://www.glasswire.com/pricing/) and [feature](https://www.glasswire.com/features/) pages in December 2026. Something wrong? [Tell us](https://github.com/QudsLab/PcPiper/issues).
 
+## Features at a glance
+
+| | |
+| --- | --- |
+| **Watch** | Live and past traffic by app, server, protocol and country; world map; processor, memory, graphics, disk, temperatures; who used it at any moment; time each app was open |
+| **Look inside** | Packets of each app, live or kept for up to 24 hours; search, whole conversations, pcap files; why an app talks to a server, and who owns its address |
+| **Control** | Block apps, stop all traffic with one button, end processes, Tor, WireGuard, OpenVPN and proxies for chosen apps |
+| **Look after** | What fills a drive, clean up, disk health and speed; speed test at three places; brightness and colours of each screen |
+| **Keep** | 90 days of history in one SQLite file of your own, tables as CSV, packets as pcap |
+| **Connect** | Local API and MCP for AI tools, off until you turn them on; sign-in on the website, never needed (the website is not open yet) |
+| **Yours** | Twelve themes, chrome lines, backgrounds, movable bar, small window on top, updates by itself |
+
 ## What it does
 
 - **Traffic:** a live graph of what is received and sent, from 5 minutes to a month. Pull the slider or click a moment to see the apps, servers, types and countries of that time.
-- **Map:** the countries your apps talk to, live or over a period, as a dotted map or as lines from each app to each country. Every country has its flag and its own colour; a switch colours by protocol instead (HTTPS, HTTP/3, HTTP, DNS). Your own network stands there as a router. A web socket looks like HTTPS or HTTP from outside, so it is not told apart.
-- **Apps:** every app with its use. One app opens its own network log, resources and processes. Each process has its last minute, command line, user, rights, parent, times, memory, open connections, and a way to end it.
-- **Log:** every connection and event as a diary, with search.
-- **System:** processor, memory, graphics, disk, network, temperatures, every processor thread, and the drives with their speed, volumes on the same disk together. "Who uses it" shows which apps have the memory, processor, graphics, disk or network. Click or drag on any chart, also of last week, to see which apps used the computer at that time.
-- **Firewall:** a switch for every app, one button that stops all traffic, and the devices of your own network. While traffic is stopped, a red button in the title bar starts it again.
-- **VPN:** profiles for Tor, WireGuard, OpenVPN, SOCKS5, SOCKS4, HTTP and HTTPS proxies. Pick a kind, press Connect, choose the apps. Several can be on together. Everything rarely needed is behind the settings button of a profile.
-- **Disk space:** every folder and file of a drive as a tree with sizes, and the same as a map. Known files say what they are and carry the logo of their program, such as Docker's disk. The last scan of each drive is kept; "Scan again" makes a new one while the old one stays in view. "Largest" lists the largest files, "Clean up" removes temporary files, crash dumps, caches and the Recycle Bin.
-- **Small window:** speeds, processor, memory, graphics, temperatures, on top of other windows, in the same theme. Choose what it shows; its graph has its own style, colours, height and time. With it open, the counting goes on after the big one is closed.
+- **Map:** the countries your apps talk to, live or over a period, as a dotted map or as lines from each app to each country. Every country has its flag and its own colour; a switch colours by protocol instead, in shades of green (HTTPS, HTTP/3, HTTP, DNS). Your own network stands there as a router. Your place comes from Windows; choose another one or hide it. A web socket looks like HTTPS or HTTP from outside, so it is not told apart.
+- **Apps:** every app with its use. One app opens its own network log, resources and processes. Each process has its last minute, command line, user, rights, parent, times, memory, open connections, and a way to end it. How long an app was open in front and in the background is counted too. The usage map shows all apps by size, and what is not used.
+- **Log:** every connection and event as a diary, with search. "Why this connection?" tells which app asked for which name, who owns the address and where it stands, and administrators can watch its packets.
+- **System:** everything on one page, or one part by itself: processor, memory, graphics, disk, network, temperatures, every processor thread, and the drives with their speed, volumes on the same disk together. "Who uses it" shows which apps have the memory, processor, graphics, disk or network. Every chart can be paused, zoomed with the wheel and saved as a table, and shows lines, bars or dots as you like. Click or drag on any chart, also of last week, to see which apps used the computer at that time.
+- **Firewall:** a switch for every app, also for programs you add yourself, one button that stops all traffic, and the devices of your own network. While traffic is stopped, a red button in the title bar starts it again.
+- **VPN:** profiles for Tor, WireGuard, OpenVPN, SOCKS5, SOCKS4, HTTP and HTTPS proxies. Pick a kind, press Connect, choose the apps. Several can be on together. Everything rarely needed is behind the settings button of a profile. It says which chosen apps go around Tor, and can stop them. "Free servers" looks for some that work now, to connect or only to save; strangers run those servers, so do not trust them with anything private.
+- **Disk:** every folder and file of a drive as a tree with sizes, and the same as a map. Known files say what they are and carry the logo of their program, such as Docker's disk. The last scan of each drive is kept; "Scan again" makes a new one while the old one stays in view. "Largest" lists the largest files, "Clean" removes temporary files, crash dumps, caches and the Recycle Bin. "Health" shows what the disk writes down about itself, such as the life that is left, hours, bytes written and bad places, and measures how fast it reads and writes.
+- **Packets:** every packet as it passes, in plain words, for administrators. Turn on "Keep packets" and those of the last 30 minutes stay on this computer, or up to 24 hours: search them by app, server, kind, time or text, read whole conversations, and save them as a pcap file for Wireshark. What is encrypted stays unread.
+- **Screens:** brightness, contrast, colours, sharpness, loudspeaker, preset and input of each screen, as far as it takes them. Warmer light for the evening and "darker than the screen can" work on every one. The screen needs DDC/CI for the others; most have it.
+- **Speed test:** Cloudflare, Speedtest and Fast, one after another or only one of them. The average is your speed. Every test is written down, so you see how it was last week. It runs only when you press Start, and uses up to 2 GB for each place on a fast line.
+- **AI access:** lets AI tools on this computer ask for the numbers, over MCP or a plain local API with a key. Off until you turn it on; it can only read, and who your apps talk to is a switch of its own.
+- **Account:** not needed for anything on this computer. Without one you are a guest, and nothing of our server is used. You sign in on the website, which opens PcPiper by itself. With one, the list of free servers comes ready from the website.
+- **Updates:** PcPiper looks at the releases here now and then. A button at the top shows a new version, says what is better, fetches and installs it; Windows asks you to allow it. The file has to match its published SHA-256, and your history and settings stay.
+- **Small window:** speeds, processor, memory, graphics, temperatures, on top of other windows, in the same theme. Choose what it shows; its graph has its own style, colours, height and time. It can also name the busiest app; a click opens that app. It can stay open when the big one is closed.
 
-Not there yet: speed limits for each app, ad and tracker blocking, looking into requests, the temperature of the processor, and Linux, macOS and Android.
+Not there yet: speed limits for each app, ad and tracker blocking, looking into encrypted requests, AI access from another computer, the temperature of the processor, and Linux, macOS and Android.
 
 ## Start
 
-You need Windows 10 or 11 (64-bit). Take one of the two files from [Releases](https://github.com/QudsLab/PcPiper/releases):
+You need Windows 10 or 11 (64-bit). Take the newest **setup.exe** from [Releases](https://github.com/QudsLab/PcPiper/releases) and open it. From 0.0.2 on it asks whether PcPiper may run in the background and start with Windows. Then Windows asks once for administrator access, and PcPiper opens. It does not ask again until an update or its removal.
 
-- **PcPiper-0.0.1-setup.exe** installs it for you, without administrator rights. It stands in the Start menu, and Windows removes it again under Settings, Apps, Installed apps. Removing asks whether the history goes too.
-- **PcPiper-0.0.1-portable.zip** needs no installing. Unpack it anywhere; to remove it, delete the folder.
+A newer installer updates what is there, and PcPiper can also update itself. Windows removes it under Settings, Apps, Installed apps; you choose whether the history goes too. The history of a 0.0.1 comes along when it was installed.
 
-The program is not signed yet, so Windows may show "Windows protected your PC". The release lists the SHA-256 of both files. Compare it before you choose "Run anyway", or build it yourself with [Rust](https://rustup.rs):
+The program is not signed yet, so Windows may show "Windows protected your PC". The release lists the SHA-256 of the file. Compare it before you choose "Run anyway", or build it yourself with [Rust](https://rustup.rs):
 
 ```powershell
 git clone https://github.com/QudsLab/PcPiper
 cd PcPiper
 .\build.ps1
-.\output\PcPiper.exe
 ```
 
-That one file is the whole program, and its own installer when it has "setup" in its name.
+The installer is then in `output`. That one file is the installer and the whole program.
 
-Most of it works as a normal user. Windows only lets administrators see the bytes of each app, block apps and start tunnels; PcPiper asks when you first need that. [What it does with these rights](docs/how-it-works.md#administrator-rights).
+Windows only lets administrators see the bytes of each app, block apps and start tunnels, so one part of PcPiper has these rights and no window. Settings, General turns off its work in the background and its start with Windows. [What it does with these rights](docs/how-it-works.md#administrator-rights).
 
-**Keys:** `Ctrl+1` to `Ctrl+9` open the sections in the bar, `Ctrl+K` finds sections, apps and countries. Drag the bar to any side of the window; a double click on its grip puts it back. The palette in the title bar has twelve themes, seven pairs of colours, eight kinds of chrome for lines, and the look of the small window.
+**Keys:** `Ctrl+1` to `Ctrl+9` open the sections in the bar, `Ctrl+K` finds sections, apps and countries. Drag the bar to any side of the window; a double click on its grip puts it back. The palette in the title bar has twelve themes, seven pairs of colours, eight kinds of chrome for lines, eight backgrounds, and the look of the small window.
 
 ## Help
 

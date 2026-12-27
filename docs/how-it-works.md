@@ -2,11 +2,17 @@
 
 ## Administrator rights
 
-Windows only tells administrators how much each app sends and receives, and only lets them block apps or start a tunnel. "Show bytes" on Traffic and "Show traffic of each app" on Apps ask for this. The same program then runs a second time with these rights, without a window, until you close it. Without it, everything else works.
+Windows only tells administrators how much each app sends and receives, and only lets them block apps or start a tunnel. So the installer asks for these rights once, and makes a task named PcPiper in the Task Scheduler of Windows. The task starts the same program without a window when you sign in, with these rights. The window you see runs without them and asks the other part, so Windows has no reason to ask again.
+
+- "Run in the background" in the settings: off, the part without a window ends a few seconds after you close the window.
+- "Start with Windows": off, it ends at once when Windows starts it, and works again when you open PcPiper.
+- The program lies in `C:\Program Files\PcPiper`, where only administrators can change it. The task can only be changed by administrators too. Other programs may read numbers from the part with the rights, but only PcPiper itself may change blocks, tunnels or settings through it.
+- Tunnels, Tor and proxies end when you close the window. Blocks, stopped traffic and "Keep packets" go on in the background.
+- Someone whose account is no administrator is asked each time instead, and nothing runs in the background.
 
 While it runs, any program of a person signed in at this computer can ask it for data and also change blocks and the VPN.
 
-- **Firewall:** uses the Windows Filtering Platform. Blocks end with this program and come back when it starts with these rights. A block belongs to the program's path, so an app that updates into a new folder has to be blocked again. Windows services can not be blocked one by one.
+- **Firewall:** uses the Windows Filtering Platform. Blocks hold as long as PcPiper runs, also in the background, and come back when it starts. A block belongs to the program's path, so an app that updates into a new folder has to be blocked again. Windows services can not be blocked one by one.
 - **Ask before a new app goes online:** a new app is noticed by its first connection, so its first packets may get out before it is blocked. Programs in the Windows folder are left alone.
 - **WireGuard for chosen apps:** takes a WireGuard `.conf` file and needs [WireSock](https://www.wiresock.net), which is free for personal use only. It will not start while another WireSock tunnel runs.
 
@@ -28,10 +34,54 @@ None of them is part of PcPiper or of its build. When a profile needs one, the p
 
 | Program | From | Checked by | Then |
 | --- | --- | --- | --- |
-| Tor | dist.torproject.org | SHA-256 of the Tor Project | unpacked into `data\programs`, no administrator rights |
+| Tor | dist.torproject.org | SHA-256 of the Tor Project | unpacked into `%LocalAppData%\PcPiper\programs`, no administrator rights |
 | OpenVPN Community | swupdate.openvpn.org | signature of OpenVPN Inc. | Windows installs the tunnel and its drivers, without the OpenVPN window |
 | WireSock | wiresock.net | a valid signature, whose name is shown | its own installer opens |
-| ProxiFyre and its driver | github.com/wiresock | SHA-256 that GitHub lists, and the signature of the driver | driver installer opens, the rest is unpacked into `data\programs` |
+| ProxiFyre and its driver | github.com/wiresock | SHA-256 that GitHub lists, and the signature of the driver | driver installer opens, the rest is unpacked into `%LocalAppData%\PcPiper\programs` |
+
+## Free servers
+
+Only when you press Find. With an account, the list comes from the PcPiper website, already tested. Without one, the program reads public lists and tries up to 600 addresses, 16 at a time, until 24 work. The log shows these connections under the name "Free servers". A server is offered only when it leaves encrypted connections alone. Whoever runs it still sees which sites you visit and everything that is not encrypted.
+
+## Packets
+
+"Why this connection?" can show the packets of one connection while you watch. It needs administrator rights and works for IPv4. The Packets page shows those of all apps.
+
+**Keep packets** writes them to `%LocalAppData%\PcPiper\packets`, off until you turn it on. This is what your apps send and receive, so anybody who can read that folder can read whatever was not encrypted. They stay for 30 minutes, or as long as you choose, up to 24 hours. Once an hour everything older than 24 hours is deleted in any case. "Save as pcap" writes a file that Wireshark and others open. Encrypted content can not be read.
+
+## AI access
+
+Off until you turn it on. The program then listens on `127.0.0.1`, port 41878, and answers only programs that know the key; web pages are refused. It gives numbers and changes nothing. Which servers apps talk to is told only when you allow that too. `PcPiper.exe mcp` is the same for tools that start a program themselves.
+
+## Updates
+
+Shortly after its start and then once an hour the program asks `api.github.com` for the list of releases of this repository. Nothing else is sent. When you press Update, it fetches the file from the releases here, compares it with `SHA256SUMS.txt` and with the sum GitHub lists, and starts it. It is an installer: Windows asks you to allow it, it closes PcPiper, takes its place and opens it again. The history is not touched. Without a match nothing is changed.
+
+## Speed test
+
+Only when you press Start. PcPiper measures at each place you chose: the delay with 12 small requests, then 7 seconds of download over 6 connections and 6 seconds of upload over 4. The first second and a half does not count, because connections start slowly. No part takes more than 1.2 GB. What is sent are bytes without a meaning. "Your speed" is the average of all places that answered.
+
+| Place | Asked for the way | Measures with |
+|---|---|---|
+| Cloudflare | `speed.cloudflare.com` | the same address |
+| Speedtest | `www.speedtest.net`, a list of servers near you | the one of five that answers first |
+| Fast | `fast.com` and `api.fast.com` | servers of Netflix (`nflxvideo.net`) |
+
+These places see your address, as with any page you open. PcPiper is not made or approved by them.
+
+## Health and speed of a disk
+
+The health is what the disk counts itself: the NVMe health page, or SMART on SATA disks. For SATA, Windows tells it only to an administrator. Disks behind some USB cases say nothing.
+
+The speed test writes a file of up to 1 GB on the drive, reads it, and does both again in pieces of 4 KB, past the memory of Windows. That takes 15 seconds. Windows deletes the file as soon as it is closed, also when PcPiper ends in the middle. No part of it writes more than 4 GB, which does not matter for an SSD now and then.
+
+## Account
+
+Not needed. Without one you are a guest: the program does not talk to our server. You sign in on the website in your own browser, and the server gives the program a token, which it keeps encrypted for this person. The website can open PcPiper for that with a `pcpiper:` link. The link holds a code that works once and for a short time, never the token. PcPiper hands the code to the server, which compares the address of the internet with that of the browser. When the sign-in did not begin in PcPiper, it asks you first, because any page could open such a link. Only a token that the server knows counts. It is asked now and then whether that is still so; if not, you are a guest again.
+
+## Screens
+
+Brightness, contrast, colours, sharpness, loudspeaker and input are set in the screen itself, over DDC/CI. Only what a screen answers to is shown. Warmth and "darker than the screen can" change the picture that the graphics card sends; that ends when PcPiper is closed.
 
 ## Clean up
 
@@ -39,7 +89,7 @@ It only touches the places in `crates/core/src/junk.rs`: your own temporary file
 
 ## What is kept
 
-One SQLite file, `data\whoisthere.db`, in the folder of the program: two samples a second of the whole computer for 2 days, every minute for 2 days, every ten minutes for 90 days, contacted servers for 90 days. VPN profiles and proxy passwords in it are encrypted for this computer. The last scan of each drive is a file of its own in `data\disk` (about 30 MB for 3.5 million files). To remove everything, delete the folder; installed, it is `%LOCALAPPDATA%\Programs\PcPiper`, and removing PcPiper in Windows asks whether the history goes too. Nothing is sent anywhere, and the content of packets is never read.
+One SQLite file, `whoisthere.db`, in `%LocalAppData%\PcPiper`: two samples a second of the whole computer for 2 days, every minute for 2 days, every ten minutes for 90 days, contacted servers for 90 days. VPN profiles and proxy passwords in it are encrypted for this computer. The last scan of each drive is a file of its own in `%LocalAppData%\PcPiper\disk` (about 30 MB for 3.5 million files). Removing PcPiper in Windows asks whether the history goes too. The program sends nothing about you anywhere.
 
 ## How the numbers are made
 
