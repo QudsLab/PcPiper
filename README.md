@@ -63,6 +63,7 @@ The real program with example data. The small window stays on top of others:
 | What fills the drive, and clean up | Yes | Not listed | No |
 | Firewall profiles | Not yet | Premium | No |
 | Warning of ARP spoofing and evil twin networks | Not yet | Premium | No |
+| Packets, taken apart and checked for trouble | Yes | Not listed | No |
 | Watching other computers | No | Yes | No |
 | Installer | Yes | Yes | Part of Windows |
 | Signed program | Not yet | Yes | Part of Windows |
@@ -74,12 +75,12 @@ GlassWire as listed on its [pricing](https://www.glasswire.com/pricing/) and [fe
 | | |
 | --- | --- |
 | **Watch** | Live and past traffic by app, server, protocol and country; world map; processor, memory, graphics, disk, temperatures; who used it at any moment; time each app was open |
-| **Look inside** | Packets of each app, live or kept for up to 24 hours; search, whole conversations, pcap files; why an app talks to a server, and who owns its address |
+| **Look inside** | Packets of each app, live or kept for up to 24 hours; filters, every field and byte, whole conversations, a check for what went wrong, pcap and pcapng files; why an app talks to a server, and who owns its address |
 | **Control** | Block apps, stop all traffic with one button, end processes, Tor, WireGuard, OpenVPN and proxies for chosen apps |
-| **Look after** | What fills a drive, clean up, disk health and speed; speed test at three places; brightness and colours of each screen |
+| **Look after** | What fills a drive, clean up, disk health and speed; speed test at three places with ping, jitter and lost packets; brightness and colours of each screen |
 | **Keep** | 90 days of history in one SQLite file of your own, tables as CSV, packets as pcap |
 | **Connect** | Local API and MCP for AI tools, off until you turn them on; sign-in on the website, never needed (the website is not open yet) |
-| **Yours** | Twelve themes, chrome lines, backgrounds, movable bar, small window on top, updates by itself |
+| **Yours** | Twelve themes, chrome lines, sixteen backgrounds or a picture of your own, movable bar, small window on top, updates by itself |
 
 ## What it does
 
@@ -91,9 +92,9 @@ GlassWire as listed on its [pricing](https://www.glasswire.com/pricing/) and [fe
 - **Firewall:** a switch for every app, also for programs you add yourself, one button that stops all traffic, and the devices of your own network. While traffic is stopped, a red button in the title bar starts it again.
 - **VPN:** profiles for Tor, WireGuard, OpenVPN, SOCKS5, SOCKS4, HTTP and HTTPS proxies. Pick a kind, press Connect, choose the apps. Several can be on together. Everything rarely needed is behind the settings button of a profile. It says which chosen apps go around Tor, and can stop them. "Free servers" looks for some that work now, to connect or only to save; strangers run those servers, so do not trust them with anything private.
 - **Disk:** every folder and file of a drive as a tree with sizes, and the same as a map. Known files say what they are and carry the logo of their program, such as Docker's disk. The last scan of each drive is kept; "Scan again" makes a new one while the old one stays in view. "Largest" lists the largest files, "Clean" removes temporary files, crash dumps, caches and the Recycle Bin. "Health" shows what the disk writes down about itself, such as the life that is left, hours, bytes written and bad places, and measures how fast it reads and writes.
-- **Packets:** every packet as it passes, in plain words, for administrators. Turn on "Keep packets" and those of the last 30 minutes stay on this computer, or up to 24 hours: search them by app, server, kind, time or text, read whole conversations, and save them as a pcap file for Wireshark. What is encrypted stays unread.
+- **Packets:** every packet as it passes, in plain words, for administrators. Turn on "Keep packets" and those of the last 30 minutes stay on this computer, or up to 24 hours: look through them by app, server, kind, conversation, time, readable or encrypted, or with a filter such as `app:chrome port:443 not dns`. A packet opens beside the list with every field and its bytes, and with the whole conversation. "Check" finds what was lost, broken off, slow, not answered, or could be read by others. Files of Wireshark, tcpdump and routers (pcap, pcapng) open here too, and yours can be saved as pcap. It understands Ethernet to TLS hello, DNS and HTTP over IPv4, not the hundreds of protocols Wireshark knows. What is encrypted stays unread.
 - **Screens:** brightness, contrast, colours, sharpness, loudspeaker, preset and input of each screen, as far as it takes them. Warmer light for the evening and "darker than the screen can" work on every one. The screen needs DDC/CI for the others; most have it.
-- **Speed test:** Cloudflare, Speedtest and Fast, one after another or only one of them. The average is your speed. Every test is written down, so you see how it was last week. It runs only when you press Start, and uses up to 2 GB for each place on a fast line.
+- **Speed test:** Cloudflare, Speedtest and Fast, one after another or only one of them. The average is your speed. It also tells ping, jitter, lost packets, the ping while the line is full, how even the speed is, and what the line is good enough for. Every test is written down, so you see how it was last week. It runs only when you press Start, and uses up to 2 GB for each place on a fast line.
 - **AI access:** lets AI tools on this computer ask for the numbers, over MCP or a plain local API with a key. Off until you turn it on; it can only read, and who your apps talk to is a switch of its own.
 - **Account:** not needed for anything on this computer. Without one you are a guest, and nothing of our server is used. You sign in on the website, which opens PcPiper by itself. With one, the list of free servers comes ready from the website.
 - **Updates:** PcPiper looks at the releases here now and then. A button at the top shows a new version, says what is better, fetches and installs it; Windows asks you to allow it. The file has to match its published SHA-256, and your history and settings stay.
@@ -119,7 +120,7 @@ The installer is then in `output`. That one file is the installer and the whole 
 
 Windows only lets administrators see the bytes of each app, block apps and start tunnels, so one part of PcPiper has these rights and no window. Settings, General turns off its work in the background and its start with Windows. [What it does with these rights](docs/how-it-works.md#administrator-rights).
 
-**Keys:** `Ctrl+1` to `Ctrl+9` open the sections in the bar, `Ctrl+K` finds sections, apps and countries. Drag the bar to any side of the window; a double click on its grip puts it back. The palette in the title bar has twelve themes, seven pairs of colours, eight kinds of chrome for lines, eight backgrounds, and the look of the small window.
+**Keys:** `Ctrl+1` to `Ctrl+9` open the sections in the bar, `Ctrl+K` finds sections, apps and countries. Drag the bar to any side of the window; a double click on its grip puts it back. The palette in the title bar has twelve themes, seven pairs of colours, eight kinds of chrome for lines, sixteen backgrounds, a picture of your own behind everything, and the look of the small window.
 
 ## Help
 

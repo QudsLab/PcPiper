@@ -47,7 +47,11 @@ Only when you press Find. With an account, the list comes from the PcPiper websi
 
 "Why this connection?" can show the packets of one connection while you watch. It needs administrator rights and works for IPv4. The Packets page shows those of all apps.
 
-**Keep packets** writes them to `%LocalAppData%\PcPiper\packets`, off until you turn it on. This is what your apps send and receive, so anybody who can read that folder can read whatever was not encrypted. They stay for 30 minutes, or as long as you choose, up to 24 hours. Once an hour everything older than 24 hours is deleted in any case. "Save as pcap" writes a file that Wireshark and others open. Encrypted content can not be read.
+**Keep packets** writes them to `%LocalAppData%\PcPiper\packets`, off until you turn it on. This is what your apps send and receive, so anybody who can read that folder can read whatever was not encrypted. They stay for 30 minutes, or as long as you choose, up to 24 hours. Once an hour everything older than 24 hours is deleted in any case. "Save as pcap" writes a file that Wireshark and others open. Encrypted content can not be read, so only the first 64 bytes of it are kept, with the real size; what names the server, and everything readable, is kept whole. That makes the files several times smaller. Nobody looking, they are written every 20 seconds in one piece.
+
+**Files of other programs** (pcap, pcapng) are copied into `%LocalAppData%\PcPiper\opened` while they are open and deleted when you close them. Packets that are not IPv4 are counted and left out. Such a file does not know the apps.
+
+**Words for the filter:** `app:`, `server:` or `ip:`, `port:`, `size>1000`, `size<100`, `tcp`, `udp`, `in`, `out`, `readable`, `encrypted`, `empty`, `syn`, `fin`, `rst`, `dns`, `http`, `tls`, `quic`, `ping`, `ssh`, `smb`, `ntp`, `rdp`. Several words must all fit; `or` and `not` work too. Any other word is looked for in the app, the server and the text inside.
 
 ## AI access
 
@@ -59,7 +63,7 @@ Shortly after its start and then once an hour the program asks `api.github.com` 
 
 ## Speed test
 
-Only when you press Start. PcPiper measures at each place you chose: the delay with 12 small requests, then 7 seconds of download over 6 connections and 6 seconds of upload over 4. The first second and a half does not count, because connections start slowly. No part takes more than 1.2 GB. What is sent are bytes without a meaning. "Your speed" is the average of all places that answered.
+Only when you press Start. PcPiper measures at each place you chose: the delay with 12 small requests, the time for the name and the connection, 40 pings to see how many get lost, then 7 seconds of download over 6 connections and 6 seconds of upload over 4, with the delay measured again while the line is full. The first second and a half does not count, because connections start slowly. No part takes more than 1.2 GB. What is sent are bytes without a meaning. "Your speed" is the average of all places that answered.
 
 | Place | Asked for the way | Measures with |
 |---|---|---|
@@ -89,7 +93,7 @@ It only touches the places in `crates/core/src/junk.rs`: your own temporary file
 
 ## What is kept
 
-One SQLite file, `whoisthere.db`, in `%LocalAppData%\PcPiper`: two samples a second of the whole computer for 2 days, every minute for 2 days, every ten minutes for 90 days, contacted servers for 90 days. VPN profiles and proxy passwords in it are encrypted for this computer. The last scan of each drive is a file of its own in `%LocalAppData%\PcPiper\disk` (about 30 MB for 3.5 million files). Removing PcPiper in Windows asks whether the history goes too. The program sends nothing about you anywhere.
+One SQLite file, `whoisthere.db`, in `%LocalAppData%\PcPiper`: two samples a second of the whole computer for 2 days, every minute for 2 days, every ten minutes for 90 days, contacted servers for 90 days. VPN profiles and proxy passwords in it are encrypted for this computer. The last scan of each drive is a file of its own in `%LocalAppData%\PcPiper\disk` (about 16 MB for 3.5 million files). Removing PcPiper in Windows asks whether the history goes too. A picture of your own behind the window is kept as a smaller copy, `ground.jpg`. The program sends nothing about you anywhere.
 
 ## How the numbers are made
 
@@ -98,7 +102,7 @@ One SQLite file, `whoisthere.db`, in `%LocalAppData%\PcPiper`: two samples a sec
 | CPU | Processor time of each process, as a share of all cores together |
 | Memory | The private working set, as in Task Manager |
 | GPU | The busiest engine of the card, as in Task Manager |
-| Files (one app) | Bytes the app read and wrote. Files that Windows still has in memory count too, so this can be more than the disk did |
+| Files (one app) | What really went to and from a disk, as in Task Manager. Without administrator rights Windows only tells all bytes a program read and wrote, also from memory and to other programs, so then it can be more |
 | Disk (whole computer) | What the disks really read and wrote |
 | Traffic (one app) | Windows' event stream (ETW). Traffic inside this computer is left out |
 | Network (whole computer) | The counters of the real network cards, so it includes packet headers and is a little higher than all apps together |
