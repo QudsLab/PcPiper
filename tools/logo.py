@@ -1,6 +1,6 @@
 # Makes every form of the logo from three see-through films of a mushroom: logo.webm (it jumps on the spot), logo-hop.webm
 # (it hops to the right) and logo-turn.webm (it turns round and hops back). Out come app/icon.ico for Windows,
-# crates/ui/icons/logo.bin with all the pictures for the window and the installer, docs/logo.webp for the README,
+# crates/ui/icons/logo.bin with all the pictures for the window and the installer, docs/logo.webp, a small one that moves,
 # and the folder brand with files for a website. Needs Pillow, numpy, opencv and ffmpeg.
 import io, math, pathlib, shutil, subprocess, tempfile
 import cv2
