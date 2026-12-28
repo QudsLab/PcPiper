@@ -46,8 +46,9 @@ fn same(pid: u32, created: i64) -> bool { match about::<libc::proc_bsdinfo>(pid,
 pub fn closer(pid: u32, created: i64) -> Result<Closer, String> {
     if !same(pid, created) { return Err("This process has already ended.".into()); }
     let id = pid.to_string(); let one = |what: &str| told("/bin/ps", &["-ww", "-o", what, "-p", &id]).trim().to_string(); let user = one("user="); let nice = one("nice=").parse().unwrap_or(0);
-    Ok(Closer { command: one("command="), admin: (!user.is_empty()).then_some(user == "root"), user, cpu_secs: time(&one("time=")) as f64 / 1e7, peak_ram: { let mut r: libc::rusage_info_v4 = unsafe { std::mem::zeroed() }; if unsafe { libc::proc_pid_rusage(pid as i32, libc::RUSAGE_INFO_V4, (&mut r as *mut libc::rusage_info_v4).cast()) } == 0 { r.ri_lifetime_max_phys_footprint } else { 0 } }, priority: match nice { 0 => "Normal", 1..=9 => "Below normal", 10.. => "Lowest", _ => "Above normal" }.into() })
+    Ok(Closer { command: one("command="), admin: (!user.is_empty()).then_some(user == "root"), user, cpu_secs: time(&one("time=")) as f64 / 1e7, peak_ram: { let mut r: libc::rusage_info_v4 = unsafe { std::mem::zeroed() }; if unsafe { libc::proc_pid_rusage(pid as i32, libc::RUSAGE_INFO_V4, (&mut r as *mut libc::rusage_info_v4).cast()) } == 0 { r.ri_lifetime_max_phys_footprint } else { 0 } }, priority: level(nice).into() })
 }
+fn level(nice: i32) -> &'static str { match nice { 0 => "Normal", 1..=9 => "Below normal", 10.. => "Lowest", _ => "Above normal" } }
 /// The program in front, asked at most each few seconds.
 pub fn front() -> Option<u32> {
     static LAST: Mutex<Option<(Instant, Option<u32>)>> = Mutex::new(None); let mut g = LAST.lock().unwrap_or_else(|e| e.into_inner()); if let Some((t, p)) = *g { if t.elapsed().as_secs() < 4 { return p; } }
@@ -70,7 +71,7 @@ mod tests {
     #[test]
     fn finds_itself() {
         let all = list(); assert!(all.len() > 20); let me = all.into_iter().find(|p| p.pid == std::process::id()).expect("this test is a process"); assert!(me.ram > 100_000 && me.threads > 0 && me.created > SINCE_1601, "{me:?}"); assert_eq!(std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap().to_string_lossy(), path(me.pid));
-        let c = closer(me.pid, me.created as f64 as i64).unwrap(); assert!(c.command.contains("whoisthere") && !c.user.is_empty() && c.peak_ram > 1 << 20 && c.priority == "Normal", "{c:?}"); assert!(closer(me.pid, me.created + 1000).is_err());
+        let c = closer(me.pid, me.created as f64 as i64).unwrap(); assert!(c.command.contains("whoisthere") && !c.user.is_empty() && c.peak_ram > 1 << 20, "{c:?}"); assert_eq!(c.priority, level(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) })); assert_eq!([0, 5, 15, -5].map(level), ["Normal", "Below normal", "Lowest", "Above normal"]); assert!(closer(me.pid, me.created + 1000).is_err());
         assert_eq!((time("1-02:03:04.50"), time("3:04.50")), (937_845_000_000, 1_845_000_000)); println!("{:?} {} {:?}", front(), idle_secs(), system());
         let before = list().into_iter().find(|p| p.pid == me.pid).unwrap().cpu; let from = Instant::now(); while from.elapsed().as_millis() < 500 { std::hint::black_box(1); } let took = list().into_iter().find(|p| p.pid == me.pid).unwrap().cpu - before; assert!(took > 3_000_000, "{took}");
     }

@@ -20,8 +20,23 @@ fn clock() -> f64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d|
 pub fn point(p: &whoisthere_core::model::Point) -> Point { Point { ts: p.ts, rx: p.rx, tx: p.tx, idle: p.idle } }
 
 
+/// On a small screen the window would begin and end outside of it, with its buttons. Room is left for the bars of the system.
+fn fitting(size: [f64; 2], screen: [f64; 2]) -> Option<[f64; 2]> { let to = [size[0].min(screen[0] - 24.0).max(940.0), size[1].min(screen[1] - 110.0).max(600.0)]; (to != size).then_some(to) }
+#[test]
+fn a_small_screen_gets_a_small_window() { let w = [1280.0, 800.0]; assert_eq!(fitting(w, [1920.0, 1080.0]), None); assert_eq!(fitting(w, [1366.0, 768.0]), Some([1280.0, 658.0])); assert_eq!(fitting(w, [1024.0, 768.0]), Some([1000.0, 658.0])); assert_eq!(fitting(w, [800.0, 600.0]), Some([940.0, 600.0])); }
+/// False: the system has not made the window yet.
+fn fit(w: &BigWindow) -> bool {
+    w.window().with_winit_window(|w| {
+        let Some(m) = w.current_monitor().or_else(|| w.primary_monitor()) else { return }; let k = w.scale_factor(); let (s, i, at) = (m.size(), w.inner_size(), m.position()); if s.width == 0 || w.is_maximized() { return; }
+        let Some(to) = fitting([i.width as f64 / k, i.height as f64 / k], [s.width as f64 / k, s.height as f64 / k]) else { return };
+        let _ = w.request_inner_size(winit::dpi::LogicalSize::new(to[0], to[1])); w.set_outer_position(winit::dpi::PhysicalPosition::new(at.x as f64 + ((s.width as f64 - to[0] * k) / 2.0).max(0.0), at.y as f64 + ((s.height as f64 - to[1] * k) / 2.0).max(0.0)));
+    }).is_some()
+}
 pub fn open(w: &BigWindow) {
     let _ = w.show();
+    // Only when it opens for the first time: later its size is what the person made of it.
+    static FITS: AtomicBool = AtomicBool::new(false);
+    if !FITS.swap(true, Relaxed) && !fit(w) { let w = w.as_weak(); slint::Timer::single_shot(Duration::from_millis(150), move || if let Some(w) = w.upgrade() { fit(&w); }); }
     SEEN.big.store(true, Relaxed);
     let win = w.window();
     win.set_minimized(false);

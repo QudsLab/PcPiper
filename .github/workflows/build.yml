@@ -22,6 +22,9 @@ jobs:
       # One after another, so the name of a test that ends the whole program is the last word.
       - if: runner.os == 'macOS'
         run: cargo test --locked --no-fail-fast -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui -- --test-threads=1 --nocapture
+      # When does nettop hand out its lines: each second, or many seconds at once?
+      - if: runner.os == 'macOS' && always()
+        run: python3 tools/nettop_when.py
       - if: failure() && runner.os == 'macOS'
         run: sleep 8; for f in ~/Library/Logs/DiagnosticReports/*.ips; do echo "== $f"; python3 -c "import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; r=json.loads(t); print(r.get('exception'), r.get('asi')); [print(i, x.get('symbol'), r['usedImages'][x['imageIndex']].get('name')) for i,x in enumerate(r['threads'][r.get('faultingThread',0)]['frames'][:30])]" "$f"; done
 
