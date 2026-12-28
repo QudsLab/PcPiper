@@ -1,5 +1,49 @@
 # Changes
 
+## 0.0.2, not released yet
+
+- Firewall: blocks can stay when PcPiper is closed, up to five profiles, and warnings when another device answers as your router or your Wi-Fi may have a copy.
+- VPN: chosen apps can use a VPN that is already connected on this computer, and a profile can count for certain servers only.
+- Packets: IPv6, and more kinds of traffic: QUIC with the name of its server, HTTP/2, DHCP, mDNS, SSDP, NTP, SMB, NetBIOS and SSH.
+- Screens: warmer light in the evening, by the sun or your own hours, and an icon beside the clock with a slider for each screen.
+- Disk: search in a scan, export as CSV, files that are there twice, and size and pattern for the speed test.
+- PCPIPER-GAPS.md lists where other programs are ahead, and what is planned.
+- One installer and nothing else; the version without installing is gone. It asks whether PcPiper may run in the background and start with Windows, and Windows asks for administrator access once. PcPiper is in Program Files now, its history in your own AppData folder. The history of an installed 0.0.1 comes along; what lies beside the installer is left alone.
+- PcPiper no longer asks for administrator access each time it starts. The question for it no longer flashes up and goes by itself. Only PcPiper itself can change blocks, the VPN and settings.
+- Frosted glass: what lies behind a panel, a menu or a sheet shows through it, blurred.
+- The installer stands in the middle of the main screen and asks everything on one page. Who needs a VPN can choose Tor, OpenVPN or WireGuard there, and its program is fetched when PcPiper opens. Inside, a small card asks once what you want PcPiper for and puts that first in the bar; it can be skipped.
+- PcPiper updates itself: it looks at GitHub now and then, and a button at the top fetches the new version, checks it and installs it. The history and all settings stay. The installer does the same with an installed PcPiper, also while it is open.
+- Your place on the map can be chosen or hidden. Hidden, the lines grow out of a small box at the lower edge. The clock can be chosen too.
+- Any program can be added to the firewall, also one that was never seen.
+- The list of who uses something no longer hides the page behind it, and leads to the usage map.
+- A new logo that jumps and looks round now and then. "Moving logo" in the look turns that off.
+- The usage map shows what is not used, and how much of the memory is.
+- Screens, packets and the speed test are pages of their own. AI access and the account are part of the settings.
+- Screens: shows what each screen really takes, with sharpness, loudspeaker, colour preset and input where there are any.
+- Speed test with Cloudflare, Speedtest and Fast, one after another, and their average: speed, ping, jitter, lost packets, ping while the line is full, and what the line is good enough for.
+- Disk: health of each disk, and how fast it reads and writes.
+- Sign in on the website, and it opens PcPiper by itself. No token to copy.
+- Sixteen backgrounds, or a picture of your own. The map colours by protocol in shades of green, and its right edge is no longer cut.
+- A page that is still loading shows it, with a small moving dot graph.
+- Much less is written to the disk: of packets nobody can read only the beginning is kept, scans of drives are packed, and the two parts of PcPiper talk in a packed form. What an app reads and writes counts only what went to a disk.
+- A click on the busiest app in the small window opens that app.
+- Less memory: what was used once and is not needed any more goes back to Windows. The part in the background no longer opens NVIDIA's library, which alone took 20 MB.
+- What is chosen has a colour of its own in every row of buttons.
+- Packets: keeps those of the last 30 minutes when you turn it on, with a filter language, every field and byte, whole conversations, a check for what went wrong, and pcap and pcapng files to open and save. What is filtered stands in red beside the list.
+- A right click opens a menu nearly everywhere: show in File Explorer, copy, block, see packets and more.
+- What lies behind a question or a sheet is blurred.
+- System on one page, with a history of every part, pause, zoom, lines, bars or dots, and saving as a table.
+- "Why this connection?", with the owner of the address and its packets.
+- Which chosen apps go around Tor, and a way to stop them. Free servers, which can be saved without connecting; they need an account.
+- AI access over MCP and a local API, off until it is turned on.
+- Usage map of apps, and how long each was open.
+- Small countries such as the Maldives are on the map, coasts are whole, and the shape of the world is less stretched.
+- A new logo: a mushroom that jumps when PcPiper opens and when the pointer is on it.
+- While something loads, the mushroom walks smoothly, sixty pictures a second, and no longer leaps from one side to the other. What loads in an instant shows no animation at all.
+- Files of Wireshark and others open in the Packets page, and the packets that were kept stay untouched.
+- An open packet stays open while new ones come in.
+- Apps show their traffic again when PcPiper was started twice in a row.
+
 ## 0.0.1, development version, 26 December 2026
 
 The first one to download. The numbers start anew: what was called 0.1.0 before was never a download.

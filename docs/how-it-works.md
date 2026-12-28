@@ -12,8 +12,11 @@ Windows only tells administrators how much each app sends and receives, and only
 
 While it runs, any program of a person signed in at this computer can ask it for data and also change blocks and the VPN.
 
-- **Firewall:** uses the Windows Filtering Platform. Blocks hold as long as PcPiper runs, also in the background, and come back when it starts. A block belongs to the program's path, so an app that updates into a new folder has to be blocked again. Windows services can not be blocked one by one.
+- **Firewall:** uses the Windows Filtering Platform. Blocks hold as long as PcPiper runs, also in the background, and come back when it starts. With "Keep blocking without PcPiper", Windows itself keeps a rule for each blocked app, also after a restart; turning it off or removing PcPiper takes all of them away. "Stop all traffic" always ends with PcPiper. A block belongs to the program's path, so an app that updates into a new folder has to be blocked again. Windows services can not be blocked one by one.
 - **Ask before a new app goes online:** a new app is noticed by its first connection, so its first packets may get out before it is blocked. Programs in the Windows folder are left alone.
+- **Profiles:** each has its own blocked apps and its own "ask before a new app goes online". A new one begins as a copy of the one in use.
+- **Your router:** every 5 seconds PcPiper compares the hardware address of the router with the one it had before, from the list Windows keeps. Another one while you stay in the same network gives a warning, because that is how ARP spoofing looks; a new router looks the same. Nothing is sent for it.
+- **Copies of your Wi-Fi:** off until you turn it on. Every 30 seconds it looks whether a network with the name of yours has no password, or whether yours comes from a device that was not there before. Windows counts this as knowing your location and may ask for it. A copy that also imitates the number of the device is not found.
 - **WireGuard for chosen apps:** takes a WireGuard `.conf` file and needs [WireSock](https://www.wiresock.net), which is free for personal use only. It will not start while another WireSock tunnel runs.
 
 ## Tor and proxies
@@ -25,12 +28,14 @@ These need no administrator rights and no driver. While a profile is on, the pro
 - Tor needs `tor.exe`. The program can fetch the official one (see below); one in Tor Browser, or in a folder named `tor` next to the program, is used too. Another browser through Tor hides your address, but can still be recognised in other ways. To stay unknown, use Tor Browser.
 - The first start of Tor uses the list of relays that Tor Browser already has, if there is one. In tests it took 5 to 12 seconds. Choosing a country makes it slower, and few countries have many exits.
 - **OpenVPN** needs administrator rights and the free [OpenVPN Community](https://openvpn.net/community/) program; OpenVPN Connect is not enough. Its tunnel only carries the chosen apps, which come through the proxy setting as above. Scripts in the `.ovpn` file are left out.
+- **VPN on this PC:** connections of the chosen apps begin at the address of the adapter you choose, so Windows sends them through it. It needs no administrator rights, but its program has to be connected and must have a way to the internet through that adapter. Names are looked up through it first, and by Windows if that finds nothing. IPv4 only.
+- **Only for these servers:** addresses, networks and names, such as `10.0.0.0/8, example.com, -192.168.1.4`. A name counts for everything under it, a minus leaves it out. Everything else goes straight. An app that asks by name is compared by name, not by address.
 - **Apps that ignore the proxy setting:** ProxiFyre can bring them in, for each profile that you choose. It holds back UDP, because the relay only carries TCP. Names of websites are still looked up the normal way, and apps that run as administrator may go around it.
 - **Proxifier, ProxyCap and others** can lead apps here too: SOCKS5 with the login that "Copy login" gives. The user name picks the profile, and a profile that is off refuses. Leave out `PcPiper.exe` and `tor.exe` in their rules, or connections go in circles.
 
 ## Programs of others
 
-None of them is part of PcPiper or of its build. When a profile needs one, the page says who makes it, its licence, where it comes from and what it changes. Only after you press Download is the newest official file fetched, checked and used. Where the makers have no file for your kind of computer, it says that it is not officially supported.
+None of them is part of PcPiper or of its build. When a profile needs one, the page says who makes it, its licence, where it comes from and what it changes. Tor and OpenVPN can also be chosen in the installer, which names their makers; then they are fetched when PcPiper opens. WireSock has terms of its own, so its page always asks first. Otherwise, only after you press Download is the newest official file fetched, checked and used. Where the makers have no file for your kind of computer, it says that it is not officially supported.
 
 | Program | From | Checked by | Then |
 | --- | --- | --- | --- |
@@ -41,17 +46,17 @@ None of them is part of PcPiper or of its build. When a profile needs one, the p
 
 ## Free servers
 
-Only when you press Find. With an account, the list comes from the PcPiper website, already tested. Without one, the program reads public lists and tries up to 600 addresses, 16 at a time, until 24 work. The log shows these connections under the name "Free servers". A server is offered only when it leaves encrypted connections alone. Whoever runs it still sees which sites you visit and everything that is not encrypted.
+Only with an account, and only when you press Find. The list comes from the PcPiper website, already tested. When the website does not answer, the program reads public lists and tries up to 600 addresses, 16 at a time, until 24 work. The log shows these connections under the name "Free servers". A server is offered only when it leaves encrypted connections alone. Whoever runs it still sees which sites you visit and everything that is not encrypted.
 
 ## Packets
 
-"Why this connection?" can show the packets of one connection while you watch. It needs administrator rights and works for IPv4. The Packets page shows those of all apps.
+"Why this connection?" can show the packets of one connection while you watch. It needs administrator rights and works for IPv4 and IPv6. The Packets page shows those of all apps.
 
 **Keep packets** writes them to `%LocalAppData%\PcPiper\packets`, off until you turn it on. This is what your apps send and receive, so anybody who can read that folder can read whatever was not encrypted. They stay for 30 minutes, or as long as you choose, up to 24 hours. Once an hour everything older than 24 hours is deleted in any case. "Save as pcap" writes a file that Wireshark and others open. Encrypted content can not be read, so only the first 64 bytes of it are kept, with the real size; what names the server, and everything readable, is kept whole. That makes the files several times smaller. Nobody looking, they are written every 20 seconds in one piece.
 
-**Files of other programs** (pcap, pcapng) are copied into `%LocalAppData%\PcPiper\opened` while they are open and deleted when you close them. Packets that are not IPv4 are counted and left out. Such a file does not know the apps.
+**Files of other programs** (pcap, pcapng) are copied into `%LocalAppData%\PcPiper\opened` while they are open and deleted when you close them. Packets that are neither IPv4 nor IPv6 are counted and left out. Such a file does not know the apps.
 
-**Words for the filter:** `app:`, `server:` or `ip:`, `port:`, `size>1000`, `size<100`, `tcp`, `udp`, `in`, `out`, `readable`, `encrypted`, `empty`, `syn`, `fin`, `rst`, `dns`, `http`, `tls`, `quic`, `ping`, `ssh`, `smb`, `ntp`, `rdp`. Several words must all fit; `or` and `not` work too. Any other word is looked for in the app, the server and the text inside.
+**Words for the filter:** `app:`, `server:` or `ip:`, `port:`, `size>1000`, `size<100`, `tcp`, `udp`, `in`, `out`, `readable`, `encrypted`, `empty`, `syn`, `fin`, `rst`, `dns`, `http`, `tls`, `quic`, `ping`, `ssh`, `smb`, `ntp`, `rdp`, `dhcp`, `mdns`, `ssdp`, `ipv4`, `ipv6`. Several words must all fit; `or` and `not` work too. Any other word is looked for in the app, the server and the text inside.
 
 ## AI access
 
@@ -77,7 +82,7 @@ These places see your address, as with any page you open. PcPiper is not made or
 
 The health is what the disk counts itself: the NVMe health page, or SMART on SATA disks. For SATA, Windows tells it only to an administrator. Disks behind some USB cases say nothing.
 
-The speed test writes a file of up to 1 GB on the drive, reads it, and does both again in pieces of 4 KB, past the memory of Windows. That takes 15 seconds. Windows deletes the file as soon as it is closed, also when PcPiper ends in the middle. No part of it writes more than 4 GB, which does not matter for an SSD now and then.
+The speed test writes a file of up to 1 GB on the drive (or up to 256 MB or 4 GB, in its options), reads it, and does both again in pieces of 4 KB, past the memory of Windows. That takes about 15 seconds. Windows deletes the file as soon as it is closed, also when PcPiper ends in the middle. Each part ends after a few seconds, or once it has written four times the size of the file (at most 8 GB), which does not matter for an SSD now and then.
 
 ## Account
 
@@ -85,11 +90,19 @@ Not needed. Without one you are a guest: the program does not talk to our server
 
 ## Screens
 
-Brightness, contrast, colours, sharpness, loudspeaker and input are set in the screen itself, over DDC/CI. Only what a screen answers to is shown. Warmth and "darker than the screen can" change the picture that the graphics card sends; that ends when PcPiper is closed.
+Brightness, contrast, colours, sharpness, loudspeaker and input are set in the screen itself, over DDC/CI. Only what a screen answers to is shown. Warmth and "darker than the screen can" change the picture that the graphics card sends; that ends when PcPiper is closed. "Evening light" does the same for all screens between sunset and sunrise, worked out from the middle of your country, or between your own hours, and changes slowly over 45 minutes. "Stay beside the clock" keeps a small part of PcPiper open for it and starts it with Windows.
 
 ## Clean up
 
 It only touches the places in `crates/core/src/junk.rs`: your own temporary files older than 3 days, crash dumps, error reports, shader caches, browser caches, and downloads of npm, pip, Yarn, Cargo and Go. Links are not followed, files in use stay, and the cache of a browser is left alone while it runs. Only the first three are chosen from the start. Cleaning asks once more and can not be undone.
+
+## Files that are there twice
+
+"Copies" looks at files from 1 MB on: first the size, then the beginning and the end, then all of it by SHA-256. Folders of Windows, files that only lie in a cloud, and second names of the same file are left out. PcPiper only shows them; you decide in File Explorer.
+
+## Memory
+
+Measured on 27 December 2026 as Task Manager counts it. The part in the background: 21 MB. The window while it is used: 60 to 64 MB beside that. During a scan of a drive with 1.1 million files the window took 73 MB. It depends on the size of the window, the length of your history and the number of files.
 
 ## What is kept
 
@@ -106,7 +119,7 @@ One SQLite file, `whoisthere.db`, in `%LocalAppData%\PcPiper`: two samples a sec
 | Disk (whole computer) | What the disks really read and wrote |
 | Traffic (one app) | Windows' event stream (ETW). Traffic inside this computer is left out |
 | Network (whole computer) | The counters of the real network cards, so it includes packet headers and is a little higher than all apps together |
-| Temperatures | Windows' own graphics interface for cards of every maker, the driver of NVIDIA for more, and disks that tell it. Windows has no way to ask for the temperature of most processors without a driver |
+| Temperatures | Windows' own graphics interface for cards of every maker, the program that comes with NVIDIA's driver, once, for how many watts a card may take, the library of that driver only where Windows is told too little, and disks that tell it. Windows has no way to ask for the temperature of most processors without a driver |
 | Disk space | The room files take on the drive. Folders are read one by one, so the first look at a slow drive takes minutes. Folders closed to you are not counted; files with several names count more than once |
 | Server names | The name Windows looked up. Browsers with their own secure DNS do not ask Windows, so for them the address is shown |
 

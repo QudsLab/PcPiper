@@ -159,7 +159,6 @@ fn page(url: &str) -> Res<String> {
 }
 /// Brings a file here and checks it. The returned handle keeps everybody from changing it afterwards.
 fn load(url: &str, to: &Path, sum: Option<&str>) -> Res<(PathBuf, File)> {
-    use std::os::windows::fs::OpenOptionsExt;
     const MOST: u64 = 150 << 20;
     let (mut f, mut done) = (File::create(to)?, 0u64);
     says("Downloading");
@@ -174,7 +173,7 @@ fn load(url: &str, to: &Path, sum: Option<&str>) -> Res<(PathBuf, File)> {
     f.sync_all()?;
     drop(f);
     says("Checking that it is the file of its maker");
-    let mut held = std::fs::OpenOptions::new().read(true).share_mode(1).open(to)?; // others may only read
+    let mut held = held(to)?;
     if let Some(sum) = sum {
         let mut all = Vec::with_capacity(done as usize);
         held.read_to_end(&mut all)?;
@@ -182,6 +181,11 @@ fn load(url: &str, to: &Path, sum: Option<&str>) -> Res<(PathBuf, File)> {
     }
     Ok((to.into(), held))
 }
+/// While it is open, others may only read it.
+#[cfg(windows)]
+fn held(f: &Path) -> std::io::Result<File> { use std::os::windows::fs::OpenOptionsExt; std::fs::OpenOptions::new().read(true).share_mode(1).open(f) }
+#[cfg(unix)]
+fn held(f: &Path) -> std::io::Result<File> { File::open(f) }
 fn installer(id: Id, url: &str, to: &Path, sum: Option<&str>, by: Option<&str>) -> Res<()> {
     let (file, held) = load(url, to, sum)?;
     let who = fetch::signer(&file).ok_or("The file is not signed by its maker, so it was not opened.")?;
@@ -194,7 +198,7 @@ fn installer(id: Id, url: &str, to: &Path, sum: Option<&str>, by: Option<&str>) 
 }
 /// Windows brings a program for archives. The new folder takes the place of the old one only when all is there.
 fn unpack(file: &Path, temp: &Path, home: &Path, version: &str, must: &str) -> Res<()> {
-    use std::os::windows::process::CommandExt;
+    use crate::win::CommandExt;
     says("Unpacking");
     let out = temp.join("new");
     std::fs::create_dir_all(&out)?;

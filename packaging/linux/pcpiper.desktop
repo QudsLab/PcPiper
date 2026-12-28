@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=PcPiper
+GenericName=System and network monitor
+Comment=See what your computer does and which app talks to whom
+Exec=pcpiper %u
+Icon=pcpiper
+Terminal=false
+Categories=System;Monitor;Network;
+Keywords=traffic;network;processes;monitor;map;disk;gpu;
+MimeType=x-scheme-handler/pcpiper;
+StartupWMClass=pcpiper

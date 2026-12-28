@@ -5,12 +5,12 @@ use whoisthere_model::*;
 
 /// An event as a sentence.
 pub fn sentence(e: &Event) -> String {
-    match e.kind { EventKind::FirstNetwork => format!("{} went online for the first time", e.title), EventKind::ProgramChanged if e.detail.is_empty() => format!("{} was changed", e.title), EventKind::ProgramChanged => format!("{} was changed, now version {}", e.title, e.detail), EventKind::PortOpened => format!("{} opened port {}", e.title, e.detail), EventKind::Blocked => format!("{} was blocked", e.title) }
+    match e.kind { EventKind::FirstNetwork => format!("{} went online for the first time", e.title), EventKind::ProgramChanged if e.detail.is_empty() => format!("{} was changed", e.title), EventKind::ProgramChanged => format!("{} was changed, now version {}", e.title, e.detail), EventKind::PortOpened => format!("{} opened port {}", e.title, e.detail), EventKind::Blocked => format!("{} was blocked", e.title), EventKind::Router => "Another device answers as your router".into(), EventKind::Wifi => "Your Wi-Fi network may have a copy".into() }
 }
 /// The same under the name of the app.
-pub fn about(e: &Event) -> String { match e.kind { EventKind::FirstNetwork => "Went online for the first time".into(), EventKind::ProgramChanged => "The program file is not the one it was".into(), EventKind::PortOpened => format!("Waits for connections from other computers: port {}", e.detail), EventKind::Blocked => format!("Wanted to reach {}", e.detail) } }
+pub fn about(e: &Event) -> String { match e.kind { EventKind::FirstNetwork => "Went online for the first time".into(), EventKind::ProgramChanged => "The program file is not the one it was".into(), EventKind::PortOpened => format!("Waits for connections from other computers: port {}", e.detail), EventKind::Blocked => format!("Wanted to reach {}", e.detail), EventKind::Router | EventKind::Wifi => format!("{}.", e.detail) } }
 /// What it means, for the opened line.
-fn meaning(e: &Event) -> &'static str { match e.kind { EventKind::FirstNetwork => "PcPiper had never seen this app on the network before.", EventKind::ProgramChanged => "Mostly this is an update. If you did not expect one, look at the publisher.", EventKind::PortOpened => "Other computers can knock here, as far as the firewall of Windows lets them.", EventKind::Blocked => "The firewall of PcPiper stopped it." } }
+fn meaning(e: &Event) -> &str { match e.kind { EventKind::FirstNetwork => "PcPiper had never seen this app on the network before.", EventKind::ProgramChanged => "Mostly this is an update. If you did not expect one, look at the publisher.", EventKind::PortOpened => "Other computers can knock here, as far as the firewall of this computer lets them.", EventKind::Blocked => "The firewall of PcPiper stopped it.", EventKind::Router | EventKind::Wifi => &e.detail } }
 
 enum Line<'a> { Talk(&'a Talk), Event(&'a Event) }
 fn key(t: &Talk) -> String { format!("{}\n{}\n{}\n{}\n{}", t.app, t.remote, t.ip, t.port, t.udp) }
@@ -25,6 +25,7 @@ impl Diary {
         let t = ui.t; let counted = cx.counted(); let long = self.span > 86400; self.shown = self.shown.max(300);
         let mut all: Vec<(i64, Line)> = if only { vec![] } else { self.talks.iter().filter(|t| q.is_empty() || [t.title.as_str(), &t.remote, &t.ip, name_of(&t.country), &port(t.port, t.udp)].iter().any(|x| x.to_lowercase().contains(q))).map(|t| (t.last, Line::Talk(t))).collect() };
         all.extend(self.events.iter().filter(|e| q.is_empty() || sentence(e).to_lowercase().contains(q)).map(|e| (e.ts, Line::Event(e)))); all.sort_by_key(|a| -a.0);
+        if all.is_empty() && cx.waits(to, "talks") { ui.loads(r(p.x, p.y, p.w, 240.0), "Reading the history"); return 240.0; }
         if all.is_empty() { ui.none(p, if !q.is_empty() { "Nothing fits this search." } else if only { "Nothing special in this time. An app that goes online for the first time, a changed program and an opened port will stand here." } else { "Nothing in this time." }); return 90.0; }
         if let Some(i) = self.seek.and_then(|s| all.iter().position(|a| matches!(a.1, Line::Event(e) if e.id == s))) { self.shown = self.shown.max(i + 100); }
         if let Some(o) = self.opened.as_ref().filter(|o| !o.starts_with('e')).map(|o| o.split('\n').next().unwrap_or("").to_string()) { let secs = self.span; cx.every(to, "waves", if secs <= 300 { 2.0 } else { 15.0 }, || Job::Ask(Request::Waves { secs, lines: true, app: Some(o) })); }
@@ -35,16 +36,16 @@ impl Diary {
             let o = if long { day((ts / 3600.0).floor() * 3600.0) } else { minute((ts / 3600.0).floor() * 3600.0) }; let first = o != last; if first { last.clone_from(&o); }
             if let Line::Event(e) = &l { if self.seek == Some(e.id) { if let Some((id, at)) = list { ui.scroll_to(id, c.y - p.y - at.h * 0.35); } self.seek = None; self.marked = Some(e.id); ui.again(0.008); } }
             if !ui.seen(c) { continue; } let row = r(left - 8.0, c.y, right - left + 16.0, 40.0); let mid = row.mid();
-            if on { ui.rect(r(row.x, c.y, row.w, h - 2.0), t.bar, t.hair, 8.0); } else { ui.line(left, c.low() - 1.0, right - left); }
+            if on { ui.rect(r(row.x, c.y, row.w, h - 2.0), t.inner(), t.hair, 8.0); } else { ui.line(left, c.low() - 1.0, right - left); }
             if first { ui.text(r(p.x + 18.0, c.y, hour - 8.0, 40.0), &o, 13.0, t.ink, N, AL); } ui.text(r(left, c.y, time, 40.0), &if long { minute(ts) } else { second(ts) }, 13.0, t.soft, N, AL); let mut x = left + time + 10.0;
             match l {
                 Line::Event(e) => {
                     let mark = self.marked == Some(e.id); if mark { ui.rect(r(row.x, c.y + 1.0, row.w, h - 3.0), thin(t.fresh, 0.14), t.fresh, 8.0); }
-                    let hit = ui.spot(id("log line", &k), row, &sentence(e), 8.0, 0, thin(t.ink, 0.05)); let bad = e.kind == EventKind::Blocked; let ink = if bad { t.bad } else { t.fresh };
-                    ui.sign(match e.kind { EventKind::FirstNetwork => "firstnetwork", EventKind::ProgramChanged => "programchanged", EventKind::PortOpened => "portopened", EventKind::Blocked => "blocked" }, x + 2.0, mid - 9.0, 18.0, ink);
+                    let hit = ui.spot(id("log line", &k), row, &sentence(e), 8.0, 0, thin(t.ink, 0.05)); let bad = e.kind == EventKind::Blocked; let net = matches!(e.kind, EventKind::Router | EventKind::Wifi); let ink = if bad || net { t.bad } else { t.fresh };
+                    ui.sign(match e.kind { EventKind::FirstNetwork => "firstnetwork", EventKind::ProgramChanged => "programchanged", EventKind::PortOpened => "portopened", EventKind::Blocked => "blocked", EventKind::Router => "router", EventKind::Wifi => "wifi" }, x + 2.0, mid - 9.0, 18.0, ink);
                     let far = if bad { right - 260.0 } else { right }; ui.text(r(x + 32.0, c.y, far - x - 40.0, 40.0), &sentence(e), 14.0, t.ink, B, AL); if bad { ui.num(r(far, c.y, 260.0, 40.0), &e.detail, 13.0, t.soft); }
-                    if on { let m = meaning(e); ui.word(r(x + 32.0, c.y + 38.0, right - x - 160.0, 30.0), m, 13.0, t.soft); if !one && ui.link(id("log app", &k), x + 40.0 + wide(m, 13.0, W), c.y + 43.0, "Open app") { go = Some(e.app.clone()); } }
-                    if hit.click { open = Some(k); }
+                    if on { let m = meaning(e); ui.word(r(x + 32.0, c.y + 38.0, right - x - 160.0, 30.0), m, 13.0, t.soft); if !one && !net && ui.link(id("log app", &k), x + 40.0 + wide(m, 13.0, W), c.y + 43.0, "Open app") { go = Some(e.app.clone()); } }
+                    if hit.right && !net { let m = cx.app_items(&e.app, &e.title, &e.path); cx.menu(ui.mouse, m); } if hit.click { open = Some(k); }
                 }
                 Line::Talk(a) => {
                     let hit = ui.spot(id("log line", &k), row, &a.remote, 8.0, 0, thin(t.ink, 0.05)); if !one { cx.icon(ui, &a.path, x, mid, 22.0); ui.word(r(x + 32.0, c.y, who - 38.0, 40.0), &a.title, 14.0, t.ink); x += who; }
@@ -53,9 +54,9 @@ impl Diary {
                     if on {
                         let f = |v: i64| if long { day(v as f64) } else { second(v as f64) }; let mut facts = vec![]; if !a.ip.is_empty() { facts.push(format!("Address {}", a.ip)); } if a.port > 0 { facts.push(format!("Port {}", a.port)); } facts.push(format!("First {}", f(a.first))); facts.push(format!("Last {}", f(a.last))); let facts = facts.join("   ");
                         let w = ((right - left) * 0.36).max(200.0); let none = vec![[0.0; 2]; 40]; let small = ui.small; ui.wave(id("log wave", &k), r(left + 2.0, c.y + 44.0, w, 52.0), self.waves.get(&format!("{}\n{}", a.app, a.remote)).unwrap_or(&none), small);
-                        ui.word(r(left + w + 24.0, c.y + 44.0, right - left - w - 24.0, 22.0), &facts, 13.0, t.soft); if !one && ui.link(id("log app", &k), left + w + 24.0, c.y + 72.0, "Open app") { go = Some(a.app.clone()); }
+                        ui.word(r(left + w + 24.0, c.y + 44.0, right - left - w - 24.0, 22.0), &facts, 13.0, t.soft); if !one && ui.link(id("log app", &k), left + w + 24.0, c.y + 72.0, "Open app") { go = Some(a.app.clone()); } if !a.ip.is_empty() && ui.link(id("log why", &k), left + w + if one { 24.0 } else { 100.0 }, c.y + 72.0, "Why this connection?") { cx.why = Some((*a).clone()); }
                     }
-                    if hit.click { open = Some(k); }
+                    if hit.right { let m = cx.talk_items(a); cx.menu(ui.mouse, m); } if hit.click { open = Some(k); }
                 }
             }
         }
@@ -64,8 +65,8 @@ impl Diary {
     }
 }
 
-pub struct Log { range: usize, events: bool, all: Vec<Event>, table: Diary, seek: Option<i64>, clear: bool }
-impl Default for Log { fn default() -> Log { Log { range: 2, events: false, all: vec![], table: Diary::default(), seek: None, clear: false } } }
+pub struct Log { range: usize, part: usize, all: Vec<Event>, table: Diary, seek: Option<i64>, clear: bool }
+impl Default for Log { fn default() -> Log { Log { range: 2, part: 0, all: vec![], table: Diary::default(), seek: None, clear: false } } }
 impl Log {
     pub fn got(&mut self, what: &str, a: Answer) {
         match (what, a) {
@@ -75,16 +76,16 @@ impl Log {
         }
     }
     /// Leads to one event, however old it is, and marks it.
-    pub fn show(&mut self, event: i64) { self.seek = Some(event); self.clear = true; self.find(); }
+    pub fn show(&mut self, event: i64) { self.seek = Some(event); self.clear = true; self.part = 0; self.find(); }
     fn find(&mut self) { if let Some(e) = self.seek.and_then(|s| self.all.iter().find(|e| e.id == s)) { let old = age(e.ts); if old > RANGES[self.range].0 { self.range = (0..5).find(|i| RANGES[*i].0 >= old).unwrap_or(4); } self.table.seek = self.seek.take(); self.table.opened = Some(format!("e{}", e.id)); } }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
         ui.panel(at); let secs = RANGES[self.range].0; let to = cx.now.ceil() as i64; let pace = if secs == 300 { 2.0 } else { often(secs) };
         cx.every("log", "talks", pace, || Job::Ask(Request::Talks { from: to - secs, to, app: None })); cx.every("log", "events", 3.0, || Job::Ask(Request::Events { limit: 500 }));
         let find = id("log find", 0); if std::mem::take(&mut self.clear) { ui.put(find, ""); }
-        let mut bar = r(at.x + 18.0, at.y + 10.0, at.w - 36.0, 44.0); if let Some(i) = ui.pick_l("log what", &mut bar, &["Everything", "Events only"], self.events as usize) { self.events = i == 1; }
+        let mut bar = r(at.x + 18.0, at.y + 10.0, at.w - 36.0, 44.0); if let Some(i) = ui.pick_l("log what", &mut bar, &["Everything", "Events only"], self.part) { self.part = i; }
         if let Some(i) = ui.pick_r("log range", &mut bar, &ranges(), self.range) { self.range = i; self.table.talks.clear(); cx.stale("log", "talks"); } let q = ui.find_r(find, &mut bar, "App, server, address or country", 280.0);
         self.table.span = secs; self.table.events = self.all.iter().filter(|e| e.ts >= to - secs).cloned().collect();
-        let list = r(at.x + 1.0, at.y + 62.0, at.w - 2.0, at.h - 63.0); let t = ui.t; ui.rect(r(list.x, list.y - 1.0, list.w, 1.0), t.hair2, 0, 0.0); let key = id("log list", 0); let (only, table) = (self.events, &mut self.table);
+        let list = r(at.x + 1.0, at.y + 62.0, at.w - 2.0, at.h - 63.0); let t = ui.t; ui.rect(r(list.x, list.y - 1.0, list.w, 1.0), t.hair2, 0, 0.0); let key = id("log list", 0); let (only, table) = (self.part == 1, &mut self.table);
         ui.flow(key, list, |ui, p| table.draw(ui, cx, "log", p, &q, false, only, Some((key, list))));
     }
 }

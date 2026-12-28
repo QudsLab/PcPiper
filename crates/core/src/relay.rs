@@ -1,16 +1,56 @@
 //! A proxy on this computer that sends each app its own way: straight, or through a SOCKS or HTTP
 //! proxy, Tor or an OpenVPN tunnel. Windows needs no driver for this, but only apps that follow its proxy setting come here.
 //! It sees names of servers, never what is inside an encrypted connection.
-use crate::{model::Carried, now, win::{net, process, proxy::SCRIPT}, Res};
+use crate::{model::{kin, same, Carried}, now, win::{lan, net, process, proxy::SCRIPT}, Res};
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet, VecDeque}, io::{self, Read, Write}, net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs}, sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc, Mutex, MutexGuard}, time::Duration};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
-pub enum Kind { Socks, Socks4, Http, /** An HTTP proxy that is itself reached with encryption. */ Https, Tor, /** `host` is our address inside the tunnel, or empty while it is not there. */ Ovpn }
+pub enum Kind { Socks, Socks4, Http, /** An HTTP proxy that is itself reached with encryption. */ Https, Tor, /** `host` is our address inside the tunnel, or empty while it is not there. */ Ovpn, /** A VPN that another program has connected: `host` is the name of its adapter. */ Card }
 /// Where chosen apps are sent. The first one that fits an app is taken.
 #[derive(Clone, Debug)]
-pub struct Route { pub id: String, pub kind: Kind, pub host: String, pub port: u16, pub user: String, pub password: String, /** True: only `apps`. False: all except them. */ pub only: bool, pub apps: HashSet<String> }
-impl Route { fn fits(&self, app: &str) -> bool { self.apps.contains(app) == self.only } }
+pub struct Route { pub id: String, pub kind: Kind, pub host: String, pub port: u16, pub user: String, pub password: String, /** True: only `apps`. False: all except them. */ pub only: bool, pub apps: HashSet<String>, pub places: Places }
+impl Route { fn fits(&self, family: &[String]) -> bool { chosen(&self.apps, family) == self.only } }
+/// Which servers a profile is for. Nothing in it: all of them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Places { only: Vec<Place>, not: Vec<Place> }
+#[derive(Clone, Debug, PartialEq)]
+enum Place { Net(IpAddr, u8), /** This name and those under it. */ Name(String) }
+impl Place {
+    fn read(t: &str) -> Option<Place> {
+        let (a, n) = t.split_once('/').map_or((t, None), |(a, n)| (a, Some(n)));
+        if let Ok(ip) = a.parse::<IpAddr>() { let most = if ip.is_ipv4() { 32 } else { 128 }; return Some(Place::Net(ip, n.map_or(Some(most), |n| n.parse().ok().filter(|n| *n <= most))?)); }
+        let a = a.trim_start_matches("*.").trim_matches('.'); (n.is_none() && !a.is_empty() && a.len() < 254 && a.chars().any(|c| c.is_ascii_alphabetic()) && a.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))).then(|| Place::Name(a.to_lowercase()))
+    }
+    fn has(&self, host: &str) -> bool {
+        match (self, host.parse::<IpAddr>().map(net::plain)) {
+            (Place::Net(IpAddr::V4(a), n), Ok(IpAddr::V4(b))) => (u32::from(*a) ^ u32::from(b)).checked_shr(32 - *n as u32).unwrap_or(0) == 0,
+            (Place::Net(IpAddr::V6(a), n), Ok(IpAddr::V6(b))) => (u128::from(*a) ^ u128::from(b)).checked_shr(128 - *n as u32).unwrap_or(0) == 0,
+            (Place::Name(a), Err(_)) => host == a || host.strip_suffix(a.as_str()).is_some_and(|h| h.ends_with('.')),
+            _ => false,
+        }
+    }
+}
+impl Places {
+    /// "10.0.0.0/8, example.com, -192.168.1.4": with a minus it is left out.
+    pub fn read(t: &str) -> Result<Places, String> {
+        let mut p = Places::default();
+        for w in t.split([',', ';', ' ', '\n']).map(str::trim).filter(|w| !w.is_empty()) { let (l, a) = match w.strip_prefix('-') { Some(a) => (&mut p.not, a), None => (&mut p.only, w) }; l.push(Place::read(a).ok_or(format!("“{w}” is no address, network or name. Write them as 10.0.0.0/8 or example.com."))?); }
+        Ok(p)
+    }
+    fn fits(&self, host: &str) -> bool { (self.only.is_empty() || self.only.iter().any(|p| p.has(host))) && !self.not.iter().any(|p| p.has(host)) }
+}
+/// Is this process, or the app it belongs to, one of these? After an update the folder has another number: still the same app.
+pub fn chosen<'a>(apps: impl IntoIterator<Item = &'a String>, family: &[String]) -> bool {
+    let all: Vec<String> = family.iter().map(|f| same(f)).collect();
+    apps.into_iter().any(|a| family.contains(a) || all.contains(&same(a)))
+}
+/// A process and the apps above it that it is a part of, by path.
+pub fn family(path: String, mut parent: impl FnMut(usize) -> Option<String>) -> Vec<String> {
+    let mut all = vec![path];
+    for i in 0..6 { match parent(i) { Some(p) if kin(all.last().unwrap(), &p) => if !all.contains(&p) { all.push(p) }, _ => break } }
+    all
+}
 
 /// One connection that came through.
 #[derive(Serialize, Clone, Debug, Default)]
@@ -22,13 +62,25 @@ const WAIT: Duration = Duration::from_secs(12);
 /// Tor builds a way through three computers first.
 const LONG_WAIT: Duration = Duration::from_secs(60);
 
-type Who = Arc<dyn Fn(SocketAddr) -> (u32, String) + Send + Sync>;
+/// The process, and the paths of it and of the apps it belongs to.
+type Who = Arc<dyn Fn(SocketAddr) -> (u32, Vec<String>) + Send + Sync>;
 struct Shared { port: u16, routes: Mutex<Vec<Route>>, trips: Mutex<VecDeque<Trip>>, carried: Mutex<HashMap<(u32, String, String, u16), (String, u64, u64)>>, open: Mutex<HashMap<u64, [TcpStream; 2]>>, /** Empty: nobody may name a profile. */ key: Mutex<String>, next: AtomicU64, stop: AtomicBool, who: Who }
 pub struct Relay(Arc<Shared>);
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 
 /// Which process has this end of a connection inside the computer.
-fn owner(peer: SocketAddr) -> (u32, String) { net::sockets().iter().find(|s| !s.udp && s.pid != 0 && s.local == (net::plain(peer.ip()), peer.port())).map_or((0, String::new()), |s| (s.pid, process::path(s.pid).to_lowercase())) }
+fn owner(peer: SocketAddr) -> (u32, Vec<String>) {
+    let Some(pid) = net::sockets().iter().find(|s| !s.udp && s.pid != 0 && s.local == (net::plain(peer.ip()), peer.port())).map(|s| s.pid) else { return (0, vec![String::new()]) };
+    let (all, mut at) = (process::list(), pid);
+    let above = |_| {
+        let me = all.iter().find(|p| p.pid == at)?;
+        // A number is given out again: only somebody older can be the parent.
+        let up = all.iter().find(|p| p.pid == me.parent && p.pid != 0 && p.created <= me.created)?;
+        at = up.pid;
+        Some(process::path(at).to_lowercase()).filter(|p| !p.is_empty())
+    };
+    (pid, family(process::path(pid).to_lowercase(), above))
+}
 
 impl Relay {
     pub fn start() -> Res<Relay> { Relay::with(Arc::new(owner)) }
@@ -95,10 +147,12 @@ fn serve(s: &Arc<Shared>, mut c: TcpStream) -> io::Result<()> {
             (From::Plain { method: method.into(), path: if at == r.len() { "/".into() } else { r[at..].into() }, rest }, h, p)
         }
     };
-    let (pid, app) = (s.who)(peer);
+    let (pid, family) = (s.who)(peer);
+    let app = family[0].clone();
     // A helper such as ProxiFyre or Proxifier brings connections of others: it names the profile itself.
-    let route = lock(&s.routes).iter().find(|r| match &named { Some(n) => r.id == *n, None => r.fits(&app) }).cloned();
+    let route = lock(&s.routes).iter().find(|r| match &named { Some(n) => r.id == *n, None => r.fits(&family) && r.places.fits(&host) }).cloned();
     if named.is_some() && route.is_none() { return c.write_all(&[5, 2, 0, 1, 0, 0, 0, 0, 0, 0]); } // this profile is off; never straight instead
+    let route = route.filter(|r| r.places.fits(&host)); // for this server the person wants no profile
     let id = s.next.fetch_add(1, Relaxed);
     { let mut t = lock(&s.trips); t.push_back(Trip { id, ts: now(), app: app.clone(), host: host.clone(), port, route: route.as_ref().map_or(String::new(), |r| r.id.clone()), open: true, ..Default::default() }); if t.len() > KEEP { t.pop_front(); } }
     let change = |f: &dyn Fn(&mut Trip)| if let Some(t) = lock(&s.trips).iter_mut().rev().find(|t| t.id == id) { f(t) };
@@ -209,6 +263,7 @@ struct Patient { s: TcpStream, wait: bool }
 impl Read for Patient { fn read(&mut self, b: &mut [u8]) -> io::Result<usize> { if !self.wait && !ready(&[&self.s], 0)[0] { return Err(io::ErrorKind::WouldBlock.into()); } self.s.read(b) } }
 impl Write for Patient { fn write(&mut self, b: &[u8]) -> io::Result<usize> { self.s.write(b) } fn flush(&mut self) -> io::Result<()> { self.s.flush() } }
 /// Which of them can be read, or have ended. Waits up to `ms`; -1 is for ever.
+#[cfg(windows)]
 fn ready(all: &[&TcpStream], ms: i32) -> Vec<bool> {
     use std::os::windows::io::AsRawSocket;
     use windows_sys::Win32::Networking::WinSock::*;
@@ -216,13 +271,41 @@ fn ready(all: &[&TcpStream], ms: i32) -> Vec<bool> {
     unsafe { WSAPoll(l.as_mut_ptr(), l.len() as u32, ms); }
     l.iter().map(|p| p.revents != 0).collect()
 }
+#[cfg(unix)]
+fn ready(all: &[&TcpStream], ms: i32) -> Vec<bool> {
+    use std::os::fd::AsRawFd; let mut l: Vec<libc::pollfd> = all.iter().map(|s| libc::pollfd { fd: s.as_raw_fd(), events: libc::POLLIN, revents: 0 }).collect();
+    unsafe { libc::poll(l.as_mut_ptr(), l.len() as _, ms); } l.iter().map(|p| p.revents != 0).collect()
+}
 /// Windows encrypts and checks who the proxy is. The rest of this file sees an ordinary connection: the near end
 /// of a pair inside this program, whose far end is carried over here.
-fn encrypted(s: TcpStream, host: &str) -> Result<TcpStream, String> {
+fn encrypted(s: TcpStream, host: &str) -> Result<TcpStream, String> { encrypted_in(s, host, WAIT) }
+#[cfg(windows)]
+fn greet(p: Patient, host: &str) -> Result<schannel::tls_stream::TlsStream<Patient>, String> {
     use schannel::{schannel_cred::{Direction, SchannelCred}, tls_stream::{Builder, HandshakeError}};
-    s.set_read_timeout(Some(WAIT)).and_then(|_| s.set_write_timeout(Some(WAIT))).map_err(|e| e.to_string())?;
     let cred = SchannelCred::builder().acquire(Direction::Outbound).map_err(|e| e.to_string())?;
-    let mut tls = Builder::new().domain(host).connect(cred, Patient { s, wait: true }).map_err(|e| match e { HandshakeError::Failure(e) => format!("No safe connection to the proxy: {e}"), _ => "The proxy took too long.".into() })?;
+    Builder::new().domain(host).connect(cred, p).map_err(|e| match e { HandshakeError::Failure(e) => format!("No safe connection to the proxy: {e}"), _ => "The proxy took too long.".into() })
+}
+/// The same with a library that comes with the program, and its list of those who may vouch for a server.
+#[cfg(unix)]
+struct Safe(rustls::StreamOwned<rustls::ClientConnection, Patient>);
+#[cfg(unix)]
+impl Read for Safe { fn read(&mut self, b: &mut [u8]) -> io::Result<usize> { match self.0.read(b) { Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(0), r => r } } }
+#[cfg(unix)]
+impl Write for Safe { fn write(&mut self, b: &[u8]) -> io::Result<usize> { self.0.write(b) } fn flush(&mut self) -> io::Result<()> { self.0.flush() } }
+#[cfg(unix)]
+impl Safe { fn get_ref(&self) -> &Patient { self.0.get_ref() } fn get_mut(&mut self) -> &mut Patient { self.0.get_mut() } fn shutdown(&mut self) -> io::Result<()> { self.0.conn.send_close_notify(); self.0.flush() } }
+#[cfg(unix)]
+#[allow(deprecated)] // newer kinds of keys are not needed to reach a proxy
+fn greet(mut p: Patient, host: &str) -> Result<Safe, String> {
+    static HOW: std::sync::OnceLock<Arc<rustls::ClientConfig>> = std::sync::OnceLock::new();
+    let how = HOW.get_or_init(|| Arc::new(rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider())).with_safe_default_protocol_versions().expect("ring knows them").with_root_certificates(webpki_roots::TLS_SERVER_ROOTS.iter().cloned().collect::<rustls::RootCertStore>()).with_no_client_auth()));
+    let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|_| "This is not the name of a proxy.")?; let mut c = rustls::ClientConnection::new(how.clone(), name).map_err(|e| e.to_string())?;
+    while c.is_handshaking() { c.complete_io(&mut p).map_err(|e| if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) { "The proxy took too long.".into() } else { format!("No safe connection to the proxy: {e}") })?; }
+    Ok(Safe(rustls::StreamOwned::new(c, p)))
+}
+fn encrypted_in(s: TcpStream, host: &str, wait: Duration) -> Result<TcpStream, String> {
+    s.set_read_timeout(Some(wait)).and_then(|_| s.set_write_timeout(Some(wait))).map_err(|e| e.to_string())?;
+    let mut tls = greet(Patient { s, wait: true }, host)?;
     let pair = || -> io::Result<(TcpStream, TcpStream)> {
         let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         let near = TcpStream::connect(l.local_addr()?)?;
@@ -248,6 +331,7 @@ fn encrypted(s: TcpStream, host: &str) -> Result<TcpStream, String> {
 }
 
 /// Through the tunnel: the connection begins at our address in it, so Windows can not send it another way.
+#[cfg(windows)]
 fn bound(from: &str, to: SocketAddr) -> Result<TcpStream, String> {
     use std::os::windows::io::FromRawSocket;
     use windows_sys::Win32::Networking::WinSock::*;
@@ -266,6 +350,22 @@ fn bound(from: &str, to: SocketAddr) -> Result<TcpStream, String> {
         s.set_nonblocking(false).map_err(|e| e.to_string())?;
         let _ = s.set_nodelay(true);
         Ok(s)
+    }
+}
+#[cfg(unix)]
+fn bound(from: &str, to: SocketAddr) -> Result<TcpStream, String> {
+    use std::os::fd::FromRawFd; let (Ok(IpAddr::V4(from)), SocketAddr::V4(to)) = (from.parse(), to) else { return Err("OpenVPN is not connected yet.".into()) };
+    let at = |ip: Ipv4Addr, port: u16| { let mut a: libc::sockaddr_in = unsafe { std::mem::zeroed() }; a.sin_family = libc::AF_INET as _; a.sin_port = port.to_be(); a.sin_addr.s_addr = u32::from_ne_bytes(ip.octets()); a };
+    unsafe {
+        let h = libc::socket(libc::AF_INET, libc::SOCK_STREAM, 0); if h < 0 { return Err(io::Error::last_os_error().to_string()); }
+        libc::fcntl(h, libc::F_SETFD, libc::FD_CLOEXEC); let s = TcpStream::from_raw_fd(h); // closes it whatever happens
+        let (a, b, len) = (at(from, 0), at(*to.ip(), to.port()), size_of::<libc::sockaddr_in>() as libc::socklen_t);
+        if libc::bind(h, (&a as *const libc::sockaddr_in).cast(), len) != 0 { return Err("The OpenVPN tunnel is gone.".into()); }
+        s.set_nonblocking(true).map_err(|e| e.to_string())?;
+        if libc::connect(h, (&b as *const libc::sockaddr_in).cast(), len) != 0 && io::Error::last_os_error().raw_os_error() != Some(libc::EINPROGRESS) { return Err(format!("{} did not answer: {}", to.ip(), io::Error::last_os_error())); }
+        let mut p = libc::pollfd { fd: h, events: libc::POLLOUT, revents: 0 };
+        if libc::poll(&mut p, 1, WAIT.as_millis() as i32) != 1 || p.revents & (libc::POLLERR | libc::POLLHUP) != 0 { return Err(format!("{} did not answer.", to.ip())); }
+        s.set_nonblocking(false).map_err(|e| e.to_string())?; let _ = s.set_nodelay(true); Ok(s)
     }
 }
 /// Names are asked for inside the tunnel too, so nobody nearby sees them.
@@ -308,6 +408,11 @@ fn address(a: &[u8]) -> Option<Ipv4Addr> {
 pub fn dial(route: Option<&Route>, app: &str, host: &str, port: u16) -> Result<TcpStream, String> {
     let Some(r) = route else { return reach(host, port) };
     if r.kind == Kind::Ovpn { return bound(&r.host, (looked_up(&r.host, host)?, port).into()); }
+    if r.kind == Kind::Card {
+        let from = lan::card_ip(&r.host).ok_or_else(|| format!("{} is not connected.", r.host))?.to_string();
+        // Names of a company are only known to the servers that its VPN has told Windows.
+        let ip = match looked_up(&from, host) { Ok(ip) => ip, Err(e) => (host, port).to_socket_addrs().ok().and_then(|mut l| l.find_map(|a| match a.ip() { IpAddr::V4(a) => Some(a), _ => None })).ok_or(e)? }; return bound(&from, (ip, port).into()).map_err(|e| e.replace("OpenVPN", "VPN"));
+    }
     let mut s = enter(r)?;
     let wait = if r.kind == Kind::Tor { LONG_WAIT } else { WAIT };
     let said = |e: io::Error| if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) { "The proxy took too long.".to_string() } else { format!("The proxy ended the connection: {e}") };
@@ -320,6 +425,22 @@ pub fn dial(route: Option<&Route>, app: &str, host: &str, port: u16) -> Result<T
         _ => http_ask(&mut s, r, host, port),
     }.map_err(|e| if let Some(m) = e.get_ref() { m.to_string() } else { said(e) })?;
     Ok(s)
+}
+/// Does this proxy work, and does it leave encrypted connections alone? Asks a page made for such checks.
+/// Windows checks who answers, so a proxy that opens the encryption is found out.
+pub fn proves(kind: Kind, ip: Ipv4Addr, port: u16, wait: Duration) -> Result<(), String> {
+    const HOST: &str = "cp.cloudflare.com";
+    let bad = |e: io::Error| e.to_string();
+    let mut s = TcpStream::connect_timeout(&(ip, port).into(), wait).map_err(bad)?;
+    s.set_read_timeout(Some(wait)).and_then(|_| s.set_write_timeout(Some(wait))).map_err(bad)?;
+    let r = Route { id: String::new(), kind, host: ip.to_string(), port, user: String::new(), password: String::new(), only: false, apps: HashSet::new(), places: Places::default() };
+    match kind { Kind::Socks => socks_ask(&mut s, HOST, 443, "", ""), Kind::Socks4 => socks4_ask(&mut s, HOST, 443, ""), Kind::Http => http_ask(&mut s, &r, HOST, 443), _ => return Err("not a proxy".into()) }.map_err(bad)?;
+    let mut t = encrypted_in(s, HOST, wait)?;
+    t.set_read_timeout(Some(wait)).map_err(bad)?;
+    t.write_all(format!("HEAD /generate_204 HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(bad)?;
+    let mut b = [0u8; 12];
+    t.read_exact(&mut b).map_err(bad)?;
+    if &b[8..] == b" 204" { Ok(()) } else { Err("wrong answer".into()) }
 }
 fn socks_ask(s: &mut TcpStream, host: &str, port: u16, user: &str, password: &str) -> io::Result<()> {
     let no = |m: &str| Err(io::Error::other(m.to_string()));
@@ -377,6 +498,12 @@ fn base64(b: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn knows_the_places() {
+        let p = |t: &str, h: &str| super::Places::read(t).unwrap().fits(h); assert!(p("", "a.example") && p("10.0.0.0/8", "10.9.8.7") && !p("10.0.0.0/8", "11.0.0.1") && !p("10.0.0.0/8", "a.example") && p("example.com", "www.example.com") && p("*.example.com", "example.com") && !p("example.com", "notexample.com"));
+        assert!(!p("-example.com", "www.example.com") && p("-example.com", "other.org") && !p("10.0.0.0/8 -10.1.0.0/16", "10.1.2.3") && p("10.0.0.0/8 -10.1.0.0/16", "10.2.2.3") && p("0.0.0.0/0", "9.9.9.9") && p("fd00::/8", "fd12::1") && !p("fd00::/8", "2001::1") && p("192.0.2.1", "192.0.2.1") && !p("192.0.2.1", "192.0.2.2"));
+        for bad in ["10.0.0.0/33", "a b/c", "12", "-", "ex ample!"] { assert!(super::Places::read(bad).is_err(), "{bad}"); }
+    }
     use super::*;
     /// A server that answers with its name and what it was asked.
     fn origin(name: &'static str) -> u16 {
@@ -401,7 +528,7 @@ mod tests {
         (p, seen)
     }
     fn say(port: u16, m: &str) -> String { let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap(); c.set_read_timeout(Some(Duration::from_secs(5))).unwrap(); c.write_all(m.as_bytes()).unwrap(); let mut o = vec![]; let mut b = [0u8; 4096]; while let Ok(n @ 1..) = c.read(&mut b) { o.extend(&b[..n]); if String::from_utf8_lossy(&o).contains("\r\n\r\n\r\n") { break; } } String::from_utf8_lossy(&o).into() }
-    fn route(port: u16, password: &str, only: bool, apps: &[&str]) -> Route { Route { id: "p".into(), kind: Kind::Socks, host: "127.0.0.1".into(), port, user: "me".into(), password: password.into(), only, apps: apps.iter().map(|a| a.to_string()).collect() } }
+    fn route(port: u16, password: &str, only: bool, apps: &[&str]) -> Route { Route { id: "p".into(), kind: Kind::Socks, host: "127.0.0.1".into(), port, user: "me".into(), password: password.into(), only, apps: apps.iter().map(|a| a.to_string()).collect(), places: Default::default() } }
 
     #[test]
     fn sends_each_app_its_way() {
@@ -409,7 +536,7 @@ mod tests {
         let (p, seen) = socks(far);
         let app = Arc::new(Mutex::new("a.exe".to_string()));
         let a = app.clone();
-        let r = Relay::with(Arc::new(move |_| (7, a.lock().unwrap().clone()))).unwrap();
+        let r = Relay::with(Arc::new(move |_| (7, vec![a.lock().unwrap().clone()]))).unwrap();
         r.routes(vec![route(p, "secret", true, &["a.exe"])]);
         // The chosen app goes through the proxy, which looks up the name itself.
         let ask = format!("GET http://nowhere.invalid:{o}/x?y HTTP/1.1\r\nHost: nowhere.invalid\r\nProxy-Connection: keep-alive\r\n\r\n");
@@ -441,7 +568,7 @@ mod tests {
     fn helpers_name_the_profile() {
         let (o, far) = (origin("near"), origin("far"));
         let (p, _) = socks(far);
-        let r = Relay::with(Arc::new(|_| (7, "helper.exe".into()))).unwrap();
+        let r = Relay::with(Arc::new(|_| (7, vec!["helper.exe".into()]))).unwrap();
         r.key("word".into());
         r.routes(vec![route(p, "secret", true, &["a.exe"])]);
         let ask = |user: &str, word: &str| -> io::Result<String> {

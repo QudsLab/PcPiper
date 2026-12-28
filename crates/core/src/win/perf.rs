@@ -1,10 +1,18 @@
 //! Numbers of the whole computer: memory, disks, cores, and the graphics card for each process.
 use super::{text, text_at, wide};
-use crate::model::Volume;
+use crate::model::{Battery, Volume};
 use std::{collections::HashMap, ptr::{null, null_mut}, time::Instant};
 use windows_sys::Win32::{Foundation::{CloseHandle, FILETIME, INVALID_HANDLE_VALUE}, Storage::FileSystem::*, System::{IO::DeviceIoControl, Performance::*, SystemInformation::*, Threading::*}};
 
 pub fn processors() -> u32 { unsafe { GetActiveProcessorCount(0xffff) }.max(1) }
+/// None: this computer has no battery.
+pub fn battery() -> Option<Battery> {
+    use windows_sys::Win32::System::Power::*;
+    let mut s: SYSTEM_BATTERY_STATE = unsafe { std::mem::zeroed() };
+    if unsafe { CallNtPowerInformation(SystemBatteryState, std::ptr::null(), 0, (&mut s as *mut SYSTEM_BATTERY_STATE).cast(), size_of::<SYSTEM_BATTERY_STATE>() as u32) } != 0 || !s.BatteryPresent || s.MaxCapacity == 0 { return None; }
+    let known = |v: u32| v != u32::MAX && v != 0;
+    Some(Battery { level: (s.RemainingCapacity as f64 / s.MaxCapacity as f64 * 100.0).min(100.0), plugged: s.AcOnLine, charging: s.Charging, watts: if known(s.Rate) && s.Rate != 0x8000_0000 { s.Rate as i32 as f64 / 1000.0 } else { 0.0 }, left: (known(s.EstimatedTime) && !s.AcOnLine).then_some(s.EstimatedTime as u64), capacity: s.MaxCapacity as u64 })
+}
 pub fn up_secs() -> u64 { unsafe { GetTickCount64() / 1000 } }
 
 /// (used, total, promised, most that can be promised)
@@ -61,7 +69,7 @@ pub struct Perf {
 }
 
 /// Windows' performance counters. Each question gives the rates since the one before.
-pub struct Counters { query: PDH_HQUERY, cores: PDH_HCOUNTER, gpu: PDH_HCOUNTER, gpu_ram: PDH_HCOUNTER, card_ram: PDH_HCOUNTER, board: PDH_HCOUNTER }
+pub struct Counters { query: PDH_HQUERY, cores: PDH_HCOUNTER, gpu: PDH_HCOUNTER, gpu_ram: PDH_HCOUNTER, gpu_shared: PDH_HCOUNTER, card_ram: PDH_HCOUNTER, card_shared: PDH_HCOUNTER, board: PDH_HCOUNTER }
 unsafe impl Send for Counters {}
 impl Counters {
     pub fn new() -> Counters {
@@ -70,8 +78,8 @@ impl Counters {
             let add = |p| add(query, p);
             let c = Counters {
                 cores: add(r"\Processor Information(*)\% Processor Time"),
-                gpu: add(r"\GPU Engine(*)\Utilization Percentage"), gpu_ram: add(r"\GPU Process Memory(*)\Dedicated Usage"),
-                card_ram: add(r"\GPU Adapter Memory(*)\Dedicated Usage"), board: add(r"\Thermal Zone Information(*)\Temperature"), query,
+                gpu: add(r"\GPU Engine(*)\Utilization Percentage"), gpu_ram: add(r"\GPU Process Memory(*)\Dedicated Usage"), gpu_shared: add(r"\GPU Process Memory(*)\Shared Usage"),
+                card_ram: add(r"\GPU Adapter Memory(*)\Dedicated Usage"), card_shared: add(r"\GPU Adapter Memory(*)\Shared Usage"), board: add(r"\Thermal Zone Information(*)\Temperature"), query,
             };
             PdhCollectQueryData(query);
             c
@@ -82,9 +90,11 @@ impl Counters {
             PdhCollectQueryData(self.query);
             let mut cores: Vec<((u32, u32), f64)> = all(self.cores).into_iter().filter_map(|(n, v)| { let (a, b) = n.split_once(',')?; Some(((a.parse().ok()?, b.parse().ok()?), v.clamp(0.0, 100.0))) }).collect();
             cores.sort_by_key(|c| c.0);
-            let (engines, card_ram) = (all(self.gpu), all(self.card_ram));
-            let (gpu, gpu_of) = gpu(&engines, &all(self.gpu_ram));
-            Perf { cards: cards(&engines, &card_ram), board: all(self.board).iter().map(|v| v.1 - 273.15).filter(|v| (1.0..130.0).contains(v)).reduce(f64::max), cores: cores.into_iter().map(|c| c.1).collect(), gpu, gpu_of, gpu_ram: card_ram.iter().map(|v| v.1 as u64).sum() }
+            // Whoever made the card, Windows counts the same. Memory of the computer only counts for those that have none of their own.
+            let sorts = super::sensors::sorts(); let of = |n: &str, l: &[(i32, u32)]| luid(n).is_some_and(|x| l.contains(&x)); let with = |mut own: Vec<(String, f64)>, shared| { if !sorts.shares.is_empty() { own.extend(all(shared).into_iter().filter(|v| of(&v.0, &sorts.shares))); } own };
+            let (engines, card_ram) = (all(self.gpu), with(all(self.card_ram), self.card_shared)); let drawn = |l: Vec<(String, f64)>| l.into_iter().filter(|v| !of(&v.0, &sorts.npu)).collect::<Vec<_>>();
+            let (gpu, gpu_of) = gpu(&drawn(engines.clone()), &drawn(with(all(self.gpu_ram), self.gpu_shared)));
+            Perf { cards: cards(&engines, &card_ram), board: all(self.board).iter().map(|v| v.1 - 273.15).filter(|v| (1.0..130.0).contains(v)).reduce(f64::max), cores: cores.into_iter().map(|c| c.1).collect(), gpu, gpu_of, gpu_ram: drawn(card_ram).iter().map(|v| v.1 as u64).sum() }
         }
     }
 }
@@ -195,8 +205,9 @@ mod tests {
     #[test]
     fn answers() {
         let (mut c, mut p) = (Counters::new(), Pulse::new());
-        std::thread::sleep(std::time::Duration::from_millis(300));
-        assert_eq!(c.read().cores.len(), processors() as usize);
+        // Under a heavy load Windows sometimes has no first number yet.
+        let many = (0..4).map(|_| { std::thread::sleep(std::time::Duration::from_millis(300)); c.read().cores.len() }).find(|n| *n > 0);
+        assert_eq!(many, Some(processors() as usize));
         let t = Instant::now();
         let b = p.beat();
         println!("{:?} {b:?}", t.elapsed());

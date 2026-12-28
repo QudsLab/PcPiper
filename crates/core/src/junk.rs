@@ -3,8 +3,10 @@
 use crate::{disk::read, win::{folder, process, Place}};
 use serde::Serialize;
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, Mutex, MutexGuard}};
+#[cfg(windows)]
 use windows_sys::Win32::UI::Shell::*;
 
+#[cfg(any(windows, test))]
 const DAY: u32 = 86400;
 struct Spot { id: &'static str, name: &'static str, about: &'static str, /** Chosen from the start. */ on: bool, /** Younger files stay. */ age: u32, /** Must not be running. */ closed: &'static str, at: Vec<PathBuf>, /** Belongs to another entry. */ not: Vec<PathBuf> }
 #[derive(Serialize, Debug, Default, Clone)]
@@ -20,6 +22,7 @@ pub struct Found { pub all: Vec<Junk>, pub looking: Vec<String>, pub places: usi
 pub struct Cleaning { /** The entry it works on. */ pub at: String, pub by: HashMap<String, Cleaned>, pub all: Cleaned, pub done: bool }
 fn open<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 
+#[cfg(windows)]
 fn places() -> Vec<Spot> {
     let (Some(local), Some(home), Some(data)) = (folder(Place::Local), folder(Place::Home), folder(Place::Data)) else { return vec![] };
     let l = |p: &str| local.join(p);
@@ -48,11 +51,32 @@ fn places() -> Vec<Spot> {
         spot("go", "Go build cache", "Built again when a project needs it.", false, 0, "", vec![l("go-build")]),
     ]
 }
+#[cfg(unix)]
+fn places() -> Vec<Spot> {
+    let (Some(home), Some(cache)) = (folder(Place::Home), folder(Place::Data)) else { return vec![] }; let mac = cfg!(target_os = "macos"); let h = |p: &str| home.join(p); let c = |p: &str| cache.join(p);
+    let spot = |id, name, about, on, age, closed, at| Spot { id, name, about, on, age, closed, at, not: vec![] }; const SLOW: &str = "Pages load a little slower the first time. Sign-ins and history stay."; const AGAIN: &str = "Fetched again when a project needs them.";
+    let pick = |a: &'static str, b: &'static str| if mac { b } else { a };
+    vec![
+        spot("dumps", "Crash reports", "Notes about programs that crashed, for their makers.", true, 0, "", if mac { vec![h("Library/Logs/DiagnosticReports")] } else { vec![c("abrt"), c("drkonqi")] }),
+        spot("thumbs", "Small pictures of files", "The file manager makes them again.", false, 0, "", if mac { vec![] } else { vec![c("thumbnails")] }),
+        spot("shaders", "Shader caches", "Games and graphics programs build them again, and may stutter once.", false, 0, "", if mac { vec![] } else { vec![c("mesa_shader_cache"), c("mesa_shader_cache_db"), c("nvidia/GLCache"), h(".nv/GLCache"), c("radv_builtin_shaders")] }),
+        spot("chrome", "Google Chrome cache", SLOW, false, 0, pick("chrome", "Google Chrome"), vec![c(pick("google-chrome", "Google/Chrome"))]),
+        spot("chromium", "Chromium cache", SLOW, false, 0, pick("chromium", "Chromium"), vec![c(pick("chromium", "Chromium"))]),
+        spot("edge", "Microsoft Edge cache", SLOW, false, 0, pick("msedge", "Microsoft Edge"), vec![c(pick("microsoft-edge", "Microsoft Edge"))]),
+        spot("brave", "Brave cache", SLOW, false, 0, pick("brave", "Brave Browser"), vec![c("BraveSoftware/Brave-Browser")]),
+        spot("firefox", "Firefox cache", SLOW, false, 0, "firefox", vec![c(pick("mozilla/firefox", "Firefox/Profiles"))]),
+        spot("npm", "npm downloads", AGAIN, false, 0, "", vec![h(".npm/_cacache")]),
+        spot("pip", "Python downloads", AGAIN, false, 0, "", vec![c("pip")]),
+        spot("yarn", "Yarn downloads", AGAIN, false, 0, "", vec![c(pick("yarn", "Yarn"))]),
+        spot("cargo", "Rust downloads", AGAIN, false, 0, "", vec![h(".cargo/registry/cache")]),
+        spot("go", "Go build cache", "Built again when a project needs it.", false, 0, "", vec![c("go-build")]),
+    ].into_iter().filter(|s| !s.at.is_empty()).collect()
+}
 /// Calls `each` for every file that may go. Afterwards, with `tidy`, empty folders go too.
 fn walk(dir: &Path, s: &Spot, now: u32, tidy: bool, each: &mut dyn FnMut(&Path, u64)) {
     fn into(dir: &Path, top: bool, s: &Spot, now: u32, tidy: bool, buf: &mut [u64], each: &mut dyn FnMut(&Path, u64)) {
         if s.not.iter().any(|n| n == dir) { return; }
-        let Some(l) = read(&format!("{}\\", dir.display()), buf) else { return };
+        let Some(l) = read(&format!("{}{}", dir.display(), std::path::MAIN_SEPARATOR), buf) else { return };
         for e in l {
             let p = dir.join(&e.name);
             if e.dir { into(&p, false, s, now, tidy, buf, each); }
@@ -65,7 +89,19 @@ fn walk(dir: &Path, s: &Spot, now: u32, tidy: bool, each: &mut dyn FnMut(&Path, 
     if !std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) { return; }
     into(dir, true, s, now, tidy, &mut vec![0u64; 16 * 1024], each);
 }
-fn bin() -> SHQUERYRBINFO { unsafe { let mut q = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..std::mem::zeroed() }; SHQueryRecycleBinW(std::ptr::null(), &mut q); q } }
+const BIN: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };
+/// Bytes and files in it.
+#[cfg(windows)]
+fn bin() -> (u64, u64) { unsafe { let mut q = SHQUERYRBINFO { cbSize: size_of::<SHQUERYRBINFO>() as u32, ..std::mem::zeroed() }; SHQueryRecycleBinW(std::ptr::null(), &mut q); (q.i64Size.max(0) as u64, q.i64NumItems.max(0) as u64) } }
+#[cfg(windows)]
+fn empty_bin() -> bool { unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) == 0 } }
+#[cfg(unix)]
+fn trash() -> Vec<PathBuf> { if cfg!(target_os = "macos") { folder(Place::Home).map(|h| h.join(".Trash")).into_iter().collect() } else { folder(Place::Local).map(|l| l.join("Trash")).into_iter().flat_map(|t| [t.join("files"), t.join("info")]).collect() } }
+#[cfg(unix)]
+fn bin() -> (u64, u64) { let s = Spot { id: "", name: "", about: "", on: false, age: 0, closed: "", at: vec![], not: vec![] }; let (mut b, mut n) = (0, 0); if let Some(t) = trash().first() { walk(t, &s, 0, false, &mut |_, size| { b += size; n += 1; }); } (b, n) }
+/// What lies in it goes, the folder itself stays.
+#[cfg(unix)]
+fn empty_bin() -> bool { let mut ok = true; for t in trash() { if !std::fs::symlink_metadata(&t).is_ok_and(|m| m.is_dir()) { continue; } for e in std::fs::read_dir(t).into_iter().flatten().flatten() { ok &= if e.file_type().is_ok_and(|k| k.is_dir()) { std::fs::remove_dir_all(e.path()) } else { std::fs::remove_file(e.path()) }.is_ok(); } } ok }
 fn running(l: &[process::Raw], exe: &str) -> bool { !exe.is_empty() && l.iter().any(|p| p.name.eq_ignore_ascii_case(exe)) }
 
 /// Looks in all places at once, in the background.
@@ -75,10 +111,10 @@ pub fn look() -> Arc<Mutex<Found>> {
     std::thread::spawn(move || {
         let (now, procs) = (crate::now() as u32, process::list());
         let spots = places();
-        { let mut f = open(&o); f.places = spots.len() + 1; f.looking = spots.iter().map(|s| s.name.to_string()).chain(["Recycle Bin".into()]).collect(); }
+        { let mut f = open(&o); f.places = spots.len() + 1; f.looking = spots.iter().map(|s| s.name.to_string()).chain([BIN.into()]).collect(); }
         let found = |j: Junk| { let mut f = open(&o); f.looking.retain(|n| *n != j.name); if j.files > 0 { f.all.push(j); f.all.sort_by_key(|j| std::cmp::Reverse(j.bytes)); } };
         std::thread::scope(|t| {
-            t.spawn(|| { let q = bin(); found(Junk { id: "bin".into(), name: "Recycle Bin".into(), about: "What you deleted, on all drives. It can not be brought back afterwards.".into(), bytes: q.i64Size.max(0) as u64, files: q.i64NumItems.max(0) as u64, ..Default::default() }) });
+            t.spawn(|| { let q = bin(); found(Junk { id: "bin".into(), name: BIN.into(), about: "What you deleted, on all drives. It can not be brought back afterwards.".into(), bytes: q.0, files: q.1, ..Default::default() }) });
             for s in &spots { t.spawn(|| {
                 let mut j = Junk { id: s.id.into(), name: s.name.into(), about: s.about.into(), on: s.on, running: if running(&procs, s.closed) { s.closed.into() } else { String::new() }, path: s.at.iter().find(|p| p.exists()).map(|p| p.display().to_string()).unwrap_or_default(), ..Default::default() };
                 for a in &s.at { walk(a, s, now, false, &mut |_, n| { j.bytes += n; j.files += 1; }); }
@@ -103,8 +139,8 @@ pub fn clean(ids: Vec<String>) -> Arc<Mutex<Cleaning>> {
         if ids.iter().any(|i| i == "bin") {
             open(&o).at = "bin".into();
             let q = bin();
-            let ok = q.i64NumItems == 0 || unsafe { SHEmptyRecycleBinW(std::ptr::null_mut(), std::ptr::null(), SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND) } == 0;
-            note(&o, "bin", if ok { Cleaned { bytes: q.i64Size as u64, files: q.i64NumItems as u64, left: 0 } } else { Cleaned { left: q.i64NumItems as u64, ..Default::default() } });
+            let ok = q.1 == 0 || empty_bin();
+            note(&o, "bin", if ok { Cleaned { bytes: q.0, files: q.1, left: 0 } } else { Cleaned { left: q.1, ..Default::default() } });
         }
         let mut c = open(&o);
         (c.at, c.done) = (String::new(), true);
@@ -118,6 +154,16 @@ fn empty(s: &Spot, now: u32, o: &Mutex<Cleaning>) { for a in &s.at { walk(a, s, 
 mod tests {
     use super::*;
     #[test]
+    #[cfg(unix)]
+    fn only_takes_what_it_may() {
+        let dir = std::env::temp_dir().join(format!("whoisthere-junk-{}", std::process::id())); let (place, other) = (dir.join("place"), dir.join("other")); for d in [place.join("sub/deep"), place.join("mine"), other.clone()] { std::fs::create_dir_all(d).unwrap(); }
+        for f in [place.join("a.tmp"), place.join("sub/deep/b.tmp"), place.join("mine/keep.dmp"), other.join("keep.txt")] { std::fs::write(f, [1u8; 5000]).unwrap(); } std::os::unix::fs::symlink(&other, place.join("link")).unwrap();
+        let s = |age| Spot { id: "x", name: "", about: "", on: true, age, closed: "", at: vec![place.clone()], not: vec![place.join("mine")] }; let c = Mutex::new(Cleaning::default()); empty(&s(3 * DAY), crate::now() as u32, &c); assert_eq!(open(&c).all, Cleaned::default());
+        // The link itself goes, what it leads to stays.
+        empty(&s(0), crate::now() as u32, &c); { let c = open(&c); assert_eq!((c.all.files, c.all.left), (3, 0)); } assert!(!place.join("a.tmp").exists() && !place.join("sub").exists() && place.exists() && place.join("mine/keep.dmp").exists() && other.join("keep.txt").exists()); std::fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    #[cfg(windows)]
     fn only_takes_what_it_may() {
         let dir = std::env::temp_dir().join(format!("whoisthere-junk-{}", std::process::id()));
         let (place, other) = (dir.join("place"), dir.join("other"));

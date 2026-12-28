@@ -9,7 +9,7 @@ pub const FIRST: [&str; 8] = ["speed", "line", "cpu", "ram", "gpu", "vram", "hea
 #[derive(Clone, Debug, Default)]
 pub struct Numbers {
     pub rx: f64, pub tx: f64, pub cpu: f64, pub ram: (f64, f64), pub gpu: Option<f64>, pub vram: Option<(f64, f64)>,
-    pub heat: Option<f64>, pub disk_heat: Option<f64>, pub watts: Option<f64>, pub io: f64, pub busiest: String,
+    pub heat: Option<f64>, pub disk_heat: Option<f64>, pub watts: Option<f64>, pub io: f64, /** Its name, and how much. */ pub busiest: (String, String),
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice { pub theme: String, pub pair: String, pub fx: String, pub kind: Kind, pub span: f64, pub tall: f32, pub shown: Vec<String> }
@@ -37,7 +37,7 @@ pub fn show(w: &SmallWindow, n: &Numbers, traffic: &[(f64, f64, f64)], to: f64, 
     w.set_speeds(has("speed")); w.set_down(rate(n.rx).into()); w.set_up(rate(n.tx).into());
     w.set_chart(has("line")); w.set_tall(c.tall);
     if has("line") { w.set_picture(chart::wave(&chart::parts(traffic.iter().copied(), to, c.span, 30), (227.0, c.tall), w.window().scale_factor(), c.kind, colours)); }
-    w.set_busiest(if has("app") { n.busiest.as_str().into() } else { Default::default() });
+    let app = has("app"); w.set_busiest(if app { n.busiest.0.as_str().into() } else { Default::default() }); w.set_busiest_much(if app { n.busiest.1.as_str().into() } else { Default::default() });
     let new = readings(n, &c.shown);
     let old = w.get_readings();
     if old.row_count() == new.len() { for (i, r) in new.into_iter().enumerate() { if old.row_data(i).as_ref() != Some(&r) { old.set_row_data(i, r); } } } else { w.set_readings(ModelRc::new(VecModel::from(new))); }

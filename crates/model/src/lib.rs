@@ -1,4 +1,5 @@
 //! What the collector says and what the window may ask.
+pub mod packets;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -28,18 +29,93 @@ pub struct Host {
     /// Real disks. Several volumes can be on one of them.
     #[serde(default)]
     pub disks: Vec<Drive>,
+    /// Only where there is one.
+    #[serde(default)]
+    pub battery: Option<Battery>,
 }
+/// Percent; watts that go in, or out when below zero; seconds that are left; capacity in milliwatt hours.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-pub struct Card { pub name: String, pub load: Option<f64>, pub ram_used: u64, pub ram_total: u64, /** Degrees Celsius. */ pub heat: Option<f64>, pub watts: Option<f64>, /** Percent of its fastest. */ pub fan: Option<f64>, /** Percent of the most it may take, where it does not tell watts. */ #[serde(default)] pub power: Option<f64>, #[serde(default)] pub rpm: Option<f64>, /** What Windows calls it. */ #[serde(skip)] pub luid: Option<(i32, u32)> }
+pub struct Battery { pub level: f64, pub plugged: bool, pub charging: bool, pub watts: f64, pub left: Option<u64>, pub capacity: u64 }
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Card { pub name: String, pub load: Option<f64>, pub ram_used: u64, pub ram_total: u64, /** Degrees Celsius. */ pub heat: Option<f64>, pub watts: Option<f64>, /** Percent of its fastest. */ pub fan: Option<f64>, /** Percent of the most it may take, where it does not tell watts. */ #[serde(default)] pub power: Option<f64>, #[serde(default)] pub rpm: Option<f64>, /** A processor for AI (NPU), not for graphics. */ #[serde(default)] pub npu: bool, /** What Windows calls it. */ #[serde(skip)] pub luid: Option<(i32, u32)> }
 /// One piece of hardware. Bytes per second; `busy` is the percent of the time it worked.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Drive { pub number: u32, pub name: String, /** "C:" and so on. */ pub letters: Vec<String>, /** Without moving parts. None: it does not say. */ pub solid: Option<bool>, pub read: f64, pub write: f64, pub busy: f64, pub heat: Option<f64> }
+/// What a disk writes down about itself. None: it does not say.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Health { pub number: u32, pub name: String, pub solid: Option<bool>, pub heat: Option<f64>, /** Percent of its life that is left, by its own count. */ pub left: Option<f64>, pub hours: Option<u64>, pub starts: Option<u64>, /** Bytes since it is in use. */ pub written: Option<f64>, pub read: Option<f64>, /** Times it lost power without a warning. */ pub cut: Option<u64>, /** Places that went bad and were replaced, those that wait for it, and errors that could not be undone. */ pub moved: Option<u64>, pub waits: Option<u64>, pub errors: Option<u64>, /** The disk itself says that it will fail. */ pub fails: bool }
+impl Health {
+    /// 0 it does not say, 1 good, 2 keep an eye on it, 3 copy what is on it now. And why.
+    pub fn state(&self) -> (u8, &'static str) {
+        let some = |v: Option<u64>| v.unwrap_or(0);
+        if self.fails { (3, "The disk itself says that it will fail soon. Copy what is on it now.") } else if self.left.is_some_and(|l| l <= 3.0) { (3, "It has written as much as it was made for. Copy what is on it now.") } else if some(self.waits) > 20 || some(self.moved) > 200 { (3, "Many places on it went bad. Copy what is on it now.") }
+        else if some(self.waits) > 0 || some(self.moved) > 0 { (2, "Some places on it went bad. Keep a copy of what matters.") } else if some(self.errors) > 0 { (2, "It had errors that it could not undo. Keep a copy of what matters.") } else if self.left.is_some_and(|l| l < 15.0) { (2, "Its life is nearly used up. Keep a copy of what matters.") } else if self.heat.is_some_and(|h| h >= 70.0) { (2, "It is very hot. Give it more air.") }
+        else if self.left.is_some() || self.hours.is_some() { (1, "Nothing points to a fault.") } else { (0, "This disk does not tell how it is.") }
+    }
+}
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Heat { pub name: String, pub heat: f64 }
 
 /// Bytes that the relay in the window moved for an app since it last told.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Carried { pub pid: u32, pub app: String, pub remote: String, pub ip: String, pub port: u16, pub rx: u64, pub tx: u64 }
+
+/// Apps of a profile that may not go around it. Only what is in the own network stays open to them.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Guard { pub only: bool, pub apps: Vec<String>, /** Programs that carry the connections out. */ pub free: Vec<String> }
+/// Seconds of one app: in front while somebody was there, and only running.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct AppTime { pub app: String, pub title: String, pub path: String, pub front: f64, pub back: f64 }
+/// The averages of one minute that are not in `Point`.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct PartsAt { pub ts: i64, pub all: std::collections::HashMap<String, [f32; 2]>, pub cores: Vec<u8> }
+/// Every part of the computer that has a line of its own, by a short name. The number in it is the card or the disk.
+pub fn parts(h: &Host) -> Vec<(String, [f64; 2])> {
+    let mut l = vec![]; let mut put = |k: String, a: f64, b: f64| l.push((k, [a, b]));
+    for (i, c) in h.cards.iter().enumerate() {
+        put(format!("load{i}"), c.load.or(h.gpu.filter(|_| h.cards.len() == 1)).unwrap_or(0.0), 0.0); put(format!("vram{i}"), c.ram_used as f64, 0.0);
+        if let Some(v) = c.heat { put(format!("heat{i}"), v, 0.0); } if let Some(v) = c.watts.or(c.power) { put(format!("watts{i}"), v, 0.0); } if let Some(v) = c.fan.or(c.rpm) { put(format!("fan{i}"), v, 0.0); }
+    }
+    for d in &h.disks { put(format!("disk{}", d.number), d.read, d.write); put(format!("busy{}", d.number), d.busy, 0.0); if let Some(v) = d.heat { put(format!("warm{}", d.number), v, 0.0); } }
+    let most = |l: &mut dyn Iterator<Item = f64>| l.fold(0.0, f64::max); let (a, b) = (most(&mut h.cards.iter().filter_map(|c| c.heat)), most(&mut h.heat.iter().map(|x| x.heat).chain(h.disks.iter().filter_map(|d| d.heat)))); if a + b > 0.0 { put("heats".into(), a, b); }
+    if let Some(b) = &h.battery { put("level".into(), b.level, 0.0); put("charge".into(), b.watts.abs(), 0.0); }
+    l
+}
+/// Somebody looked up a name and got this address.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Asked { pub ts: i64, pub pid: u32, pub title: String, pub name: String }
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Why { pub asked: Vec<Asked>, /** The first time this app talked to it, and on how many days. */ pub first: Option<i64>, pub days: i64, pub rx: f64, pub tx: f64, /** Other apps that talked to the same address. */ pub others: Vec<String> }
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Packet { pub n: u64, pub ts: f64, pub pid: u32, pub app: String, pub title: String, pub out: bool, pub udp: bool, pub local: u16, pub ip: String, pub port: u16, /** All of it, with its heads. */ pub size: u32, pub says: String, /** The beginning of what it carries. */ pub data: Vec<u8>, /** What stands before that: for the way through the net. */ #[serde(default)] pub head: Vec<u8> }
+/// Packets are written to the disk, and stay there for so many minutes.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Recording { pub on: bool, pub minutes: u32, pub error: String }
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Packets { pub on: bool, pub error: String, pub list: Vec<Packet> }
+
+/// The place of a program without what changes with each update: `app-1.2.3` and the like.
+pub fn same(path: &str) -> String {
+    let number = |s: &str| { let s = s.strip_prefix("app-").or(s.strip_prefix('v')).unwrap_or(s); s.contains('.') && s.starts_with(|c: char| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '-') };
+    path.to_lowercase().split('\\').map(|s| if number(s) { "*".into() } else { match s.split_once('_') { Some((a, b)) if b.split('_').next().is_some_and(number) => format!("{a}_*"), _ => s.into() } }).collect::<Vec<String>>().join("\\")
+}
+/// Does a process belong to the app that started it? It does when both lie in the folder of the same app,
+/// and the browser inside other apps always does.
+pub fn kin(child: &str, parent: &str) -> bool {
+    let (c, p) = (same(child), same(parent)); let windows = |s: &str| s.get(1..11) == Some(":\\windows\\");
+    if c.is_empty() || p.is_empty() || windows(&p) { return false; }
+    if c.ends_with("\\msedgewebview2.exe") { return true; }
+    let home = |s: &str| { let mut l: Vec<&str> = s.split('\\').collect(); l.pop(); while l.last().is_some_and(|s| ["*", "bin", "resources", "x64", "application"].contains(s)) { l.pop(); } (l.len() > 2 && !["program files", "program files (x86)", "common files", "local", "locallow", "roaming", "programs", "downloads", "desktop", "documents", "temp", "windowsapps", "tools", "apps"].contains(l.last().unwrap()) && !(l.len() == 3 && l[1] == "users")).then(|| l.join("\\") + "\\") };
+    home(&p).is_some_and(|h| c.starts_with(&h)) || home(&c).is_some_and(|h| p.starts_with(&h))
+}
+#[test]
+fn knows_one_app_by_its_folder() {
+    assert_eq!(same(r"C:\Users\a\AppData\Local\Discord\app-1.0.9\Discord.exe"), same(r"c:\users\a\appdata\local\discord\app-1.0.12\discord.exe"));
+    assert_eq!(same(r"C:\Program Files\WindowsApps\Some.App_2.3.4.0_x64__abc\a.exe"), r"c:\program files\windowsapps\some.app_*\a.exe");
+    assert!(kin(r"C:\Program Files\Foo\1.2.3\helper.exe", r"C:\Program Files\Foo\foo.exe") && kin(r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application\1.2\msedgewebview2.exe", r"C:\Program Files\Foo\foo.exe"));
+    assert!(!kin(r"C:\Program Files\Bar\bar.exe", r"C:\Program Files\Foo\foo.exe") && !kin(r"C:\Program Files\Foo\foo.exe", r"C:\Windows\explorer.exe") && !kin(r"C:\Users\me\Downloads\a.exe", r"C:\Users\me\Downloads\b.exe") && !kin("", ""));
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Volume {
@@ -197,6 +273,10 @@ pub enum EventKind {
     PortOpened,
     /// The firewall stopped it. The detail says where it wanted to go.
     Blocked,
+    /// Another device answers for the router. The detail says which.
+    Router,
+    /// There may be a copy of the own Wi-Fi network.
+    Wifi,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Event {
@@ -220,6 +300,14 @@ pub struct WallState {
     /// Nothing at all gets out or in.
     pub paused: bool,
     pub apps: Vec<BlockedApp>,
+    /// Blocked apps stay blocked when this program is closed.
+    #[serde(default)]
+    pub lasts: bool,
+    /// The names of the profiles, and the one in use. None: there is only one way.
+    #[serde(default)]
+    pub profiles: Vec<String>,
+    #[serde(default)]
+    pub profile: String,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct BlockedApp {
@@ -247,7 +335,7 @@ pub struct Device {
     pub new: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-pub struct Devices { pub looking: bool, pub me: Vec<String>, pub all: Vec<Device> }
+pub struct Devices { pub looking: bool, pub me: Vec<String>, pub all: Vec<Device>, /** What is wrong with the network now. */ #[serde(default)] pub warns: Vec<String>, /** Copies of the Wi-Fi network are looked for, and why that does not work. */ #[serde(default)] pub wifi: bool, #[serde(default)] pub wifi_error: String }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct VpnState {
@@ -272,6 +360,9 @@ pub struct Wire {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Tunneled { pub id: String, pub percent: u8, pub says: String, /** Ours, inside the tunnel. */ pub ip: String, pub error: String }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Named { pub app: String, pub title: String, pub path: String }
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub enum Request {
     Now,
@@ -290,11 +381,23 @@ pub enum Request {
     Waves { secs: i64, lines: bool, app: Option<String> },
     Wall,
     Block { app: String, on: bool },
+    /// Every program that was on the network once, or was added by hand.
+    Programs,
+    /// Adds a program by its file, also one that never ran.
+    Remember { path: String },
     Pause { on: bool },
     /// Hold back apps that were never online before.
     AskFirst { on: bool },
     Devices,
     FindDevices,
+    /// The person knows why the router or the Wi-Fi is another one.
+    Trust,
+    /// Looks for copies of the own Wi-Fi network.
+    WatchWifi { on: bool },
+    /// Blocked apps stay blocked without this program.
+    Lasting { on: bool },
+    /// Sets of blocked apps with a name. `what` is use, new (a copy of the one in use) or drop.
+    Profile { name: String, what: String },
     Vpn,
     /// The text of a WireGuard file. Empty: forget the profile.
     VpnProfile { id: String, name: String, text: String },
@@ -304,7 +407,21 @@ pub enum Request {
     /// The text of an OpenVPN file starts a tunnel. Empty: ends it.
     OvpnRun { id: String, text: String, user: String, password: String },
     /// The relay runs in this process and moved this for others.
-    Carried { by: u32, list: Vec<Carried> },
+    Carried { by: u32, list: Vec<Carried>, #[serde(default)] guard: Vec<Guard> },
+    /// How long each app was in front of the person, and how long it only ran.
+    Times { from: i64, to: i64 },
+    /// Cards, disks, heat, battery and cores over a time, by the minute or coarser.
+    Parts { from: i64, to: i64 },
+    /// Everything known about one address that an app talks to.
+    Why { app: String, ip: String },
+    /// The packets themselves, of one app or address or of all. They are only read while somebody asks.
+    Packets { on: bool, after: u64, app: Option<String>, ip: Option<String> },
+    /// Writes packets to the disk, or stops it. Nothing in it: only tells how it stands.
+    Record { on: Option<bool>, minutes: Option<u32>, clear: bool },
+    /// These addresses are servers of strangers that this program only tries.
+    Tries { ips: Vec<String> },
+    /// What every disk writes down about itself.
+    Health,
     Setting { key: String },
     Set { key: String, value: String },
 }
@@ -320,10 +437,17 @@ pub enum Reply {
     /// App, or app + line break + server -> bytes per second, received and sent, oldest first.
     Waves(std::collections::HashMap<String, Vec<[f32; 2]>>),
     Wall(WallState),
+    Programs(Vec<Named>),
     Devices(Devices),
     Vpn(VpnState),
     Ovpn(Vec<Tunneled>),
     Setting(Option<String>),
+    Times(Vec<AppTime>),
+    Parts(Vec<PartsAt>),
+    Why(Why),
+    Packets(Packets),
+    Record(Recording),
+    Health(Vec<Health>),
     Done,
     Error(String),
 }

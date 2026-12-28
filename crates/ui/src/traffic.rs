@@ -45,13 +45,13 @@ pub struct Traffic {
     /// By the path of the program, and by the letters of the country.
     pub icons: HashMap<String, Image>, pub flags: HashMap<String, Image>,
     range: f64, part: (f64, f64), points: Vec<Point>, step: f64, live: bool, end: f64, all: (Vec<Point>, f64, f64, f64), up: f64, chosen: Option<(f64, f64)>, hold: Hold, over: Option<f32>,
-    talks: Vec<Talk>, only: [Option<String>; 4], waves: HashMap<String, Vec<[f64; 2]>>, pictures: HashMap<String, Image>, events: Vec<Event>, dirty: bool, last: f64,
+    talks: Vec<Talk>, only: [Option<String>; 4], /** The list something was chosen in last. */ newest: usize, waves: HashMap<String, Vec<[f64; 2]>>, pictures: HashMap<String, Image>, events: Vec<Event>, dirty: bool, last: f64,
     rows: [Rc<VecModel<Row>>; 4], marks: Rc<VecModel<Mark>>, tags: Rc<VecModel<Tag>>,
 }
 impl Traffic {
     pub fn new(w: &BigWindow, zone: i64) -> Traffic {
         let t = Traffic { kind: Kind::Line, small: Kind::Bars, zone, colours: Colours::default(), hair: 0, counted: false, icons: HashMap::new(), flags: HashMap::new(), range: RANGES[0], part: (0.0, 1.0), points: vec![], step: 0.5, live: true, end: 0.0,
-            all: (vec![], 0.0, 1.0, 0.5), up: 1024.0, chosen: None, hold: Hold::No, over: None, talks: vec![], only: Default::default(), waves: HashMap::new(), pictures: HashMap::new(), events: vec![], dirty: true, last: 0.0, rows: Default::default(), marks: Default::default(), tags: Default::default() };
+            all: (vec![], 0.0, 1.0, 0.5), up: 1024.0, chosen: None, hold: Hold::No, over: None, talks: vec![], only: Default::default(), newest: 0, waves: HashMap::new(), pictures: HashMap::new(), events: vec![], dirty: true, last: 0.0, rows: Default::default(), marks: Default::default(), tags: Default::default() };
         let [a, b, c, d] = &t.rows;
         w.set_apps(a.clone().into()); w.set_servers(b.clone().into()); w.set_kinds(c.clone().into()); w.set_lands(d.clone().into());
         w.set_marks(ModelRc::from(t.marks.clone())); w.set_tags(ModelRc::from(t.tags.clone()));
@@ -81,6 +81,9 @@ impl Traffic {
     pub fn window_changed(&mut self, w: &BigWindow) { self.dirty = true; self.strip(w); }
 
     fn fill(&mut self, w: &BigWindow) {
+        // What was chosen may not be there any more. Then it must not empty the other lists.
+        for col in 0..4 { if self.only[col].as_ref().is_some_and(|k| !self.talks.iter().any(|t| *k == key(t, col))) { self.only[col] = None; } }
+        if !self.talks.iter().any(|t| (0..4).all(|o| self.only[o].as_ref().is_none_or(|k| *k == key(t, o)))) { for col in 0..4 { if col != self.newest { self.only[col] = None; } } }
         let all = lists(&self.talks, &self.only);
         let scale = w.window().scale_factor();
         for (col, items) in all.iter().enumerate() {
@@ -106,7 +109,7 @@ impl Traffic {
     pub fn missing(&self) -> (HashSet<String>, HashSet<String>) {
         (self.talks.iter().map(|t| t.path.clone()).filter(|p| !p.is_empty() && !self.icons.contains_key(p)).collect(), self.talks.iter().map(|t| t.country.clone()).filter(|c| c.len() == 2 && !self.flags.contains_key(c)).collect())
     }
-    pub fn narrow(&mut self, w: &BigWindow, col: usize, key: String) { let o = &mut self.only[col]; *o = if o.as_ref() == Some(&key) { None } else { Some(key) }; self.fill(w); }
+    pub fn narrow(&mut self, w: &BigWindow, col: usize, key: String) { self.newest = col; let o = &mut self.only[col]; *o = if o.as_ref() == Some(&key) { None } else { Some(key) }; self.fill(w); }
 
     fn strip(&mut self, w: &BigWindow) { let (p, a, b, step) = &self.all; w.set_strip(graph::strip(p, *step, &View { a: *a, b: *b, w: w.get_strip_width(), h: w.get_strip_height(), scale: w.window().scale_factor() }, self.colours)); }
     fn stand(&mut self, w: &BigWindow) { w.set_stopped(self.chosen.map(|(a, b)| format!("{} – {}", moment(a, self.range, self.zone), moment(b, self.range, self.zone))).unwrap_or_default().into()); self.dirty = true; }

@@ -13,7 +13,7 @@ const EXE: &str = "whoisthere.exe";
 const HELP: &str = "whoisthere                     open the window
 whoisthere install             put the background service on this computer and start it
 whoisthere uninstall           stop and remove it; add --history to delete the history too
-whoisthere portable <folder> <process id>
+whoisthere collect <folder> <process id>
                                measure without a window, keep the history in the folder, and end
                                together with that process";
 
@@ -24,7 +24,7 @@ pub fn run() -> Option<i32> {
     let r = match arg.as_str() {
         "install" => install(),
         "uninstall" => uninstall(std::env::args().any(|a| a == "--history")),
-        "portable" => portable(),
+        "collect" => collect(),
         "run" => service_dispatcher::start(NAME, ffi_service_main).map_err(Into::into), // Windows starts it this way
         _ => { println!("{HELP}"); Ok(()) }
     };
@@ -105,10 +105,32 @@ fn admin(e: windows_service::Error) -> String {
     }
 }
 
-/// The portable version: the window starts this with administrator rights, and it ends with the window.
-fn portable() -> Res<()> {
+/// Windows starts this when the person signs in, or the window does. It counts on without the window when that is wanted.
+/// `close` is the name of an event that ends it.
+#[allow(dead_code)]
+pub fn background(dir: &Path, close: &str, window: impl Fn() -> bool) -> Res<()> {
+    if !whoisthere_core::win::process::me().1 && !cfg!(debug_assertions) { return Ok(()); }
+    let e = Arc::new(Engine::start(dir)?);
+    let on = |k: &str| !matches!(e.answer(whoisthere_core::model::Request::Setting { key: k.into() }), whoisthere_core::model::Reply::Setting(Some(s)) if s == "false");
+    let mut seen = window(); let mut gone = 0;
+    if seen || on("background") && on("startup") {
+        let s = e.clone(); std::thread::spawn(move || if let Err(e) = ipc::serve(ipc::PIPE, s) { eprintln!("{e}"); std::process::exit(1); });
+        let end = unsafe { CreateEventW(std::ptr::null(), 0, 0, wide(close).as_ptr()) };
+        while unsafe { WaitForSingleObject(end, 1000) } == WAIT_TIMEOUT {
+            let now = window(); if seen && !now { e.alone(); } seen = now;
+            gone = if now { 0 } else { gone + 1 }; if gone > 3 && !on("background") { break; }
+        }
+    }
+    e.stop(); Ok(())
+}
+
+/// Makes the task of the installer anew, for the person with this number.
+pub static MEND: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+/// Without the task of the installer: the window starts this with administrator rights, and it ends with the window.
+fn collect() -> Res<()> {
     let a: Vec<String> = std::env::args().skip(2).collect();
-    let (dir, pid) = match &a[..] { [d, p] => (PathBuf::from(d), p.parse::<u32>()?), _ => return Err(HELP.into()) };
+    let (dir, pid) = match &a[..] { [d, p, ..] => (PathBuf::from(d), p.parse::<u32>()?), _ => return Err(HELP.into()) };
+    if let (Some(who), Some(mend)) = (a.get(2), MEND.get()) { mend(who); }
     let window = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
     if window.is_null() { return Err("This process does not run.".into()); }
     let e = Arc::new(Engine::start(&dir)?);

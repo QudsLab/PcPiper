@@ -59,6 +59,7 @@ pub fn dress<'a, W: ComponentHandle>(window: &'a W, theme: &str, pair: &str, fx:
     l.set_page(of(t[0])); l.set_panel(of(t[1])); l.set_bar(of(t[2])); l.set_raise(of(t[3])); l.set_hair(of(t[4])); l.set_hair2(of(t[5]));
     l.set_ink(of(t[6])); l.set_body(of(t[7])); l.set_soft(of(t[8])); l.set_faint(of(t[9])); l.set_land(of(t[10])); l.set_grid(of(t[11]));
     l.set_rx(of(c.rx)); l.set_tx(of(c.tx));
+    let light = |s: u32| (c.rx >> s & 255) as f32; l.set_on_rx(of(if light(16) * 0.299 + light(8) * 0.587 + light(0) * 0.114 > 150.0 { 0x0c0c0d } else { 0xffffff }));
     // What is chosen: the ink, a tenth of it.
     l.set_chosen(of(t[6]).with_alpha(0.1));
     c

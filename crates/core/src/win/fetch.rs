@@ -17,19 +17,20 @@ fn trouble(host: &str) -> Box<dyn std::error::Error + Send + Sync> {
 }
 
 /// Reads an https address and hands over what comes, with the full size when the server tells it (0: it does not).
-/// The address of the server is checked by Windows, and it can not lead to one without encryption.
+/// The address of the server is checked by Windows, and it can not lead to one without encryption. Only this computer itself is asked without it, in tests.
 pub fn get(url: &str, mut each: impl FnMut(&[u8], u64) -> Res<()>) -> Res<()> {
-    let (host, path) = url.strip_prefix("https://").and_then(|u| u.split_once('/')).ok_or("Only https addresses are used.")?;
-    let (h16, p16) = (wide(host), wide(&format!("/{path}")));
+    let (safe, host, port, path) = parts(url).ok_or("This is not an address.")?; let host = host.as_str();
+    let near = host == "localhost" || host.starts_with("127."); if !safe && !near { return Err("Only https addresses are used.".into()); }
+    let (h16, p16) = (wide(host), wide(&path));
     unsafe {
-        let open = net(WinHttpOpen(wide("downloader/1.0").as_ptr(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, null(), null(), 0), host)?;
+        let open = net(WinHttpOpen(wide("PcPiper").as_ptr(), if near { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY }, null(), null(), 0), host)?;
         WinHttpSetTimeouts(open.0, 15_000, 15_000, 30_000, 30_000);
-        let to = net(WinHttpConnect(open.0, h16.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0), host)?;
-        let r = net(WinHttpOpenRequest(to.0, wide("GET").as_ptr(), p16.as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE), host)?;
+        let to = net(WinHttpConnect(open.0, h16.as_ptr(), port, 0), host)?;
+        let r = net(WinHttpOpenRequest(to.0, wide("GET").as_ptr(), p16.as_ptr(), null(), null(), null(), if safe { WINHTTP_FLAG_SECURE } else { 0 }), host)?;
         if WinHttpSendRequest(r.0, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(r.0, null_mut()) == 0 { return Err(trouble(host)); }
         let (mut code, mut len) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), (&mut code as *mut u32).cast(), &mut len, null_mut());
-        if code != 200 { return Err(format!("{host} answered {code}.").into()); }
+        if code != 200 && code != 206 { return Err(format!("{host} answered {code}.").into()); }
         let (mut size, mut len) = ([0u16; 32], 62u32);
         let total = if WinHttpQueryHeaders(r.0, WINHTTP_QUERY_CONTENT_LENGTH, null(), size.as_mut_ptr().cast(), &mut len, null_mut()) != 0 { text(&size).parse().unwrap_or(0) } else { 0 };
         let mut b = vec![0u8; 64 * 1024];
@@ -39,6 +40,73 @@ pub fn get(url: &str, mut each: impl FnMut(&[u8], u64) -> Res<()>) -> Res<()> {
             if n == 0 { return Ok(()); }
             each(&b[..n as usize], total)?;
         }
+    }
+}
+
+/// How long a server takes to answer, in milliseconds, asked again and again over the same connection. The first one opens it and does not count.
+/// The one that opens the connection is not among them. With 0 times only that one is made.
+pub fn round_trips(url: &str, times: usize, on: impl Fn() -> bool) -> Res<Vec<f64>> {
+    let (safe, host, port, path) = parts(url).ok_or("This is not an address.")?; let near = host.starts_with("127."); if !safe && !near { return Err("Only https addresses are used.".into()); }
+    unsafe {
+        let open = net(WinHttpOpen(wide("PcPiper").as_ptr(), if near { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY }, null(), null(), 0), &host)?; WinHttpSetTimeouts(open.0, 6_000, 6_000, 6_000, 6_000);
+        let to = net(WinHttpConnect(open.0, wide(&host).as_ptr(), port, 0), &host)?; let mut out = vec![];
+        for i in 0..=times {
+            if !on() { break; }
+            let r = net(WinHttpOpenRequest(to.0, wide("GET").as_ptr(), wide(&path).as_ptr(), null(), null(), null(), if safe { WINHTTP_FLAG_SECURE } else { 0 }), &host)?; let from = std::time::Instant::now();
+            if WinHttpSendRequest(r.0, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(r.0, null_mut()) == 0 { if out.len() > 1 { break; } return Err(trouble(&host)); }
+            if i > 0 { out.push(from.elapsed().as_secs_f64() * 1000.0); }
+            // What comes has to be read, else the connection can not be used again.
+            let (mut b, mut all) = ([0u8; 4096], 0); loop { let mut n = 0u32; if WinHttpReadData(r.0, b.as_mut_ptr().cast(), b.len() as u32, &mut n) == 0 || n == 0 { break; } all += n; if all > 1 << 20 { break; } }
+        }
+        Ok(out)
+    }
+}
+/// Sends that many bytes without a meaning, and tells after each part how many went. The parts end when `each` says no.
+pub fn send(url: &str, size: u32, mut each: impl FnMut(usize) -> Res<()>) -> Res<()> {
+    let (safe, host, port, path) = parts(url).ok_or("This is not an address.")?; let near = host.starts_with("127."); if !safe && !near { return Err("Only https addresses are used.".into()); }
+    // Bytes that can not be packed smaller on the way.
+    let part: Vec<u8> = (0..4096).flat_map(|_| random::<8>().unwrap_or_default()).collect();
+    unsafe {
+        let open = net(WinHttpOpen(wide("PcPiper").as_ptr(), if near { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY }, null(), null(), 0), &host)?; WinHttpSetTimeouts(open.0, 8_000, 8_000, 15_000, 15_000);
+        let to = net(WinHttpConnect(open.0, wide(&host).as_ptr(), port, 0), &host)?;
+        let r = net(WinHttpOpenRequest(to.0, wide("POST").as_ptr(), wide(&path).as_ptr(), null(), null(), null(), if safe { WINHTTP_FLAG_SECURE } else { 0 }), &host)?;
+        WinHttpAddRequestHeaders(r.0, wide("Content-Type: application/octet-stream\r\n").as_ptr(), u32::MAX, WINHTTP_ADDREQ_FLAG_ADD);
+        if WinHttpSendRequest(r.0, null(), 0, null(), 0, size, 0) == 0 { return Err(trouble(&host)); }
+        let mut left = size; while left > 0 { let n = left.min(part.len() as u32); let mut done = 0u32; if WinHttpWriteData(r.0, part.as_ptr().cast(), n, &mut done) == 0 { return Err(trouble(&host)); } left -= done; each(done as usize)?; }
+        if WinHttpReceiveResponse(r.0, null_mut()) == 0 { return Err(trouble(&host)); }
+        let (mut code, mut len) = (0u32, 4u32); WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), (&mut code as *mut u32).cast(), &mut len, null_mut()); if code / 100 != 2 { return Err(format!("{host} answered {code}.").into()); } Ok(())
+    }
+}
+
+/// Safe or not, name, port, path. What stands before an @ is a password, and nobody needs that here.
+fn parts(url: &str) -> Option<(bool, String, u16, String)> {
+    let (scheme, rest) = url.trim().split_once("://")?; let safe = match scheme.to_ascii_lowercase().as_str() { "https" => true, "http" => false, _ => return None };
+    let rest = rest.split('#').next()?; let cut = rest.find(['/', '?']).unwrap_or(rest.len()); let (host, path) = rest.split_at(cut); if host.is_empty() || host.contains(['@', ' ']) { return None; }
+    let (host, port) = match host.rsplit_once(':') { Some((h, p)) if !p.contains(']') => (h, p.parse().ok()?), _ => (host, if safe { 443 } else { 80 }) };
+    let mut p = String::from(if path.starts_with('/') { "" } else { "/" }); for b in path.bytes() { if b <= b' ' || b >= 127 || b == b'"' { p += &format!("%{b:02X}"); } else { p.push(b as char); } }
+    Some((safe, host.into(), port, p))
+}
+/// Asks a server something and gives back its code and its answer. It is not led elsewhere: `key` would go along.
+/// Without encryption only this computer itself is asked.
+pub fn ask(method: &str, url: &str, key: &str, body: &str) -> Res<(u32, String)> {
+    let (safe, host, port, path) = parts(url).ok_or("This is not an address.")?;
+    let near = host == "localhost" || host.starts_with("127.");
+    if !safe && !near || key.contains(['\r', '\n']) { return Err("Only https addresses are used.".into()); }
+    unsafe {
+        let open = net(WinHttpOpen(wide("PcPiper").as_ptr(), if near { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY }, null(), null(), 0), &host)?;
+        WinHttpSetTimeouts(open.0, 8_000, 8_000, 15_000, 15_000);
+        let to = net(WinHttpConnect(open.0, wide(&host).as_ptr(), port, 0), &host)?;
+        let r = net(WinHttpOpenRequest(to.0, wide(method).as_ptr(), wide(&path).as_ptr(), null(), null(), null(), if safe { WINHTTP_FLAG_SECURE } else { 0 }), &host)?;
+        let off = WINHTTP_DISABLE_REDIRECTS | WINHTTP_DISABLE_COOKIES;
+        if WinHttpSetOption(r.0, WINHTTP_OPTION_DISABLE_FEATURE, (&off as *const u32).cast(), 4) == 0 { return Err(trouble(&host)); }
+        let mut h = String::from("Content-Type: application/json\r\n"); if !key.is_empty() { h += &format!("Authorization: Bearer {key}\r\n"); }
+        WinHttpAddRequestHeaders(r.0, wide(&h).as_ptr(), u32::MAX, WINHTTP_ADDREQ_FLAG_ADD);
+        let n = body.len() as u32;
+        if WinHttpSendRequest(r.0, null(), 0, if n > 0 { body.as_ptr().cast() } else { null() }, n, n, 0) == 0 || WinHttpReceiveResponse(r.0, null_mut()) == 0 { return Err(trouble(&host)); }
+        let (mut code, mut len) = (0u32, 4u32); WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), (&mut code as *mut u32).cast(), &mut len, null_mut());
+        let (mut out, mut b) = (vec![], [0u8; 8192]);
+        loop { let mut n = 0u32; if WinHttpReadData(r.0, b.as_mut_ptr().cast(), b.len() as u32, &mut n) == 0 { return Err(trouble(&host)); } if n == 0 { break; } out.extend_from_slice(&b[..n as usize]); if out.len() > 1 << 20 { return Err("The answer is too long.".into()); } }
+        Ok((code, String::from_utf8_lossy(&out).into_owned()))
     }
 }
 
@@ -126,6 +194,8 @@ mod tests {
         std::fs::remove_file(&dir).unwrap();
         assert!(random::<16>().unwrap() != random::<16>().unwrap());
         assert!(has_service("Tcpip") && !has_service("no such service") && system_folder().join("msiexec.exe").is_file());
+        assert_eq!(parts("https://a.b:81/x y?q#z"), Some((true, "a.b".into(), 81, "/x%20y?q".into()))); assert_eq!(parts("http://[::1]/"), Some((false, "[::1]".into(), 80, "/".into())));
+        assert!(parts("file:///c:/x").is_none() && parts("https://me:pass@a.b/").is_none() && parts("ftp://a/b").is_none());
         assert!(get("http://example.com/", |_, _| Ok(())).is_err());
     }
 }

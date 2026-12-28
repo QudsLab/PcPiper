@@ -3,26 +3,44 @@
 #[allow(dead_code)]
 #[path = "../../app/src/backend.rs"]
 mod backend;
+#[cfg(windows)]
 #[path = "../../app/src/helper.rs"]
 mod helper;
-#[path = "../../app/src/icon.rs"]
+#[cfg_attr(windows, path = "../../app/src/icon.rs")]
+#[cfg_attr(unix, path = "unix/icon.rs")]
 mod icon;
 #[path = "../../app/src/space.rs"]
 mod space;
 #[path = "../../app/src/tunnels.rs"]
 mod tunnels;
+mod account;
 mod big;
 mod does;
 #[cfg(debug_assertions)]
 mod demo;
 mod little;
+mod mcp;
+#[cfg_attr(windows, path = "windows/desk.rs")]
+#[cfg_attr(unix, path = "unix/desk.rs")]
+mod desk;
+#[cfg_attr(unix, path = "unix/setup.rs")]
 mod setup;
+mod tools;
+mod tour;
+#[cfg_attr(unix, path = "unix/tray.rs")]
+mod tray;
+mod update;
 
+use desk::{badge, first, menu_theme, old_runs, round, select, show_other, tidy};
 use pcpiper_ui::{graph::Point, traffic::Wish, BigWindow, SmallWindow};
 use serde_json::{json, Value};
 use slint::{winit_030::{winit, WinitWindowAccessor}, ComponentHandle};
 use std::{sync::{atomic::{AtomicBool, Ordering::Relaxed}, mpsc, Mutex}, time::Duration};
 use whoisthere_core::model::*;
+
+
+/// The libraries of the graphics card alone fill 20 MB while they start and never look at it again.
+fn thrifty() { std::thread::sleep(Duration::from_secs(12)); let mut n = 0; loop { tidy(n % 20 == 0); n += 1; std::thread::sleep(Duration::from_secs(30)); } }
 
 /// Asks the collector, or in a test build the made up numbers.
 fn ask(q: &Request) -> whoisthere_core::Res<Reply> {
@@ -45,62 +63,6 @@ fn keep_theme(to: &str) {
 #[allow(dead_code)]
 fn turn() { let mut look = setting("look"); let dark = !is_dark(&look); if !look.is_object() { look = json!({}); } look["isDark"] = json!(dark); let t = theme(&look); keep_theme(&t); }
 
-fn round(w: &slint::Window) {
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::Graphics::Dwm::*;
-    w.with_winit_window(|w| if let Ok(RawWindowHandle::Win32(h)) = w.window_handle().map(|h| h.as_raw()) {
-        let round = DWMWCP_ROUND;
-        unsafe { DwmSetWindowAttribute(h.hwnd.get() as _, DWMWA_WINDOW_CORNER_PREFERENCE as u32, (&round as *const i32).cast(), 4); }
-    });
-}
-/// The picture on the taskbar, from the program itself: Windows takes the size that fits, so it is sharp.
-fn badge(w: &slint::Window) {
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows_sys::Win32::{System::LibraryLoader::GetModuleHandleW, UI::WindowsAndMessaging::*};
-    w.with_winit_window(|w| if let Ok(RawWindowHandle::Win32(h)) = w.window_handle().map(|h| h.as_raw()) {
-        let k = w.scale_factor();
-        for (kind, size) in [(ICON_SMALL, 16.0), (ICON_BIG, 32.0)] { unsafe {
-            let n = (size * k) as i32;
-            let i = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as *const u16, IMAGE_ICON, n, n, LR_SHARED);
-            if !i.is_null() { SendMessageW(h.hwnd.get() as _, WM_SETICON, kind as usize, i as isize); }
-        } }
-    });
-}
-/// The menu of the right button belongs to Windows. It is dark or light like the window; where Windows does not know this, it stays light.
-fn menu_theme(dark: bool) {
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
-    unsafe {
-        let ux = LoadLibraryA(c"uxtheme.dll".as_ptr().cast());
-        if ux.is_null() { return; }
-        // They have only numbers: SetPreferredAppMode and FlushMenuThemes.
-        let (Some(mode), Some(flush)) = (GetProcAddress(ux, 135 as *const u8), GetProcAddress(ux, 136 as *const u8)) else { return };
-        std::mem::transmute::<_, unsafe extern "system" fn(i32) -> i32>(mode)(if dark { 2 } else { 3 });
-        std::mem::transmute::<_, unsafe extern "system" fn()>(flush)();
-    }
-}
-/// One program of a name: windows that write the same history twice would count twice.
-fn first(name: &str) -> bool {
-    use windows_sys::Win32::{Foundation::{GetLastError, ERROR_ALREADY_EXISTS}, System::Threading::CreateMutexW};
-    unsafe { CreateMutexW(std::ptr::null(), 0, whoisthere_core::win::wide(name).as_ptr()); GetLastError() != ERROR_ALREADY_EXISTS }
-}
-/// It runs already: its window comes to the front.
-fn show_other() {
-    use windows_sys::Win32::UI::WindowsAndMessaging::*;
-    for name in ["PcPiper", "PcPiper, small"] { unsafe {
-        let h = FindWindowW(std::ptr::null(), whoisthere_core::win::wide(name).as_ptr());
-        if !h.is_null() && IsWindowVisible(h) != 0 { if IsIconic(h) != 0 { ShowWindow(h, SW_RESTORE); } SetForegroundWindow(h); return; }
-    } }
-}
-/// The program before this one, with a browser in it, runs too. Then its proxy setting is not ours to tidy.
-fn old_runs() -> bool {
-    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::OpenMutexW};
-    unsafe { let h = OpenMutexW(0x0010_0000, 0, whoisthere_core::win::wide(if cfg!(debug_assertions) { "Local\\WhoIsThere-dev" } else { "Local\\WhoIsThere-window" }).as_ptr()); if h.is_null() { return false; } CloseHandle(h); true }
-}
-/// Drawn by the processor alone: a graphics driver would take more memory than all of this program.
-fn select() -> Result<(), slint::PlatformError> {
-    slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into())
-        .with_winit_window_attributes_hook(|a| { use winit::platform::windows::WindowAttributesExtWindows; a.with_undecorated_shadow(true) }).select()
-}
 fn example() -> bool { #[cfg(debug_assertions)] { demo::wanted() } #[cfg(not(debug_assertions))] { false } }
 
 /// Which windows are seen. What nobody sees asks for nothing.
@@ -116,6 +78,8 @@ fn work(big: slint::Weak<BigWindow>, small: slint::Weak<SmallWindow>, wake: mpsc
         let (one, two) = (SEEN.big.load(Relaxed), SEEN.small.load(Relaxed));
         if one || two {
             if let Ok(Reply::Now(now)) = ask(&Request::Now) {
+                // Right after its start the collector has not looked yet, and does not know what Windows allows.
+                if now.ts == 0 { std::thread::sleep(Duration::from_millis(100)); continue; }
                 let mut to = now.ts as f64;
                 let last = points.last().map_or(0.0, |p| p.ts);
                 if !two && !SEEN.traffic.load(Relaxed) { if !b.show(&now, &points, to) { return; } }
@@ -136,29 +100,51 @@ fn work(big: slint::Weak<BigWindow>, small: slint::Weak<SmallWindow>, wake: mpsc
 
 fn main() -> Result<(), slint::PlatformError> {
     // For tests: pcpiper-native set <key> <value>
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = std::env::args().collect(); #[cfg(unix)] desk::heed();
     if let [_, set, key, value] = &args[..] { if set == "set" { keep(key, &serde_json::from_str(value).unwrap_or(Value::Null)); backend::close(); return Ok(()); } }
+    // An AI tool started it, to talk to the one that runs.
+    if args.get(1).is_some_and(|a| a == "mcp") { mcp::bridge(); return Ok(()); }
+    // The website opened it with an address of its own. The window that is open takes it.
+    if let Some(l) = args.get(1).filter(|a| a.starts_with(setup::LINK)) { setup::hand_over(l); if !first(setup::WINDOW) { show_other(); return Ok(()); } return start(false); }
+    if tour::wanted().is_some() { return if first(setup::WINDOW) { start(false) } else { eprintln!("PcPiper runs already."); Ok(()) }; }
     // The installer and what removes the program are this program too.
     if let Some(code) = setup::run(&args)? { std::process::exit(code); }
+    // It has just taken the place of an older version.
+    let updated = args.get(1).is_some_and(|a| a == "updated");
+    if updated { update::after(); }
     // The collector with administrator rights is this program too.
-    let only_small = args.get(1).is_some_and(|a| a == "small");
-    if !only_small { if let Some(code) = helper::run() { std::process::exit(code); } }
+    std::thread::spawn(thrifty); #[cfg(windows)] let _ = helper::MEND.set(setup::mend);
+    let only_small = args.get(1).is_some_and(|a| a == "small"); let hidden = args.get(1).is_some_and(|a| a == "tray");
+    if hidden { if !first(setup::WINDOW) { return Ok(()); } tray::HIDDEN.store(true, Relaxed); return start(false); }
+    #[cfg(windows)] if !only_small && !updated { if let Some(code) = helper::run() { std::process::exit(code); } }
+    if !example() && !first(setup::WINDOW) { show_other(); return Ok(()); }
+    start(only_small)
+}
+fn start(only_small: bool) -> Result<(), slint::PlatformError> {
     if !example() {
-        if !first(if cfg!(debug_assertions) { "Local\\PcPiper-native-dev" } else { "Local\\PcPiper-native" }) { show_other(); return Ok(()); }
+        #[cfg(windows)] { let _ = backend::LET_GO.set(setup::let_go); backend::wake(); }
         whoisthere_core::parts::keep_in(backend::data_dir().join("programs"));
         if !old_runs() { std::thread::spawn(tunnels::tidy); }
+        // The collector names the connections of the search for free servers, so nobody takes them for something else.
+        let _ = whoisthere_core::free::TELL.set(|ips| { let _ = ask(&Request::Tries { ips }); });
     }
     select()?;
     let (tell, wake) = mpsc::channel::<()>();
+    if !example() { tools::dress(); }
     let (big, small) = (BigWindow::new()?, SmallWindow::new()?);
     if example() { big.set_name("PcPiper, example".into()); }
     let both = (big.as_weak(), small.as_weak());
     big::prepare(&big, both.1.clone(), tell.clone());
     little::prepare(&small, both.0.clone(), tell);
-    if only_small { little::open(&small); } else { big::open(&big); }
+    tray::prepare(both.1.clone())?;
+    if only_small { little::open(&small); } else if !tray::HIDDEN.load(Relaxed) { big::open(&big); }
+    if let Some(dir) = tour::wanted() { let (b, s) = both.clone(); std::thread::spawn(move || tour::go(dir, b, s)); }
     std::thread::spawn(move || work(both.0, both.1, wake));
-    slint::run_event_loop()?;
-    if !example() { tunnels::close(); }
+    std::thread::spawn(mcp::resume);
+    if !example() { std::thread::spawn(tools::resume); std::thread::spawn(update::resume); std::thread::spawn(setup::wait_to_close); std::thread::spawn(setup::wait_for_links); std::thread::spawn(tray::wait); }
+    slint::run_event_loop_until_quit()?;
+    tray::close(); mcp::stop();
+    if !example() { tools::close(); tunnels::close(); }
     backend::close();
     Ok(())
 }

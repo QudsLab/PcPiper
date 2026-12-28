@@ -1,65 +1,120 @@
-//! The installer. It is this same program: a file with "setup" in its name offers to install itself for the person who
-//! started it, without administrator rights. Windows shows it under Installed apps, where it can be removed again.
+//! The installer. It is this same program: outside of its place in Program Files it offers to install itself.
 //!
-//! `PcPiper-setup.exe --silent` installs without a window, `PcPiper.exe remove --silent [--history]` removes it.
+//! The window runs as the person who opened it. Only one step needs an administrator, and Windows asks for that once:
+//! a second start of this file, `place`, copies the program, writes the entry under Installed apps, and makes a task that
+//! Windows starts with the person. Because of that task PcPiper never has to ask again. The history, the settings and
+//! the shortcuts belong to the person, so the first part looks after them.
+//!
+//! `PcPiper-setup.exe --silent` installs or updates without a window, `PcPiper.exe remove --silent [--history]` removes it.
 use crate::*;
-use pcpiper_ui::{look, SetupWindow};
+use pcpiper_ui::{kit, look, SetupWindow};
 use std::{os::windows::process::CommandExt, path::{Path, PathBuf}, process::Command};
-use whoisthere_core::win::{process, wide};
-use windows_sys::{core::GUID, Win32::{System::{Com::*, Registry::*}, UI::Shell::*}};
+use whoisthere_core::{store::Store, win::{fetch::system_folder, folder as place_of, process, wall, wide, Place}};
+use windows_sys::{core::GUID, Win32::{Foundation::*, System::{Com::*, Registry::*, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
 const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\PcPiper";
+const OPENS: &str = r"Software\Classes\pcpiper";
+/// How the addresses begin that the website opens this program with.
+pub const LINK: &str = "pcpiper:";
+const LINKED: &str = if DEV { "Local\\PcPiper-link-dev" } else { "Local\\PcPiper-link" };
+const TASK: &str = "PcPiper";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const NO_WINDOW: u32 = 0x0800_0000;
+/// What the second part says when the person did not allow it.
+pub const REFUSED: i32 = 2;
+const DEV: bool = cfg!(debug_assertions);
+const CLOSE: &str = if DEV { "Local\\PcPiper-close-dev" } else { "Local\\PcPiper-close" };
+const CLOSE_HELPER: &str = if DEV { "Local\\PcPiper-close-helper-dev" } else { "Local\\PcPiper-close-helper" };
+pub const WINDOW: &str = if DEV { "Local\\PcPiper-native-dev" } else { "Local\\PcPiper-native" };
+const HELPER: &str = if DEV { "Local\\PcPiper-helper-dev" } else { "Local\\PcPiper-helper" };
+
+/// A folder for tests, which are not allowed to touch the computer. There nobody is asked, and Windows hears of nothing.
+fn test_place() -> Option<PathBuf> { if DEV { std::env::var_os("PCPIPER_PLACE").map(PathBuf::from) } else { None } }
+fn home() -> PathBuf { test_place().or_else(|| place_of(Place::Programs).map(|p| p.join("PcPiper"))).unwrap_or_default() }
+/// The program that runs is the installed one.
+pub fn installed() -> bool { std::env::current_exe().is_ok_and(|me| same(&me, &exe())) }
+fn exe() -> PathBuf { home().join("PcPiper.exe") }
+/// Where 0.0.1 was, for one person only and with the history inside.
+fn old_home() -> Option<PathBuf> { if test_place().is_some() { return None; } place_of(Place::Local).map(|p| p.join("Programs").join("PcPiper")) }
+
+/// What the person chose for the first time.
+#[derive(Clone, Copy)]
+struct Wish { background: bool, startup: bool, desktop: bool }
 
 /// None: neither to install nor to remove, so the program itself is wanted.
 pub fn run(args: &[String]) -> Result<Option<i32>, slint::PlatformError> {
-    let has = |a: &str| args.iter().any(|x| x == a);
-    let me = std::env::current_exe().unwrap_or_default();
-    let install = args.len() < 3 && me.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("setup"));
-    let remove = args.get(1).is_some_and(|a| a == "remove");
+    let has = |a: &str| args.iter().any(|x| x == a); let word = args.get(1).map_or("", |a| a.as_str());
+    let me = std::env::current_exe().unwrap_or_default(); let there = same(&me, &exe());
+    // The part with the rights. It has no window, so it says itself what went wrong.
+    if word == "place" || word == "unplace" {
+        let r = if word == "place" { place(&me, args.get(2).map_or("", |s| s.as_str())) } else { unplace() };
+        if let Err(e) = &r { if test_place().is_none() { unsafe { MessageBoxW(std::ptr::null_mut(), wide(e).as_ptr(), wide("PcPiper").as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND); } } }
+        return Ok(Some(r.is_err() as i32));
+    }
+    // The part without a window that Windows starts.
+    if word == "background" {
+        if !first(HELPER) { return Ok(Some(0)); }
+        return Ok(Some(helper::background(&backend::data_dir(), CLOSE_HELPER, || runs(WINDOW)).is_err() as i32));
+    }
+    let remove = word == "remove"; let named = me.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("setup"));
+    let install = !there && if DEV { named && (word.is_empty() || word.starts_with("--")) } else { true };
     if !install && !remove { return Ok(None); }
-    let Some(home) = folder(&FOLDERID_UserProgramFiles).map(|p| p.join("PcPiper")) else { return Ok(Some(1)) };
-    let work = move |tick: bool| if remove { take_away(&home, tick) } else { put(&me, &home, tick) };
-    if has("--silent") { return Ok(Some(match work(remove && has("--history")) { Ok(_) => 0, Err(e) => { eprintln!("{e}"); 1 } })); }
+    let old = exe().is_file();
+    if has("--silent") {
+        let r = if remove { take_away(has("--history")).map(|_| ()) } else { put((!old).then_some(Wish { background: true, startup: true, desktop: true }), false, &[]) };
+        // Opening it starts the counting too.
+        if r.is_ok() && !remove { if has("--open") { open(); } else if test_place().is_none() { let _ = schtasks(&["/run", "/tn", TASK]); } }
+        return Ok(Some(match r { Ok(()) => 0, Err(e) => { eprintln!("{e}"); if e == NOT_ALLOWED { REFUSED } else { 1 } } }));
+    }
 
     select()?;
     let w = SetupWindow::new()?;
     look::dress(&w, "ash", "liquid", "");
-    let home = folder(&FOLDERID_UserProgramFiles).unwrap_or_default().join("PcPiper");
-    let old = home.join("PcPiper.exe").is_file();
-    w.set_place(home.display().to_string().into());
+    w.set_place(home().display().to_string().into()); w.set_first(!remove && !old); w.set_desk(!remove && old);
     if remove {
-        w.set_heading("Remove PcPiper".into()); w.set_about("The program and its shortcuts go away.".into());
-        w.set_tick("Also delete the history, settings and VPN profiles".into()); w.set_go("Remove".into());
+        w.set_heading("Remove PcPiper".into()); w.set_about("The program, its task and its shortcuts go away.".into()); w.set_go("Remove".into()); w.set_history_tick(true);
     } else {
         w.set_heading(format!("{} PcPiper {VERSION}", if old { "Update" } else { "Install" }).into());
-        w.set_about(if old { "Your history and settings stay." } else { "Only for you, no administrator rights needed." }.into());
-        w.set_tick("Shortcut on the desktop".into()); w.set_ticked(true); w.set_go(if old { "Update" } else { "Install" }.into());
+        w.set_about(if old { "Your history and settings stay." } else { "Windows asks for administrator access once." }.into()); w.set_go(if old { "Update" } else { "Install" }.into());
     }
-    let me = w.as_weak();
-    w.on_drag(move || if let Some(w) = me.upgrade() { w.window().with_winit_window(|w| w.drag_window()); });
+    // The mushroom is drawn for just these points of the screen. It jumps, rests, and jumps again; while Windows is asked it does not rest. A jump always goes to its end.
+    fn lively(w: slint::Weak<SetupWindow>, began: std::time::Instant, after: std::time::Duration) {
+        slint::Timer::single_shot(after, move || { let Some(w) = w.upgrade() else { return }; let (n, next) = kit::film(began.elapsed().as_secs_f64(), 30.0); let step = kit::jump(n); let again = n >= 130 || step.is_none() && w.get_busy();
+            let size = (w.get_mark() * w.window().scale_factor()).round() as u32; if n <= 49 || w.get_logo().size().width != size { w.set_logo(kit::mushroom(step.unwrap_or(kit::Step(0, false)), size)); }
+            lively(w.as_weak(), if again { std::time::Instant::now() } else { began }, std::time::Duration::from_secs_f64(next)); });
+    }
+    w.set_logo(kit::mushroom(kit::Step(0, false), (w.get_mark() * w.window().scale_factor()).round() as u32));
+    lively(w.as_weak(), std::time::Instant::now(), std::time::Duration::ZERO);
+    let me_too = w.as_weak();
+    w.on_drag(move || if let Some(w) = me_too.upgrade() { w.window().with_winit_window(|w| w.drag_window()); });
     w.on_shut(|| { let _ = slint::quit_event_loop(); });
-    let me = w.as_weak();
+    let weak = w.as_weak();
     w.on_act(move || {
-        let Some(w) = me.upgrade() else { return };
-        if w.get_done() { // it is installed, and "Open" was pressed
-            let exe = home.join("PcPiper.exe");
-            let _ = Command::new(&exe).current_dir(&home).spawn(); let _ = slint::quit_event_loop(); return;
-        }
-        match work(w.get_ticked()) {
-            Ok(rest) => {
-                w.set_trouble("".into()); w.set_done(true); w.set_leave("Close".into());
-                if remove { w.set_heading("PcPiper is removed".into()); w.set_about(if rest { "Your history is still in this folder." } else { "Nothing of it is left." }.into()); w.set_go("".into()); }
-                else { w.set_heading("PcPiper is installed".into()); w.set_about("You find it in the Start menu.".into()); w.set_go("Open".into()); }
-            }
-            Err(e) => w.set_trouble(e.into()),
-        }
+        let Some(w) = weak.upgrade() else { return }; if w.get_busy() { return; } w.set_busy(true); w.set_trouble("".into());
+        let desk = !remove && w.get_desktop_on(); let wish = (!old).then_some(Wish { background: w.get_background_on(), startup: w.get_background_on() && w.get_startup_on(), desktop: w.get_desktop_on() }); let (weak, history) = (w.as_weak(), w.get_history_on()); let get: Vec<&str> = [("Tor", w.get_tor_on()), ("Ovpn", w.get_ovpn_on()), ("Wire", w.get_wire_on())].into_iter().filter(|g| g.1 && !old && !remove).map(|g| g.0).collect();
+        std::thread::spawn(move || {
+            let r = if remove { take_away(history) } else { put(wish, desk, &get).map(|_| { open(); false }) };
+            let _ = weak.upgrade_in_event_loop(move |w| { w.set_busy(false); match r {
+                Ok(_) if !remove => { let _ = slint::quit_event_loop(); }
+                Ok(rest) => { w.set_done(true); w.set_leave("Close".into()); w.set_go("".into()); w.set_heading("PcPiper is removed".into()); w.set_about(if rest { "Your history is still in this folder." } else { "Nothing of it is left." }.into()); if rest { w.set_place(backend::data_dir().display().to_string().into()); } }
+                Err(e) => w.set_trouble(e.into()),
+            } });
+        });
     });
-    w.show()?; round(w.window()); badge(w.window());
+    middle(w.window()); w.show()?; middle(w.window()); round(w.window()); badge(w.window());
     slint::run_event_loop()?;
     Ok(Some(0))
 }
+/// Into the middle of the main screen, without the taskbar. Before it is shown its size is reckoned, after that it is known.
+fn middle(w: &slint::Window) {
+    use windows_sys::Win32::UI::HiDpi::GetDpiForSystem;
+    let mut a: RECT = unsafe { std::mem::zeroed() }; if unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut a as *mut RECT).cast(), 0) } == 0 { return; }
+    let s = w.size(); let (x, y) = if w.is_visible() && s.width > 0 { (s.width as i32, s.height as i32) } else { let k = unsafe { GetDpiForSystem() } as f32 / 96.0; ((WIDE * k) as i32, (HIGH * k) as i32) };
+    w.set_position(slint::PhysicalPosition::new(a.left + (a.right - a.left - x) / 2, a.top + (a.bottom - a.top - y) / 2));
+}
+/// The size in `setup.slint`.
+const WIDE: f32 = 480.0; const HIGH: f32 = 470.0;
+fn open() { let _ = Command::new(exe()).arg("updated").current_dir(home()).spawn(); }
 
 fn folder(id: &GUID) -> Option<PathBuf> {
     unsafe {
@@ -69,62 +124,169 @@ fn folder(id: &GUID) -> Option<PathBuf> {
         CoTaskMemFree(p.cast()); r
     }
 }
-/// Another window of the installed program: its file can not be changed meanwhile.
-fn is_open(exe: &Path) -> bool {
-    let (mine, exe) = (std::process::id(), exe.to_string_lossy().to_lowercase());
-    process::list().iter().any(|p| p.pid != mine && p.name.eq_ignore_ascii_case("PcPiper.exe") && process::path(p.pid).to_lowercase() == exe)
+/// Is there a program that took this name?
+fn runs(name: &str) -> bool { unsafe { let h = OpenMutexW(0x0010_0000, 0, wide(name).as_ptr()); if h.is_null() { return GetLastError() == ERROR_ACCESS_DENIED; } CloseHandle(h); true } }
+/// The installer may ask the program to close, so it can take its place. Then everything is written down as always.
+pub fn wait_to_close() {
+    unsafe { let h = CreateEventW(std::ptr::null(), 0, 0, wide(CLOSE).as_ptr()); if h.is_null() || WaitForSingleObject(h, INFINITE) != 0 { return; } }
+    let _ = slint::invoke_from_event_loop(|| { let _ = slint::quit_event_loop(); });
 }
-fn links() -> [Option<PathBuf>; 2] { [&FOLDERID_Programs, &FOLDERID_Desktop].map(|f| folder(f).map(|p| p.join("PcPiper.lnk"))) }
+/// Such an address may only be this long, and says nothing but letters, numbers and what belongs to an address.
+fn link_file() -> PathBuf { backend::data_dir().join("link") }
+pub fn hand_over(l: &str) {
+    if l.len() > 600 || !l.bytes().all(|b| b.is_ascii_alphanumeric() || b":/?&=-_.%".contains(&b)) { return; }
+    let _ = std::fs::create_dir_all(backend::data_dir()); if std::fs::write(link_file(), l).is_ok() { unsafe { let h = OpenEventW(EVENT_MODIFY_STATE, 0, wide(LINKED).as_ptr()); if !h.is_null() { SetEvent(h); CloseHandle(h); } } }
+}
+/// The window waits for such addresses as long as it is open. One that waits already is taken at once.
+pub fn wait_for_links() {
+    let h = unsafe { CreateEventW(std::ptr::null(), 0, 0, wide(LINKED).as_ptr()) };
+    loop {
+        let old = std::fs::metadata(link_file()).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t > Duration::from_secs(120));
+        if let Ok(l) = std::fs::read_to_string(link_file()) { let _ = std::fs::remove_file(link_file()); if !old { big::go(big::To::Account); account::link(&l); } }
+        if h.is_null() || unsafe { WaitForSingleObject(h, INFINITE) } != 0 { return; }
+    }
+}
+/// Closes the window or the part without one, when it runs.
+fn close(name: &str, event: &str) -> Result<(), String> {
+    if !runs(name) { return Ok(()); }
+    unsafe { let h = OpenEventW(EVENT_MODIFY_STATE, 0, wide(event).as_ptr()); if !h.is_null() { SetEvent(h); CloseHandle(h);
+        for _ in 0..200 { std::thread::sleep(Duration::from_millis(100)); if !runs(name) { return Ok(()); } } } }
+    Err("PcPiper is open. Close it, then try again.".into())
+}
+/// Ends the part without a window.
+pub fn let_go() { let _ = close(HELPER, CLOSE_HELPER); }
+fn links() -> [Option<PathBuf>; 2] { if let Some(p) = test_place() { let p = p.with_extension("links"); let _ = std::fs::create_dir_all(&p); return [Some(p.join("menu.lnk")), Some(p.join("desk.lnk"))]; } [&FOLDERID_Programs, &FOLDERID_Desktop].map(|f| folder(f).map(|p| p.join("PcPiper.lnk"))) }
 fn say(what: &str) -> impl Fn(std::io::Error) -> String + '_ { move |e| format!("{what}: {e}") }
 
-/// False always: nothing is left to tell.
-fn put(me: &Path, home: &Path, desktop: bool) -> Result<bool, String> {
-    let exe = home.join("PcPiper.exe");
-    if is_open(&exe) { return Err("PcPiper is open. Close it, then try again.".into()); }
-    std::fs::create_dir_all(home).map_err(say("The folder could not be made"))?;
+const NOT_ALLOWED: &str = "You did not allow it, so nothing was changed.";
+/// Starts this file once more, as administrator, and waits for it. Windows asks the person.
+fn with_rights(args: &str) -> Result<(), String> {
+    let me = std::env::current_exe().map_err(|e| e.to_string())?; let failed = || Err("That did not work, so nothing was changed.".to_string());
+    if test_place().is_some() { return if Command::new(me).args(args.split(' ')).status().is_ok_and(|s| s.success()) { Ok(()) } else { failed() }; }
+    unsafe {
+        CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
+        let (verb, file, args) = (wide("runas"), wide(&me.to_string_lossy()), wide(args)); let mut i: SHELLEXECUTEINFOW = std::mem::zeroed();
+        i.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32; i.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC; (i.lpVerb, i.lpFile, i.lpParameters, i.nShow) = (verb.as_ptr(), file.as_ptr(), args.as_ptr(), SW_HIDE);
+        let ok = ShellExecuteExW(&mut i) != 0; let why = GetLastError(); CoUninitialize();
+        if !ok { return Err(if why == ERROR_CANCELLED { NOT_ALLOWED.into() } else { std::io::Error::from_raw_os_error(why as i32).to_string() }); }
+        if i.hProcess.is_null() { return failed(); } let mut code = 1; WaitForSingleObject(i.hProcess, INFINITE); GetExitCodeProcess(i.hProcess, &mut code); CloseHandle(i.hProcess);
+        if code == 0 { Ok(()) } else { failed() }
+    }
+}
+
+/// Installs, or with no wish updates: then everything the person chose stays.
+fn put(wish: Option<Wish>, desk: bool, get: &[&str]) -> Result<(), String> {
+    if let Some(w) = wish {
+        // A copy from before this installer may be open. Its history comes along.
+        close(WINDOW, CLOSE)?; bring()?;
+        let data = backend::data_dir(); std::fs::create_dir_all(&data).map_err(say("The folder for the history could not be made"))?;
+        let s = Store::open(&data.join("whoisthere.db")).map_err(|e| e.to_string())?; for (k, on) in [("background", w.background), ("startup", w.startup)] { s.set(k, if on { "true" } else { "false" }).map_err(|e| e.to_string())?; }
+        if !get.is_empty() { s.set("wanted", &json!(get).to_string()).map_err(|e| e.to_string())?; }
+        // What it is for is asked inside, once, and can be skipped there.
+        if wish.is_some() { s.set("asks", "true").map_err(|e| e.to_string())?; }
+    }
+    with_rights(&format!("place {}", process::me().0))?;
+    let [menu, at] = links(); link(&menu.ok_or("Windows did not say where the Start menu is.")?, &exe(), &home())?;
+    // A shortcut that was there leads to the new place; one that was not wanted is not made.
+    if let Some(d) = at.filter(|d| desk || wish.is_some_and(|w| w.desktop) || d.is_file()) { link(&d, &exe(), &home())?; }
+    if let Some(old) = old_home() { for f in ["PcPiper.exe", "PcPiper.old", "PcPiper.new"] { let _ = std::fs::remove_file(old.join(f)); } let _ = std::fs::remove_dir(old); unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(KEY).as_ptr()); } }
+    Ok(())
+}
+/// The history of 0.0.1, which was installed for one person and kept it beside itself. It is copied, so nothing is lost.
+fn bring() -> Result<(), String> {
+    let to = backend::data_dir(); let full = |p: &Path| p.join("whoisthere.db").is_file(); if full(&to) { return Ok(()); }
+    let near = old_home().into_iter().map(|p| p.join("data")).find(|p| full(p) && !same(p, &to)); let Some(from) = near else { return Ok(()) };
+    let part = to.with_extension("part"); let no = say("The history could not be brought along"); let _ = std::fs::remove_dir_all(&part);
+    copy(&from, &part).map_err(&no)?;
+    if to.exists() { copy(&part, &to).map_err(&no)?; std::fs::remove_dir_all(&part).map_err(&no) } else { std::fs::rename(&part, &to).map_err(&no) }
+}
+fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for f in std::fs::read_dir(from)? { let f = f?; let (name, kind) = (f.file_name(), f.file_type()?); if kind.is_dir() { if name != "webview" && name != "packets" && name != "update" { copy(&f.path(), &to.join(name))?; } } else if kind.is_file() { std::fs::copy(f.path(), to.join(name))?; } } Ok(())
+}
+
+/// With the rights: the program into its folder, the entry, the task.
+fn place(me: &Path, who: &str) -> Result<(), String> {
+    if !who.starts_with("S-1-") || !who.chars().all(|c| c.is_ascii_digit() || c == '-' || c == 'S') { return Err("Windows did not say who you are.".into()); }
+    let (home, exe) = (home(), exe()); let new = std::fs::read(me).map_err(say("The file could not be read"))?;
+    std::fs::create_dir_all(&home).map_err(say("The folder could not be made"))?;
+    close(WINDOW, CLOSE)?; close(HELPER, CLOSE_HELPER)?;
     // First all of it beside the old one, so a full disk never leaves half a program.
-    let new = home.join("PcPiper.new");
-    std::fs::copy(me, &new).map_err(say("The file could not be copied"))?;
-    std::fs::rename(&new, &exe).map_err(say("The old file could not be replaced"))?;
-    let [menu, desk] = links();
-    link(&menu.ok_or("Windows did not say where the Start menu is.")?, &exe, home)?;
-    if let Some(d) = desk.filter(|_| desktop) { link(&d, &exe, home)?; }
-    let size = std::fs::metadata(&exe).map_or(0, |m| m.len() / 1024) as u32;
+    update::put(&exe, &new)?;
+    if test_place().is_none() { if let Err(e) = enter(&exe, &home).and_then(|_| task(&exe, &home, who)) { update::back(&exe); return Err(e); } }
+    let _ = std::fs::remove_file(home.join("PcPiper.old"));
+    Ok(())
+}
+/// Only the installed program has a task. One that was deleted or changed is made again.
+pub fn mend(who: &str) {
+    let ok = who.starts_with("S-1-") && who.chars().all(|c| c.is_ascii_digit() || c == '-' || c == 'S');
+    if ok && test_place().is_none() && std::env::current_exe().is_ok_and(|me| same(&me, &exe())) { let _ = task(&exe(), &home(), who); }
+}
+fn schtasks(args: &[&str]) -> Result<(), String> {
+    let o = Command::new(system_folder().join("schtasks.exe")).args(args).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
+    if o.status.success() { Ok(()) } else { Err(format!("Windows did not take the task: {}", String::from_utf8_lossy(&o.stderr).trim())) }
+}
+fn task(exe: &Path, home: &Path, who: &str) -> Result<(), String> {
+    let file = home.join("task.xml"); let b: Vec<u8> = [0xfeffu16].into_iter().chain(task_text(exe, home, who).encode_utf16()).flat_map(u16::to_le_bytes).collect(); std::fs::write(&file, b).map_err(say("The task could not be written"))?;
+    let r = schtasks(&["/create", "/tn", TASK, "/xml", &file.to_string_lossy(), "/f"]); let _ = std::fs::remove_file(file); r
+}
+/// Only administrators can change the task or the program it starts. The person may read and start it.
+fn task_text(exe: &Path, home: &Path, who: &str) -> String {
+    let x = |p: &Path| p.to_string_lossy().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;"); let (exe, home) = (x(exe), x(home));
+    format!(r#"<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Author>QudsLab</Author><Description>Counts what every app uses, without a window. It can be turned off in the settings of PcPiper.</Description><SecurityDescriptor>D:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;GRGX;;;{who})</SecurityDescriptor></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{who}</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>{who}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><AllowHardTerminate>true</AllowHardTerminate><StartWhenAvailable>false</StartWhenAvailable><AllowStartOnDemand>true</AllowStartOnDemand><Enabled>true</Enabled><Hidden>false</Hidden><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Priority>6</Priority></Settings>
+  <Actions Context="Author"><Exec><Command>{exe}</Command><Arguments>background</Arguments><WorkingDirectory>{home}</WorkingDirectory></Exec></Actions>
+</Task>"#)
+}
+/// The entry under Installed apps.
+fn enter(exe: &Path, home: &Path) -> Result<(), String> {
+    let size = std::fs::metadata(exe).map_or(0, |m| m.len() / 1024) as u32;
     let path = exe.display();
     for (name, value) in [
         ("DisplayName", "PcPiper".to_string()), ("DisplayVersion", VERSION.into()), ("Publisher", "QudsLab".into()), ("DisplayIcon", format!("{path},0")), ("InstallLocation", home.display().to_string()),
         ("UninstallString", format!("\"{path}\" remove")), ("QuietUninstallString", format!("\"{path}\" remove --silent")), ("URLInfoAbout", "https://github.com/QudsLab/PcPiper".into()),
     ] { let v = wide(&value); reg(name, REG_SZ, v.as_ptr().cast(), v.len() as u32 * 2)?; }
+    // Addresses that begin with pcpiper: open the program. The website uses them to sign in.
+    for (key, name, value) in [("", "", "URL:PcPiper".to_string()), ("", "URL Protocol", String::new()), (r"\DefaultIcon", "", format!("{path},0")), (r"\shell\open\command", "", format!("\"{path}\" \"%1\""))] {
+        let v = wide(&value); let e = unsafe { RegSetKeyValueW(HKEY_LOCAL_MACHINE, wide(&format!("{OPENS}{key}")).as_ptr(), wide(name).as_ptr(), REG_SZ, v.as_ptr().cast(), v.len() as u32 * 2) }; if e != 0 { return Err(say("Windows did not take the entry")(std::io::Error::from_raw_os_error(e as i32))); }
+    }
     for (name, n) in [("NoModify", 1), ("NoRepair", 1), ("EstimatedSize", size)] { reg(name, REG_DWORD, (&n as *const u32).cast(), 4)?; }
-    Ok(false)
+    Ok(())
 }
 fn reg(name: &str, kind: u32, data: *const core::ffi::c_void, size: u32) -> Result<(), String> {
-    match unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, wide(KEY).as_ptr(), wide(name).as_ptr(), kind, data, size) } { 0 => Ok(()), e => Err(say("Windows did not take the entry")(std::io::Error::from_raw_os_error(e as i32))) }
+    match unsafe { RegSetKeyValueW(HKEY_LOCAL_MACHINE, wide(KEY).as_ptr(), wide(name).as_ptr(), kind, data, size) } { 0 => Ok(()), e => Err(say("Windows did not take the entry")(std::io::Error::from_raw_os_error(e as i32))) }
 }
 
 /// True: the history is still there.
-fn take_away(home: &Path, history: bool) -> Result<bool, String> {
-    let (exe, data) = (home.join("PcPiper.exe"), home.join("data"));
-    if is_open(&exe) { return Err("PcPiper is open. Close it, then try again.".into()); }
+fn take_away(history: bool) -> Result<bool, String> {
+    with_rights("unplace")?;
     // After a crash the proxy setting of Windows may still lead here. Another copy that runs keeps its own.
-    if !old_runs() && first("Local\\PcPiper-native") { tunnels::tidy(); }
-    backend::close();
-    if history && data.exists() { std::fs::remove_dir_all(&data).map_err(say("The history could not be deleted"))?; }
-    for l in links().into_iter().flatten() { if l.is_file() { std::fs::remove_file(&l).map_err(say("A shortcut could not be deleted"))?; } }
+    if test_place().is_none() && !old_runs() && first(WINDOW) { tunnels::tidy(); }
+    tools::tidy(); if test_place().is_none() { tray::forget(); }
+    for l in links().into_iter().flatten() { if l.is_file() { std::fs::remove_file(&l).map_err(say("A shortcut could not be deleted"))?; unsafe { SHChangeNotify(SHCNE_DELETE as i32, SHCNF_PATHW | SHCNF_FLUSH, wide(&l.to_string_lossy()).as_ptr().cast(), std::ptr::null()); } } }
+    let data = backend::data_dir(); if history && data.exists() { std::fs::remove_dir_all(&data).map_err(say("The history could not be deleted"))?; }
+    Ok(data.exists())
+}
+/// With the rights: everything that `place` made, and the rules that stay without the program.
+fn unplace() -> Result<(), String> {
+    let (home, exe) = (home(), exe()); close(WINDOW, CLOSE)?; close(HELPER, CLOSE_HELPER)?;
+    if test_place().is_none() { let _ = schtasks(&["/delete", "/tn", TASK, "/f"]); let _ = wall::forget(); }
+    for f in ["PcPiper.old", "PcPiper.new"] { let _ = std::fs::remove_file(home.join(f)); }
     if exe.is_file() {
         if std::env::current_exe().is_ok_and(|me| same(&me, &exe)) {
-            // A program that runs can be moved, but not deleted. So it goes to the temporary files, and is deleted once it has ended.
-            let away = std::env::temp_dir().join(format!("PcPiper-removed-{}.exe", std::process::id()));
-            let away = if std::fs::rename(&exe, &away).is_ok() { away } else { exe.clone() }; // on another drive it stays until the end
+            // A program that runs can be moved, but not deleted. So it gets another name, and is deleted once it has ended.
+            let away = home.join("PcPiper.old"); std::fs::rename(&exe, &away).map_err(say("The program could not be deleted"))?;
             let (p, dir) = (away.display(), home.display());
-            let _ = Command::new("cmd.exe").raw_arg(format!("/d /c \"for /l %i in (1,1,600) do @if exist \"{p}\" (del /f /q \"{p}\" >nul 2>nul & if exist \"{p}\" ping -n 2 127.0.0.1 >nul) else (rd \"{dir}\" 2>nul & exit)\""))
-                .current_dir(std::env::temp_dir()).creation_flags(NO_WINDOW).spawn();
-        } else { std::fs::remove_file(&exe).map_err(say("The program could not be deleted"))?; }
+            let _ = Command::new(system_folder().join("cmd.exe")).raw_arg(format!("/d /c \"for /l %i in (1,1,600) do @if exist \"{p}\" (del /f /q \"{p}\" >nul 2>nul & if exist \"{p}\" ping -n 2 127.0.0.1 >nul) else (rd \"{dir}\" 2>nul & exit)\""))
+                .current_dir(system_folder()).creation_flags(NO_WINDOW).spawn();
+        } else { std::fs::remove_file(&exe).map_err(say("The program could not be deleted"))?; let _ = std::fs::remove_dir(&home); }
     }
-    unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(KEY).as_ptr()); }
-    let rest = data.exists();
-    if !rest { let _ = std::env::set_current_dir(std::env::temp_dir()); let _ = std::fs::remove_dir(home); }
-    Ok(rest)
+    if test_place().is_none() { unsafe { for k in [KEY, OPENS] { RegDeleteTreeW(HKEY_LOCAL_MACHINE, wide(k).as_ptr()); } } }
+    Ok(())
 }
 fn same(a: &Path, b: &Path) -> bool { matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b) }
 
@@ -144,6 +306,8 @@ fn link(at: &Path, to: &Path, folder: &Path) -> Result<(), String> {
             for (place, text) in [(7, "What every app uses, and who it talks to"), (9, &*folder.to_string_lossy()), (20, &*to.to_string_lossy())] {
                 if r >= 0 { r = std::mem::transmute::<usize, Text>((**l)[place])(l, wide(text).as_ptr()); }
             }
+            // SetIconLocation: said outright, so a picture of an older version is not kept.
+            if r >= 0 { r = std::mem::transmute::<usize, unsafe extern "system" fn(Obj, *const u16, i32) -> i32>((**l)[17])(l, wide(&to.to_string_lossy()).as_ptr(), 0); }
             let mut f: Obj = std::ptr::null_mut();
             if r >= 0 { r = std::mem::transmute::<usize, unsafe extern "system" fn(Obj, *const GUID, *mut Obj) -> i32>((**l)[0])(l, &FILE, &mut f); }
             if r >= 0 {
@@ -153,6 +317,10 @@ fn link(at: &Path, to: &Path, folder: &Path) -> Result<(), String> {
             free(l);
         }
         CoUninitialize();
+        // The desktop shows it at once, not only after the next look into the folder.
+        let (at16, dir16) = (wide(&at.to_string_lossy()), wide(&at.parent().unwrap_or(at).to_string_lossy()));
+        SHChangeNotify(SHCNE_CREATE as i32, SHCNF_PATHW, at16.as_ptr().cast(), std::ptr::null()); SHChangeNotify(SHCNE_UPDATEITEM as i32, SHCNF_PATHW, at16.as_ptr().cast(), std::ptr::null()); SHChangeNotify(SHCNE_UPDATEDIR as i32, SHCNF_PATHW | SHCNF_FLUSH, dir16.as_ptr().cast(), std::ptr::null()); SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, std::ptr::null(), std::ptr::null());
+        if r >= 0 && !at.is_file() { return Err(format!("The shortcut could not be made in {}.", at.parent().unwrap_or(at).display())); }
         if r < 0 { Err(format!("The shortcut could not be made (0x{r:08x}).")) } else { Ok(()) }
     }
 }
@@ -168,4 +336,17 @@ fn makes_a_shortcut() {
     assert_eq!(&b[..8], &[0x4c, 0, 0, 0, 1, 0x14, 2, 0]);
     let name: Vec<u8> = exe.file_name().unwrap().to_string_lossy().encode_utf16().flat_map(u16::to_le_bytes).collect();
     assert!(b.windows(name.len()).any(|w| w == name));
+}
+
+#[test]
+fn writes_a_task() {
+    let t = task_text(Path::new(r"C:\A & B\PcPiper.exe"), Path::new(r"C:\A & B"), "S-1-5-21-1");
+    assert!(t.contains(r"<Command>C:\A &amp; B\PcPiper.exe</Command>") && t.contains("<RunLevel>HighestAvailable</RunLevel>") && t.matches("S-1-5-21-1").count() == 3);
+    assert!(place(Path::new("x"), "S-1-5</UserId>").is_err()); let me = process::me().0; assert!(me.starts_with("S-1-5-"), "{me}");
+}
+#[test]
+fn brings_the_history() {
+    let d = std::env::temp_dir().join(format!("pcpiper-bring-{}", std::process::id())); std::fs::create_dir_all(d.join("a/disk")).unwrap(); std::fs::create_dir_all(d.join("a/webview")).unwrap();
+    std::fs::write(d.join("a/whoisthere.db"), "mine").unwrap(); std::fs::write(d.join("a/disk/C.scan"), "c").unwrap(); copy(&d.join("a"), &d.join("b")).unwrap();
+    assert!(d.join("a/whoisthere.db").is_file() && d.join("b/whoisthere.db").is_file() && d.join("b/disk/C.scan").is_file() && !d.join("b/webview").exists()); std::fs::remove_dir_all(d).unwrap();
 }

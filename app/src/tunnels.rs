@@ -4,7 +4,7 @@
 use crate::backend;
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet}, sync::{Mutex, MutexGuard}, time::{Duration, Instant}};
-use whoisthere_core::{fyre::{self, Fyre}, model::{Reply, Request, Tunneled}, ovpn, parts, relay::{dial, Kind, Relay, Route, Trip}, tor::{self, Tor}, win::{fetch, locked_for_me, proxy}, Res};
+use whoisthere_core::{free, fyre::{self, Fyre}, model::{Guard, Reply, Request, Tunneled}, ovpn, parts, relay::{dial, Kind, Places, Relay, Route, Trip}, tor::{self, Tor}, win::{fetch, lan, locked_for_me, proxy}, Res};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Profile {
@@ -19,12 +19,16 @@ struct Profile {
     only: bool, apps: HashSet<String>,
     /// Also apps that ignore the proxy setting of Windows, with ProxiFyre.
     #[serde(default)] every: bool,
+    /// Its apps may not reach the internet around it.
+    #[serde(default)] guard: bool,
+    /// Only for these servers, as the person wrote them.
+    #[serde(default)] places: String,
 }
 #[derive(Deserialize, Debug)]
 pub enum Do {
     State,
     /// A password of null keeps the one that is there.
-    Save { id: String, name: String, kind: Kind, host: String, port: u16, user: String, password: Option<String>, exit: String, /** The text of an OpenVPN file. */ #[serde(default)] file: Option<String> },
+    Save { id: String, name: String, kind: Kind, host: String, port: u16, user: String, password: Option<String>, exit: String, /** The text of an OpenVPN file. */ #[serde(default)] file: Option<String>, /** Nothing keeps what is there. */ #[serde(default)] places: Option<String> },
     Apps { id: String, only: bool, apps: HashSet<String> },
     Every { id: String, on: bool },
     Remove { id: String },
@@ -36,19 +40,25 @@ pub enum Do {
     Renew { id: String },
     /// How many ways out Tor has in each country.
     Exits,
+    /// The network cards that are there: VPN programs have one each.
+    Cards,
     /// Programs of others that some profiles need, and what is known about them.
     Parts,
     /// Fetches one, after the person agreed.
     Take(parts::Id),
     StopTake,
+    /// Its apps may not go around it, or may again.
+    Guard { id: String, on: bool },
     Drop(parts::Id),
     /// Opens the terms or the page of a part in the browser.
     Terms(parts::Id),
+    /// Free servers from public lists.
+    Free(free::Do),
     /// The password with which Proxifier and the like may name a profile.
     Key,
 }
 #[derive(Serialize)]
-pub struct Line { id: String, name: String, kind: Kind, host: String, port: u16, user: String, has_password: bool, exit: String, only: bool, apps: HashSet<String>, every: bool, on: bool, percent: u8, says: String, error: String }
+pub struct Line { id: String, name: String, kind: Kind, host: String, port: u16, user: String, has_password: bool, exit: String, only: bool, apps: HashSet<String>, every: bool, guard: bool, places: String, on: bool, percent: u8, says: String, error: String }
 #[derive(Serialize)]
 pub struct State { all: Vec<Line>, system: bool, port: Option<u16>, tor: bool, ovpn: bool, fyre: bool, /** Other programs here that can lead apps to the relay. */ others: Vec<&'static str>, trips: Vec<Trip> }
 
@@ -86,6 +96,8 @@ fn carriers() -> Vec<String> {
 
 impl All {
     fn load() -> All { All { system: setting("relay.system").as_deref() != Some("false"), profiles: setting("relay.profiles").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(), ..Default::default() } }
+    /// What the collector should hold back. Where ProxiFyre leads an app here, nothing may stand in its way.
+    fn guards(&self) -> Vec<Guard> { self.profiles.iter().filter(|p| p.guard && !p.every && self.on.contains(&p.id)).map(|p| Guard { only: p.only, apps: p.apps.iter().cloned().collect(), free: carriers() }).collect() }
     fn save(&self) -> Res<()> { keep("relay.profiles", serde_json::to_string(&self.profiles)?) }
     fn find(&mut self, id: &str) -> Res<&mut Profile> { self.profiles.iter_mut().find(|p| p.id == id).ok_or_else(|| "This profile is gone.".into()) }
     fn route(&self, p: &Profile) -> Res<Route> {
@@ -94,7 +106,7 @@ impl All {
             Kind::Ovpn => (self.tunnels.get(&p.id).map_or(String::new(), |t| t.ip.clone()), 0),
             _ => (p.host.clone(), p.port),
         };
-        Ok(Route { id: p.id.clone(), kind: p.kind, host, port, user: p.user.clone(), password: password(p)?, only: p.only, apps: p.apps.clone() })
+        Ok(Route { id: p.id.clone(), kind: p.kind, host, port, user: p.user.clone(), password: password(p)?, only: p.only, apps: p.apps.clone(), places: Places::read(&p.places)? })
     }
     /// Brings the relay, Tor and the setting of Windows in line with what is switched on.
     fn apply(&mut self) -> Res<()> {
@@ -150,7 +162,7 @@ impl All {
         let mut tors: HashMap<String, Result<(u8, String), String>> = self.tors.iter_mut().map(|(k, t)| (k.clone(), t.state())).collect();
         if let Some(why) = self.fyre.as_mut().and_then(|f| f.ended()) { self.fyre = None; self.fyre_error = why; }
         for (id, s) in &tors { if let Err(e) = s { self.errors.insert(id.clone(), e.clone()); self.tors.remove(id); } } // the route stays, so its apps do not go straight without a word
-        let all = self.profiles.iter().map(|p| { let on = self.on.contains(&p.id); let (percent, says) = match tors.remove(&p.id) { Some(Ok(s)) => s, _ if p.kind == Kind::Ovpn => self.tunnels.get(&p.id).filter(|_| on).map_or((0, String::new()), |t| (t.percent, t.says.clone())), _ => (if on && p.kind != Kind::Tor { 100 } else { 0 }, String::new()) }; Line { id: p.id.clone(), name: p.name.clone(), kind: p.kind, host: p.host.clone(), port: p.port, user: p.user.clone(), has_password: !p.secret.is_empty(), exit: p.exit.clone(), only: p.only, apps: p.apps.clone(), every: p.every, on, percent, says, error: self.errors.get(&p.id).cloned().or_else(|| self.tunnels.get(&p.id).filter(|_| on).map(|t| t.error.clone())).filter(|e| !e.is_empty()).or_else(|| (on && p.every).then(|| self.fyre_error.clone())).unwrap_or_default() } }).collect();
+        let all = self.profiles.iter().map(|p| { let on = self.on.contains(&p.id); let (percent, says) = match tors.remove(&p.id) { Some(Ok(s)) => s, _ if p.kind == Kind::Ovpn => self.tunnels.get(&p.id).filter(|_| on).map_or((0, String::new()), |t| (t.percent, t.says.clone())), _ => (if on && p.kind != Kind::Tor { 100 } else { 0 }, String::new()) }; Line { id: p.id.clone(), name: p.name.clone(), kind: p.kind, host: p.host.clone(), port: p.port, user: p.user.clone(), has_password: !p.secret.is_empty(), exit: p.exit.clone(), only: p.only, apps: p.apps.clone(), every: p.every, guard: p.guard, places: p.places.clone(), on, percent, says, error: self.errors.get(&p.id).cloned().or_else(|| self.tunnels.get(&p.id).filter(|_| on).map(|t| t.error.clone())).filter(|e| !e.is_empty()).or_else(|| (on && p.kind == Kind::Card && lan::card_ip(&p.host).is_none()).then(|| format!("{} is not connected. Start its program first.", p.host))).or_else(|| (on && p.every).then(|| self.fyre_error.clone())).unwrap_or_default() } }).collect();
         State { all, system: self.system, port: self.relay.as_ref().map(|r| r.port()), tor: tor::program().is_some(), ovpn: ovpn::program().is_some(), fyre: fyre::program().is_some(), others: fyre::others(), trips: self.relay.as_ref().map(|r| r.trips()).unwrap_or_default() }
     }
 }
@@ -159,8 +171,8 @@ impl All {
 fn tell() {
     loop {
         std::thread::sleep(Duration::from_secs(1));
-        let Some(list) = all().as_ref().and_then(|a| a.relay.as_ref().map(|r| r.carried())) else { return };
-        let _ = backend::ask(&Request::Carried { by: std::process::id(), list });
+        let Some((list, guard)) = all().as_ref().and_then(|a| a.relay.as_ref().map(|r| (r.carried(), a.guards()))) else { return };
+        let _ = backend::ask(&Request::Carried { by: std::process::id(), list, guard });
     }
 }
 
@@ -174,6 +186,8 @@ pub fn answer(d: Do) -> Res<serde_json::Value> {
     }
     if let Do::Exits = d { return Ok(serde_json::to_value(tor::exits(&backend::data_dir().join("tor")))?); }
     match d {
+        Do::Cards => return Ok(serde_json::json!(lan::cards().into_iter().map(|(name, what, ip)| serde_json::json!({ "name": name, "what": what, "on": ip.is_some() })).collect::<Vec<_>>())),
+        Do::Free(d) => return Ok(serde_json::to_value(free::answer(d))?),
         Do::Parts => return Ok(serde_json::to_value(parts::list())?),
         Do::Take(id) => { parts::take(id)?; return Ok(serde_json::to_value(parts::list())?); }
         Do::StopTake => { parts::stop(); return Ok(serde_json::to_value(parts::list())?); }
@@ -185,9 +199,10 @@ pub fn answer(d: Do) -> Res<serde_json::Value> {
     let mut g = all();
     let a = g.get_or_insert_with(All::load);
     match d {
-        Do::State | Do::Exits | Do::Test { .. } | Do::Parts | Do::Take(_) | Do::StopTake | Do::Drop(_) | Do::Terms(_) | Do::Key => {}
+        Do::State | Do::Cards | Do::Exits | Do::Test { .. } | Do::Parts | Do::Take(_) | Do::StopTake | Do::Drop(_) | Do::Terms(_) | Do::Key | Do::Free(_) => {}
         Do::Every { id, on } => { a.find(&id)?.every = on; a.save()?; if a.on.contains(&id) { a.apply()?; } }
-        Do::Save { id, name, kind, host, port, user, password, exit, file } => {
+        Do::Guard { id, on } => { a.find(&id)?.guard = on; a.save()?; }
+        Do::Save { id, name, kind, host, port, user, password, exit, file, places } => {
             let mut host = host.trim().to_string();
             if id.is_empty() || id.len() > 12 || !id.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("This profile has no usable number.".into()); }
             if kind == Kind::Ovpn {
@@ -196,12 +211,14 @@ pub fn answer(d: Do) -> Res<serde_json::Value> {
                     None => host = a.profiles.iter().find(|p| p.id == id).ok_or("Choose an OpenVPN file first.")?.host.clone(),
                 }
             }
-            if !matches!(kind, Kind::Tor | Kind::Ovpn) && (host.is_empty() || port == 0 || host.contains(|c: char| c.is_whitespace() || c == '/')) { return Err("The proxy needs an address and a port, for example proxy.example and 1080.".into()); }
+            if kind == Kind::Card && host.is_empty() { return Err("Choose the adapter of your VPN.".into()); }
+            if !matches!(kind, Kind::Tor | Kind::Ovpn | Kind::Card) && (host.is_empty() || port == 0 || host.contains(|c: char| c.is_whitespace() || c == '/')) { return Err("The proxy needs an address and a port, for example proxy.example and 1080.".into()); }
             if !tor::land(&exit) { return Err("The country has two letters, for example DE.".into()); }
             let name = if name.trim().is_empty() { if kind == Kind::Tor { "Tor".into() } else { host.clone() } } else { name.trim().chars().take(60).collect() };
             let old = a.profiles.iter().find(|p| p.id == id).cloned();
+            let places = places.or(old.as_ref().map(|o| o.places.clone())).unwrap_or_default().trim().to_string(); Places::read(&places)?;
             let secret = match password { None => old.as_ref().map_or(String::new(), |o| o.secret.clone()), Some(p) if p.is_empty() => String::new(), Some(p) => hex(&locked_for_me(p.as_bytes(), true).ok_or("Windows could not lock the password.")?) };
-            let p = Profile { id: id.clone(), name, kind, host, port, user, secret, exit, only: old.as_ref().is_none_or(|o| o.only), every: old.as_ref().is_some_and(|o| o.every), apps: old.map_or_else(HashSet::new, |o| o.apps) };
+            let p = Profile { id: id.clone(), name, kind, host, port, user, secret, exit, only: old.as_ref().is_none_or(|o| o.only), every: old.as_ref().is_some_and(|o| o.every), guard: old.as_ref().is_some_and(|o| o.guard), places, apps: old.map_or_else(HashSet::new, |o| o.apps) };
             match a.profiles.iter_mut().find(|p| p.id == id) { Some(o) => *o = p, None => a.profiles.push(p) }
             a.save()?;
             if a.on.contains(&id) { a.tors.remove(&id); a.run(&id, true)?; }

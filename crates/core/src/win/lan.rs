@@ -1,6 +1,6 @@
 //! Other devices in the own network.
 use super::{net::card_of, text};
-use std::{net::Ipv4Addr, ptr::null_mut};
+use std::{net::{Ipv4Addr, Ipv6Addr}, ptr::null_mut};
 use windows_sys::Win32::{NetworkManagement::IpHelper::*, Networking::WinSock::*};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +25,21 @@ pub fn neighbours() -> Vec<Neighbour> {
     out
 }
 
+/// Network cards of every kind, also those of VPN programs: the name Windows shows, what it is, and its address while it is connected.
+pub fn cards() -> Vec<(String, String, Option<Ipv4Addr>)> {
+    let mut n = 32 * 1024u32;
+    for _ in 0..4 {
+        let mut b = vec![0u64; n as usize / 8 + 1]; let first = b.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
+        match unsafe { GetAdaptersAddresses(AF_INET as u32, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, null_mut(), first, &mut n) } {
+            0 => { let (mut out, mut at) = (vec![], first); unsafe { while !at.is_null() { let a = &*at; if a.IfType != IF_TYPE_SOFTWARE_LOOPBACK { let u = a.FirstUnicastAddress; let ip = (a.OperStatus == 1 && !u.is_null()).then(|| { let s = (*u).Address.lpSockaddr as *const SOCKADDR_IN; Ipv4Addr::from((*s).sin_addr.S_un.S_addr.to_ne_bytes()) }).filter(|i| !i.is_link_local() && !i.is_unspecified()); out.push((super::text_at(a.FriendlyName), super::text_at(a.Description), ip)); } at = a.Next; } } return out; }
+            111 => continue, // it became longer, and `n` says how long
+            _ => break,
+        }
+    }
+    vec![]
+}
+pub fn card_ip(name: &str) -> Option<Ipv4Addr> { cards().into_iter().find(|c| c.0 == name)?.2 }
+
 /// Our own addresses on real network cards, with the length of the network part.
 pub fn ours() -> Vec<(Ipv4Addr, u8)> {
     let mut out = vec![];
@@ -35,6 +50,18 @@ pub fn ours() -> Vec<(Ipv4Addr, u8)> {
             let ip = Ipv4Addr::from(r.Address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes());
             if ip.is_private() && card_of(r.InterfaceIndex) { out.push((ip, r.OnLinkPrefixLength)); }
         }
+        FreeMibTable(t.cast());
+    }
+    out
+}
+
+/// Our own addresses of IPv6, and the card each belongs to.
+pub fn ours6() -> Vec<(Ipv6Addr, u32)> {
+    let mut out = vec![];
+    unsafe {
+        let mut t: *mut MIB_UNICASTIPADDRESS_TABLE = null_mut();
+        if GetUnicastIpAddressTable(AF_INET6, &mut t) != 0 || t.is_null() { return out; }
+        for r in std::slice::from_raw_parts((*t).Table.as_ptr(), (*t).NumEntries as usize) { let ip = Ipv6Addr::from(r.Address.Ipv6.sin6_addr.u.Byte); if !ip.is_loopback() && r.DadState == IpDadStatePreferred { out.push((ip, r.InterfaceIndex)); } }
         FreeMibTable(t.cast());
     }
     out

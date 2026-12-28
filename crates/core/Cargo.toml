@@ -10,9 +10,20 @@ publish.workspace = true
 whoisthere-model = { path = "../model" }
 serde.workspace = true
 serde_json.workspace = true
+# Makes what goes to the window and to the disk small.
+flate2 = "1"
 rusqlite = { version = "0.32", features = ["bundled"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 # The encryption that is part of Windows, for HTTPS proxies.
 schannel = "0.1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+# Windows brings encryption itself. Here these do it.
+ring = "0.17"
+aes = "0.8"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1"
+ureq = { version = "2.12", default-features = false, features = ["tls", "gzip", "proxy-from-env"] }

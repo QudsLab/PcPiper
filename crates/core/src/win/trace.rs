@@ -2,10 +2,13 @@
 //! that is sent or received, with the process it belongs to. Nothing is slowed down or changed, and the
 //! content is not in these events. Windows only lets administrators and services listen.
 use super::{net::{own_addresses, plain}, text, wide};
-use std::{collections::{HashMap, HashSet}, net::{IpAddr, Ipv4Addr, Ipv6Addr}, sync::Mutex, time::Instant};
+use std::{collections::{HashMap, HashSet}, net::{IpAddr, Ipv4Addr, Ipv6Addr}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Arc, Mutex}, time::Instant};
 use windows_sys::{core::GUID, Win32::{Foundation::*, System::Diagnostics::Etw::*}};
 
-const SESSION: &str = "WhoIsThere";
+/// Every collector has a stream of its own, with its process in the name. One name for all went wrong: a collector that
+/// ended late stopped the stream of the next one, and from then on nothing was counted.
+const SESSION: &str = "PcPiper ";
+const OLD: &str = "WhoIsThere";
 const NETWORK: GUID = GUID::from_u128(0x7dd42a49_5329_4832_8dfd_43d979153a88); // Microsoft-Windows-Kernel-Network
 const DNS: GUID = GUID::from_u128(0x1c95126e_7eea_49a9_a3fe_a378b03ddb4d); // Microsoft-Windows-DNS-Client
 const MAX_NAMES: usize = 20_000;
@@ -19,6 +22,8 @@ struct State {
     /// Received and sent since the last look.
     flows: HashMap<Flow, (u64, u64)>,
     names: HashMap<IpAddr, String>,
+    /// Who asked for a name that led to this address, and when. The last few of each.
+    asked: HashMap<IpAddr, Vec<(i64, u32, String)>>,
     own: HashSet<IpAddr>,
     asked_own: Option<Instant>,
 }
@@ -27,6 +32,9 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T { f(STATE.lock().unwrap_or_else
 
 /// What came in since the last look.
 pub fn take() -> HashMap<Flow, (u64, u64)> { with(|s| std::mem::take(&mut s.flows)) }
+pub fn asked(ip: &IpAddr) -> Vec<(i64, u32, String)> { with(|s| s.asked.get(ip).cloned().unwrap_or_default()) }
+/// Addresses without a name of their own that this program tries: under this name they are one line, not hundreds.
+pub fn call(ips: impl Iterator<Item = IpAddr>, name: &str) { with(|s| for ip in ips { s.names.entry(ip).or_insert_with(|| name.into()); }); }
 pub fn name_of(ip: &IpAddr) -> Option<String> { with(|s| s.names.get(ip).cloned()) }
 
 struct Packet { pid: u32, size: u32, udp: bool, received: bool, a: (IpAddr, u16), b: (IpAddr, u16) }
@@ -52,10 +60,18 @@ impl State {
         let f = self.flows.entry(key).or_default();
         if p.received { f.0 += p.size as u64 } else { f.1 += p.size as u64 }
     }
-    fn learn(&mut self, name: &str, answer: &str) {
+    fn learn(&mut self, name: &str, answer: &str, pid: u32) {
         if name.is_empty() { return; }
         if self.names.len() > MAX_NAMES { self.names.clear(); }
-        for ip in answer.split(';').filter_map(|a| a.trim().parse::<IpAddr>().ok()) { self.names.insert(plain(ip), name.trim_end_matches('.').to_lowercase()); }
+        if self.asked.len() > MAX_NAMES { self.asked.clear(); }
+        for ip in answer.split(';').filter_map(|a| a.trim().parse::<IpAddr>().ok()) {
+            let name = name.trim_end_matches('.').to_lowercase();
+            let l = self.asked.entry(plain(ip)).or_default();
+            l.retain(|a| (a.1, &a.2) != (pid, &name));
+            if l.len() >= 6 { l.remove(0); }
+            l.push((crate::now(), pid, name.clone()));
+            self.names.insert(plain(ip), name);
+        }
     }
 }
 
@@ -72,7 +88,7 @@ unsafe extern "system" fn heard(e: *mut EVENT_RECORD) {
     if e.UserData.is_null() { return; }
     let (id, data) = (e.EventHeader.EventDescriptor.Id, std::slice::from_raw_parts(e.UserData as *const u8, e.UserDataLength as usize));
     if e.EventHeader.ProviderId.data1 == NETWORK.data1 { if let Some(p) = packet(id, data) { with(|s| s.count(p)); } }
-    else if id == 3008 { if let Some((n, a)) = lookup(data) { with(|s| s.learn(&n, &a)); } }
+    else if id == 3008 { if let Some((n, a)) = lookup(data) { with(|s| s.learn(&n, &a, e.EventHeader.ProcessId)); } }
 }
 
 #[repr(C)]
@@ -93,21 +109,27 @@ fn props() -> Props {
 
 pub enum Refused { NeedsAdmin, Other(String) }
 
-/// The running event stream. Windows keeps it alive after a crash, so `start` first ends an old one.
-pub struct Listener(CONTROLTRACE_HANDLE);
+/// Windows keeps streams alive after a crash: those of processes that are gone are ended.
+fn sweep() {
+    let mut all: Vec<Props> = (0..64).map(|_| props()).collect(); let mut at: Vec<*mut EVENT_TRACE_PROPERTIES> = all.iter_mut().map(|p| (p as *mut Props).cast()).collect(); let mut n = 0;
+    if unsafe { QueryAllTracesW(at.as_mut_ptr(), 64, &mut n) } != 0 { return; }
+    let runs: HashSet<u32> = super::process::list().iter().map(|p| p.pid).collect();
+    for p in all.iter().take(n as usize) { let name = text(&p.name); if is_left(&name, &runs) { end(&name); } }
+}
+fn is_left(name: &str, runs: &HashSet<u32>) -> bool { name == OLD || name.strip_prefix(SESSION).and_then(|p| p.parse().ok()).is_some_and(|p: u32| p == std::process::id() || !runs.contains(&p)) }
+fn end(name: &str) { unsafe { ControlTraceW(std::mem::zeroed(), wide(name).as_ptr(), &mut props().p, EVENT_TRACE_CONTROL_STOP); } }
+
+/// The running event stream, and whether it still runs.
+pub struct Listener { name: String, over: Arc<AtomicBool> }
 impl Listener {
     pub fn start() -> Result<Listener, Refused> {
         let why = |what: &str, code: u32| if code == ERROR_ACCESS_DENIED { Refused::NeedsAdmin } else { Refused::Other(format!("{what}: {}", std::io::Error::from_raw_os_error(code as i32))) };
-        let mut name = wide(SESSION);
+        sweep(); let own = format!("{SESSION}{}", std::process::id()); let mut name = wide(&own);
         unsafe {
             let mut h: CONTROLTRACE_HANDLE = std::mem::zeroed();
-            let mut r = StartTraceW(&mut h, name.as_ptr(), &mut props().p);
-            if r == ERROR_ALREADY_EXISTS {
-                ControlTraceW(std::mem::zeroed(), name.as_ptr(), &mut props().p, EVENT_TRACE_CONTROL_STOP);
-                r = StartTraceW(&mut h, name.as_ptr(), &mut props().p);
-            }
+            let r = StartTraceW(&mut h, name.as_ptr(), &mut props().p);
             if r != 0 { return Err(why("Windows did not start the event stream", r)); }
-            let me = Listener(h); // from here on, leaving early also ends the stream
+            let over = Arc::new(AtomicBool::new(false)); let me = Listener { name: own, over: over.clone() }; // from here on, leaving early also ends the stream
             let r = EnableTraceEx2(h, &NETWORK, EVENT_CONTROL_CODE_ENABLE_PROVIDER, TRACE_LEVEL_INFORMATION as u8, 0x30, 0, 0, std::ptr::null());
             if r != 0 { return Err(why("Windows did not turn on the network events", r)); }
             // Names of servers are a nice extra: without them the addresses are shown.
@@ -119,14 +141,16 @@ impl Listener {
             let open = OpenTraceW(&mut log);
             if open.Value == u64::MAX { return Err(why("Windows did not open the event stream", GetLastError())); }
             let value = open.Value;
-            std::thread::spawn(move || { let h = PROCESSTRACE_HANDLE { Value: value }; ProcessTrace(&h, 1, std::ptr::null(), std::ptr::null()); CloseTrace(h); });
+            std::thread::spawn(move || { let h = PROCESSTRACE_HANDLE { Value: value }; ProcessTrace(&h, 1, std::ptr::null(), std::ptr::null()); CloseTrace(h); over.store(true, Relaxed); });
             Ok(me)
         }
     }
 }
-impl Drop for Listener {
-    fn drop(&mut self) { unsafe { ControlTraceW(self.0, std::ptr::null(), &mut props().p, EVENT_TRACE_CONTROL_STOP); } }
+impl Listener {
+    /// Somebody else stopped it: Windows itself, or another program for measuring.
+    pub fn is_over(&self) -> bool { self.over.load(Relaxed) }
 }
+impl Drop for Listener { fn drop(&mut self) { end(&self.name); } } // by its name: Windows gives its number to the next stream
 
 #[cfg(test)]
 mod tests {
@@ -142,6 +166,11 @@ mod tests {
         s.count(packet(11, &event(7, 900, &there, &me, 443, 5000)).unwrap());
         s.count(packet(11, &event(7, 50, &me, &there, 5000, 443)).unwrap());
         assert_eq!(s.flows, HashMap::from([(Flow { pid: 7, udp: false, ip: "1.2.3.4".parse().unwrap(), port: 443 }, (950, 100))]));
+    }
+    #[test]
+    fn ends_only_what_was_left_behind() {
+        let runs = HashSet::from([7]); let is = |n: &str| is_left(n, &runs);
+        assert!(is("PcPiper 8") && is("WhoIsThere") && !is("PcPiper 7") && !is("PcPiper x") && !is("NetCore"));
     }
     #[test]
     fn six_and_udp() {
@@ -162,7 +191,10 @@ mod tests {
         let e = |status: u32| [z("Example.com"), 1u32.to_le_bytes().into(), 0u64.to_le_bytes().into(), status.to_le_bytes().into(), z("type:  5 a.example.net;::ffff:1.2.3.4;2001:db8::9;")].concat();
         let (n, a) = lookup(&e(0)).unwrap();
         let mut s = state();
-        s.learn(&n, &a);
+        s.learn(&n, &a, 7);
+        s.learn("other.example", &a, 7);
+        s.learn(&n, &a, 7);
+        assert_eq!(s.asked[&"1.2.3.4".parse::<IpAddr>().unwrap()].iter().map(|a| a.2.as_str()).collect::<Vec<_>>(), ["other.example", "example.com"]);
         assert_eq!(s.names[&"1.2.3.4".parse::<IpAddr>().unwrap()], "example.com");
         assert_eq!(s.names.len(), 2);
         assert!(lookup(&e(9003)).is_none() && lookup(&[1, 0]).is_none());

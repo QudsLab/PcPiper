@@ -1,0 +1,50 @@
+//! Why an app talked to an address: who asked for its name, what started the app, and whose address it is.
+use crate::{kit::*, packs::Packs, scene::*, shell::{Answer, Cx, Job}, text::*};
+use serde_json::Value;
+use whoisthere_model::*;
+
+pub struct Because { talk: Talk, why: Option<Why>, bad: String, closer: Option<Value>, asked: Option<(u32, i64)>, owner: Option<Result<Value, String>>, list: Packs }
+fn says(v: &Value, k: &str) -> Option<String> { v[k].as_str().filter(|s| !s.is_empty()).map(String::from) }
+impl Because {
+    pub fn new(talk: Talk) -> Because { Because { talk, why: None, bad: String::new(), closer: None, asked: None, owner: None, list: Packs::default() } }
+    pub fn got(&mut self, what: &str, a: Answer) {
+        match (what, a) { ("why", Answer::Reply(Reply::Why(w))) => self.why = Some(w), ("why", Answer::Bad(e)) => self.bad = e, ("closer", Answer::Json(v)) => self.closer = Some(v), ("owner", Answer::Json(v)) => self.owner = Some(Ok(v)), ("owner", Answer::Bad(e)) => self.owner = Some(Err(e)), ("packets", a) => self.list.got(a), _ => {} }
+    }
+    /// True: it is closed.
+    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) -> bool {
+        let t = ui.t; let k = self.talk.clone(); let (app, ip) = (k.app.clone(), k.ip.clone()); cx.every("why", "why", 3.0, || Job::Ask(Request::Why { app, ip }));
+        let mut p = at.inset(20.0, 16.0); let mut head = p.cut_top(54.0); let x = head.cut_right(36.0); let shut = ui.spot(id("why close", 0), r(x.x + 2.0, x.y, 34.0, 34.0), "Close", 8.0, 0, t.raise).click; ui.sign("close", x.x + 11.0, x.y + 9.0, 16.0, t.soft);
+        cx.icon(ui, &k.path, head.x, head.y + 20.0, 38.0); head.cut_left(52.0); ui.text(r(head.x, head.y - 2.0, head.w, 24.0), &format!("Why did {} connect here?", k.title), 17.0, t.ink, B, AL); ui.text(r(head.x, head.y + 22.0, head.w, 18.0), &if k.remote == k.ip { k.ip.clone() } else { format!("{}  {}", k.remote, k.ip) }, 12.5, t.soft, N, AL);
+        let body = r(p.x - 4.0, p.y, p.w + 18.0, p.h + 8.0);
+        ui.flow(id("why body", &k.ip), body, |ui, q| {
+            let top = q.y; let mut q = r(q.x + 4.0, q.y, p.w, 1e6); let w = self.why.clone().unwrap_or_default();
+            // What is known, in one sentence.
+            if self.why.is_none() && self.bad.is_empty() { ui.loads(r(q.x, q.y, q.w, 200.0), "Looking why"); return 200.0; }
+            let line = if self.why.is_none() { self.bad.clone() } else if let Some(a) = w.asked.iter().max_by_key(|a| a.ts) { if a.title == k.title { format!("{} asked for the name {} {}, and this is the address it got.", k.title, a.name, ago(a.ts as f64, cx.now)) } else { format!("{} asked for the name {} {}, and this is the address it got.", a.title, a.name, ago(a.ts as f64, cx.now)) } } else { "No name was seen for this address. The app knew the address already, or looked the name up by itself with encryption, as browsers do.".into() };
+            let h = ui.para(r(q.x + 14.0, q.y + 12.0, q.w - 28.0, 0.0), &line, 15.0, t.ink); ui.rect(r(q.x, q.y, q.w, h + 24.0), 0, t.hair2, 9.0); q.cut_top(h + 24.0 + 14.0);
+            let c = q.cut_top(48.0); let first = w.first.map_or("Never before".into(), |f| day(f as f64)); for (i, (n, v)) in [("First time", first), ("On", format!("{} day{}", w.days, if w.days == 1 { "" } else { "s" })), ("Received", bytes(w.rx)), ("Sent", bytes(w.tx)), ("Through", if k.port > 0 { port(k.port, k.udp) } else { "Unknown".into() })].into_iter().enumerate() { let c = c.col(i, 5, 10.0); ui.word(r(c.x, c.y, c.w, 18.0), n, 12.0, t.soft); ui.word(r(c.x, c.y + 19.0, c.w, 20.0), &v, 13.5, t.ink); }
+            if !w.asked.is_empty() { let c = q.cut_top(28.0); ui.title(c, "Names that led here", ""); for a in w.asked.iter().take(8) { let c = q.cut_top(28.0); ui.line(c.x, c.y, c.w); ui.text(r(c.x, c.y, 120.0, c.h), &day(a.ts as f64), 12.0, t.soft, N, AL); ui.word(r(c.x + 126.0, c.y, c.w - 290.0, c.h), &a.name, 13.0, t.ink); ui.text(r(c.right() - 158.0, c.y, 158.0, c.h), &a.title, 12.5, t.soft, W, AR); } q.cut_top(14.0); }
+            // Where it stands, and whose it is.
+            let c = q.cut_top(28.0); ui.title(c, "Whose address is it", ""); let c = q.cut_top(26.0); ui.place(&k.country, c.x, c.mid(), 24.0); ui.word(r(c.x + 34.0, c.y, c.w - 34.0, c.h), name_of(&k.country), 14.0, t.ink);
+            if k.country.len() == 2 {
+                let h = ui.para(r(q.x, q.y + 2.0, q.w, 0.0), "The country is where the computer with this address stands. Large services rent computers all over the world and answer from one that is near or free, so it says little about who you talk to.", 13.0, t.soft); q.cut_top(h + 10.0);
+                match &self.owner {
+                    Some(Ok(v)) => { let who = says(v, "who").or(says(v, "name")).unwrap_or("Not told".into()); let range = says(v, "from").zip(says(v, "to")).map_or(String::new(), |(a, b)| format!("{a} – {b}")); let c = q.cut_top(46.0); ui.word(r(c.x, c.y, c.w, 22.0), &format!("Registered to {who}{}", says(v, "country").map_or(String::new(), |c| format!(", {}", name_of(&c.to_uppercase())))), 14.0, t.ink); ui.text(r(c.x, c.y + 22.0, c.w, 18.0), &format!("{}  {range}", says(v, "name").unwrap_or_default()), 12.0, t.soft, N, AL); q.cut_top(8.0); }
+                    o => { let c = q.cut_top(44.0); let words = "Ask who owns it"; let wide = Ui::press_width(words, ""); if ui.press(id("owner", 0), r(c.x, c.y + 4.0, wide, 32.0), words, "", How::Plain) { cx.job("why", "owner", Job::Owner(k.ip.clone())); } ui.word(r(c.x + wide + 12.0, c.y + 4.0, c.w - wide - 12.0, 32.0), &match o { Some(Err(e)) => e.clone(), _ => "Sends only this address to the public register, rdap.org.".into() }, 12.5, t.soft); }
+                }
+            }
+            // What runs, and what started it.
+            if let Some(s) = cx.shot.clone() {
+                let pid = s.conns.iter().find(|c| c.app == k.app && c.remote == k.ip).map(|c| c.pid).or(w.asked.iter().find(|a| s.procs.iter().any(|p| p.pid == a.pid && p.app == k.app)).map(|a| a.pid)); let me = pid.and_then(|p| s.procs.iter().find(|q| q.pid == p)).or(s.procs.iter().filter(|p| p.app == k.app).min_by_key(|p| p.created));
+                if let Some(me) = me {
+                    let key = (me.pid, me.created); if self.asked != Some(key) { self.asked = Some(key); self.closer = None; cx.job("why", "closer", Job::Closer(key.0, key.1)); } let c = q.cut_top(28.0); ui.title(c, "What started it", ""); let mut chain = vec![me]; while let Some(p) = chain.last().and_then(|c| s.procs.iter().find(|p| p.pid == c.parent && p.created <= c.created && p.pid != c.pid)) { chain.push(p); if chain.len() > 6 { break; } }
+                    for (i, c1) in chain.iter().rev().enumerate() { let c = q.cut_top(26.0); let x = c.x + i as f32 * 18.0; if i > 0 { ui.sign("right", x - 14.0, c.mid() - 5.0, 10.0, t.faint); } cx.icon(ui, &c1.path, x, c.mid(), 18.0); ui.word(r(x + 26.0, c.y, c.right() - x - 26.0, c.h), &format!("{}, ID {}", c1.name, c1.pid), 13.0, if c1.pid == me.pid { t.ink } else { t.soft }); }
+                    if let Some(l) = self.closer.as_ref().and_then(|c| says(c, "command")) { let h = ui.para(r(q.x, q.y + 6.0, q.w, 0.0), &l.chars().take(500).collect::<String>(), 12.5, t.soft); q.cut_top(h + 12.0); } q.cut_top(12.0);
+                }
+            }
+            if !w.others.is_empty() { let h = ui.para(r(q.x, q.y, q.w, 0.0), &format!("Also talked to it: {}.", w.others.join(", ")), 13.5, t.body); q.cut_top(h + 16.0); }
+            let c = q.cut_top(30.0); ui.title(c, "Its packets, as they come", ""); let c = q.cut_top(330.0); self.list.draw(ui, cx, "why", c, (k.app.clone(), k.ip.clone())); q.cut_top(10.0); q.y - top
+        });
+        shut
+    }
+}

@@ -1,5 +1,5 @@
 //! Looks at the computer twice a second, at its processes once, turns counters into rates, and hands them to the history.
-use crate::{geo, model::*, moment, now, ovpn, store::*, vpn, win::{lan, net, perf, process, sensors, trace, wall::{self, Wall}}, Res};
+use crate::{geo, model::*, moment, near, now, ovpn, record, store::*, vpn, win::{lan, net, wifi, perf, process, sensors, sniff::Sniff, trace, wall::{self, Wall}}, relay::{chosen, family}, Res};
 use std::{collections::{HashMap, HashSet, VecDeque}, net::IpAddr, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicI64, Ordering::Relaxed}, Arc, Mutex, MutexGuard, Weak}, thread::JoinHandle, time::{Duration, Instant}};
 
 const LIVE_SECS: i64 = 600;
@@ -27,7 +27,13 @@ struct Live { /** Up to here the network log is in the database. */ written: i64
 struct Gate { wall: Result<Wall, String>, errors: HashMap<String, String>, said: HashMap<String, i64> }
 #[derive(Default)]
 struct Vpn { tunnel: Option<(String, vpn::Tunnel)>, error: String }
-struct Shared { live: Mutex<Live>, store: Mutex<Store>, gate: Mutex<Gate>, vpn: Mutex<Vpn>, ovpn: Mutex<HashMap<String, ovpn::Ovpn>>, /** The process with the relay, when it last told, and what it moved. */ relay: Mutex<Option<(u32, Instant, Vec<Carried>)>>, looking: AtomicBool, dir: PathBuf, stop: AtomicBool, asked: AtomicI64 }
+struct Shared { live: Mutex<Live>, store: Mutex<Store>, gate: Mutex<Gate>, vpn: Mutex<Vpn>, ovpn: Mutex<HashMap<String, ovpn::Ovpn>>, /** The process with the relay, when it last told, and what it moved. */ relay: Mutex<Option<(u32, Instant, Vec<Carried>, Vec<Guard>)>>, /** The packets, and when somebody last wanted them. */ sniff: Mutex<Option<(Sniff, Instant)>>, record: Mutex<Rec>, who: record::Who, looking: AtomicBool, near: Mutex<Near>, dir: PathBuf, stop: AtomicBool, asked: AtomicI64 }
+/// The router and the Wi-Fi network, and what is wrong with them.
+#[derive(Default)]
+struct Near { router: near::Router, wifi: String, error: String }
+/// Whether packets are written down. `next`: when it is tried and tidied again.
+#[derive(Default)]
+struct Rec { state: Recording, next: Option<Instant> }
 pub struct Engine { shared: Arc<Shared>, thread: Mutex<Option<JoinHandle<()>>> }
 
 impl Gate {
@@ -35,13 +41,54 @@ impl Gate {
         let wall = Wall::open().map_err(|e| match e { wall::Refused::NeedsAdmin => "Windows only lets an administrator block apps.".into(), wall::Refused::Other(e) => e });
         let mut g = Gate { wall, errors: HashMap::new(), said: HashMap::new() };
         for a in store.blocked().unwrap_or_default() { g.block(&a.app, &a.path); }
+        if yes(store, LASTS) { g.last(store); }
         if store.setting("pause").ok().flatten().as_deref() == Some("true") { if let Ok(w) = &mut g.wall { let _ = w.block_all(true); } }
         g
     }
+    /// What is blocked now also stays blocked without this program.
+    fn last(&mut self, store: &Store) { let l: Vec<String> = store.blocked().unwrap_or_default().into_iter().map(|a| a.path).collect(); if let Ok(w) = &mut self.wall { if let Err(e) = w.last(&l) { eprintln!("The lasting rules were not written: {e:?}"); } } }
     fn block(&mut self, app: &str, path: &str) {
         let Ok(w) = &mut self.wall else { return };
         self.errors.remove(app);
         if let Err(e) = w.block(app, path) { self.errors.insert(app.into(), match e { wall::Refused::NeedsAdmin => "Windows refused.".into(), wall::Refused::Other(e) => e }); }
+    }
+}
+/// Writes packets down when the person wants that, and removes the old ones once an hour, also when it is off.
+fn taping(s: &Shared) {
+    let dir = s.dir.join("packets"); let mut r = lock(&s.record);
+    if r.state.on {
+        { let l = lock(&s.live); let mut w = lock(&s.who); w.clear(); w.extend(l.now.procs.iter().map(|p| (p.pid, [p.app.clone(), p.title.clone(), p.path.clone()]))); }
+        let mut g = lock(&s.sniff);
+        if let Some((n, _)) = &*g { let mut t = lock(&n.tape); if let Some(t) = &mut t.0 { t.rest(); if r.next.is_some() { return; } } else if !t.1.is_empty() { r.state.error = std::mem::take(&mut t.1); r.next = Some(Instant::now() + Duration::from_secs(60)); } }
+        if r.next.is_some_and(|n| n > Instant::now()) { return; }
+        if g.is_none() { match Sniff::start() { Ok(n) => *g = Some((n, Instant::now())), Err(e) => r.state.error = e.to_string() } }
+        if let Some((n, _)) = &*g { let mut t = lock(&n.tape); match &mut t.0 { Some(t) => t.keep(r.state.minutes), None => match record::Recorder::new(dir, r.state.minutes, s.who.clone()) { Ok(x) => { t.0 = Some(x); r.state.error.clear(); } Err(e) => r.state.error = e.to_string() } } }
+        r.next = Some(Instant::now() + Duration::from_secs(30));
+    } else if r.next.is_none_or(|n| n <= Instant::now()) { record::tidy(&dir, r.state.minutes.max(record::LONGEST_MINUTES), now()); r.next = Some(Instant::now() + Duration::from_secs(3600)); }
+}
+const LASTS: &str = "wall.lasts";
+const PROFILES: &str = "wall.profiles";
+const WIFI: &str = "net.wifi";
+const WIFI_KNOWN: &str = "net.wifi.known";
+fn yes(s: &Store, key: &str) -> bool { s.setting(key).ok().flatten().as_deref() == Some("true") }
+/// A set of blocked apps with a name.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
+struct Profile { name: String, apps: Vec<String>, ask: bool }
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
+struct Profiles { now: usize, all: Vec<Profile> }
+impl Profiles {
+    fn of(s: &Store) -> Profiles { s.setting(PROFILES).ok().flatten().and_then(|t| serde_json::from_str::<Profiles>(&t).ok()).filter(|p| p.now < p.all.len()).unwrap_or(Profiles { now: 0, all: vec![Profile { name: "Everyday".into(), ..Default::default() }] }) }
+    /// Changes the list. Gives back the set that counts from now on, when it is another one. `apps` and `ask` are how it is now.
+    fn turn(&mut self, what: &str, name: &str, apps: Vec<String>, ask: bool) -> Result<Option<Profile>, String> {
+        let name: String = name.trim().chars().take(16).collect(); let at = self.all.iter().position(|p| p.name.to_lowercase() == name.to_lowercase()); (self.all[self.now].apps, self.all[self.now].ask) = (apps, ask);
+        match (what, at) {
+            ("new", _) if name.is_empty() => Err("Give the profile a name.".into()), ("new", Some(_)) => Err("There is a profile with this name already.".into()), ("new", None) if self.all.len() >= 5 => Err("There are five profiles already.".into()),
+            ("new", None) => { let p = Profile { name, ..self.all[self.now].clone() }; self.all.push(p); self.now = self.all.len() - 1; Ok(None) }
+            ("use", Some(i)) => { let other = i != self.now; self.now = i; Ok(other.then(|| self.all[i].clone())) }
+            ("drop", Some(_)) if self.all.len() < 2 => Err("The last profile stays.".into()),
+            ("drop", Some(i)) => { let own = i == self.now; self.all.remove(i); if own { self.now = 0; } else if i < self.now { self.now -= 1; } Ok(own.then(|| self.all[0].clone())) }
+            _ => Err("This profile is gone.".into()),
+        }
     }
 }
 fn say(e: wall::Refused) -> String { match e { wall::Refused::NeedsAdmin => "Windows only lets an administrator do this.".into(), wall::Refused::Other(e) => e } }
@@ -51,7 +98,9 @@ impl Engine {
     pub fn start(dir: &Path) -> Res<Engine> {
         std::fs::create_dir_all(dir)?;
         let store = Store::open(&dir.join("whoisthere.db"))?;
-        let shared = Arc::new(Shared { live: Mutex::default(), gate: Mutex::new(Gate::open(&store)), store: Mutex::new(store), vpn: Mutex::default(), ovpn: Mutex::default(), relay: Mutex::default(), looking: AtomicBool::new(false), dir: dir.into(), stop: AtomicBool::new(false), asked: AtomicI64::new(now()) });
+        let was: Option<(bool, u32)> = store.setting("record").ok().flatten().and_then(|s| serde_json::from_str(&s).ok());
+        let rec = Rec { state: was.map_or(Recording { minutes: 30, ..Default::default() }, |(on, minutes)| Recording { on, minutes, ..Default::default() }), next: None };
+        let shared = Arc::new(Shared { live: Mutex::default(), gate: Mutex::new(Gate::open(&store)), store: Mutex::new(store), vpn: Mutex::default(), ovpn: Mutex::default(), relay: Mutex::default(), sniff: Mutex::default(), record: Mutex::new(rec), who: Default::default(), looking: AtomicBool::new(false), near: Mutex::default(), dir: dir.into(), stop: AtomicBool::new(false), asked: AtomicI64::new(now()) });
         let s = Arc::downgrade(&shared);
         std::thread::Builder::new().name("devices".into()).spawn(move || watch_devices(s))?;
         let s = shared.clone();
@@ -84,6 +133,8 @@ impl Engine {
             Request::Events { limit } => done(store().events(limit).map(Reply::Events)),
             Request::Waves { secs, lines, app } => if secs <= LIVE_SECS { Reply::Waves(self.recent_waves(secs.max(WAVE), lines, app.as_deref())) } else { done(store().waves(now(), secs.min(366 * 86400), lines, app.as_deref()).map(Reply::Waves)) },
             Request::Wall => done(self.wall().map(Reply::Wall)),
+            Request::Programs => done(store().programs().map(|l| Reply::Programs(l.into_iter().filter(|a| Path::new(&a.path).is_file()).collect()))),
+            Request::Remember { path } => done(self.remember(&path, true).map(|a| Reply::Programs(vec![a]))),
             Request::Block { app, on } => done(self.block(&app, on).map(|_| Reply::Done)),
             Request::Pause { on } => done((|| { lock(&self.shared.gate).wall.as_mut().map_err(|e| e.clone())?.block_all(on).map_err(say)?; store().set("pause", if on { "true" } else { "false" }) })().map(|_| Reply::Done)),
             Request::AskFirst { on } => done((|| { if on { lock(&self.shared.gate).wall.as_ref().map_err(|e| e.clone())?; } store().set("ask", if on { "true" } else { "false" }) })().map(|_| Reply::Done)),
@@ -92,6 +143,10 @@ impl Engine {
                 if !self.shared.looking.swap(true, Relaxed) { let s = Arc::downgrade(&self.shared); std::thread::spawn(move || { lan::ask_all(); note_devices(&s, &mut HashMap::new()); if let Some(s) = s.upgrade() { s.looking.store(false, Relaxed); } }); }
                 Reply::Done
             }
+            Request::Trust => { let mut n = lock(&self.shared.near); n.router.trust(); n.wifi.clear(); Reply::Done }
+            Request::WatchWifi { on } => done((|| { store().set(WIFI, if on { "true" } else { "false" })?; let mut n = lock(&self.shared.near); n.wifi.clear(); n.error.clear(); Ok(Reply::Done) })()),
+            Request::Lasting { on } => done((|| { let s = store(); let l: Vec<String> = if on { s.blocked()?.into_iter().map(|a| a.path).collect() } else { vec![] }; lock(&self.shared.gate).wall.as_mut().map_err(|e| e.clone())?.last(&l).map_err(say)?; s.set(LASTS, if on { "true" } else { "false" })?; Ok(Reply::Done) })()),
+            Request::Profile { name, what } => done(self.profile(&what, &name).map(|_| Reply::Done)),
             Request::Vpn => done(self.vpn().map(Reply::Vpn)),
             Request::VpnProfile { id, name, text } => done(self.vpn_profile(&id, &name, &text).map(|_| Reply::Done)),
             Request::VpnApps { id, only, apps } => done(self.vpn_apps(&id, only, &apps).map(|_| Reply::Done)),
@@ -104,9 +159,46 @@ impl Engine {
                 if !text.is_empty() { all.insert(id.clone(), ovpn::Ovpn::start(&self.shared.dir, &id, &text, &user, &password)?); }
                 Ok(Reply::Done)
             })()),
-            Request::Carried { by, list } => { let mut r = lock(&self.shared.relay); let mut all = r.take().filter(|r| r.0 == by).map(|r| r.2).unwrap_or_default(); all.extend(list); all.truncate(10_000); *r = Some((by, Instant::now(), all)); Reply::Done }
+            Request::Carried { by, list, guard } => { let mut r = lock(&self.shared.relay); let mut all = r.take().filter(|r| r.0 == by).map(|r| r.2).unwrap_or_default(); all.extend(list); all.truncate(10_000); *r = Some((by, Instant::now(), all, guard)); Reply::Done }
+            Request::Parts { from, to } => done(store().parts(from, to).map(Reply::Parts)),
+            Request::Times { from, to } => done(store().times(from, to).map(Reply::Times)),
+            Request::Why { app, ip } => done((|| {
+                let mut w = store().met(&app, &ip)?;
+                if let Ok(ip) = ip.parse::<IpAddr>() {
+                    let l = lock(&self.shared.live);
+                    w.asked = trace::asked(&ip).into_iter().rev().map(|(ts, pid, name)| Asked { ts, pid, title: l.now.procs.iter().find(|p| p.pid == pid).map_or(String::new(), |p| p.title.clone()), name }).collect();
+                }
+                Ok(Reply::Why(w))
+            })()),
+            Request::Packets { on, after, app, ip } => {
+                let mut s = lock(&self.shared.sniff);
+                if !on { *s = None; return Reply::Packets(Packets::default()); }
+                if s.is_none() { match Sniff::start() { Ok(n) => *s = Some((n, Instant::now())), Err(e) => return Reply::Packets(Packets { error: e.to_string(), ..Default::default() }) } }
+                let s = s.as_mut().unwrap();
+                s.1 = Instant::now();
+                let l = lock(&self.shared.live);
+                let who: HashMap<u32, &Proc> = l.now.procs.iter().map(|p| (p.pid, p)).collect();
+                let mut list = s.0.since(after, 400, |p| ip.as_ref().is_none_or(|i| *i == p.ip) && app.as_ref().is_none_or(|a| who.get(&p.pid).is_some_and(|w| w.app == *a)));
+                for p in &mut list { if let Some(w) = who.get(&p.pid) { (p.app, p.title) = (w.app.clone(), w.title.clone()); } }
+                Reply::Packets(Packets { on: true, error: String::new(), list })
+            }
+            Request::Record { on, minutes, clear } => {
+                let mut r = lock(&self.shared.record);
+                if let Some(m) = minutes { r.state.minutes = m.clamp(5, record::LONGEST_MINUTES); }
+                if let Some(on) = on { r.state.on = on; r.state.error.clear(); }
+                if on.is_some() || minutes.is_some() { let _ = store().set("record", &serde_json::to_string(&(r.state.on, r.state.minutes)).unwrap_or_default()); r.next = None; }
+                if on == Some(false) || clear { if let Some((s, _)) = &*lock(&self.shared.sniff) { lock(&s.tape).0 = None; } r.next = None; }
+                if clear { record::clear(&self.shared.dir.join("packets")); }
+                let state = r.state.clone(); drop(r);
+                if let Some((s, _)) = &*lock(&self.shared.sniff) { if let Some(t) = &mut lock(&s.tape).0 { t.flush(); } }
+                taping(&self.shared);
+                let r = lock(&self.shared.record);
+                Reply::Record(if state.on { r.state.clone() } else { state })
+            }
+            Request::Health => Reply::Health(crate::win::sensors::health()),
+            Request::Tries { ips } => { trace::call(ips.iter().take(2000).filter_map(|i| i.parse().ok()), "Free servers"); Reply::Done }
             Request::Setting { key } if key.starts_with(OWN) => Reply::Error("this setting is not for you".into()),
-            Request::Set { key, .. } if key.starts_with(OWN) || ["pause", "ask", "born"].contains(&key.as_str()) => Reply::Error("this setting is not for you".into()),
+            Request::Set { key, .. } if key.starts_with(OWN) || ["pause", "ask", "born", "record", LASTS, PROFILES, WIFI, WIFI_KNOWN].contains(&key.as_str()) => Reply::Error("this setting is not for you".into()),
             Request::Setting { key } => done(store().setting(&key).map(Reply::Setting)),
             Request::Set { key, value } => done(store().set(&key, &value).map(|_| Reply::Done)),
         }
@@ -148,23 +240,40 @@ impl Engine {
         let (mut apps, paused, ask) = { let s = lock(&self.shared.store); (s.blocked()?, s.setting("pause")?.as_deref() == Some("true"), s.setting("ask")?.as_deref() == Some("true")) };
         let g = lock(&self.shared.gate);
         for a in &mut apps { a.error = g.errors.get(&a.app).cloned().unwrap_or_default(); }
-        Ok(WallState { ready: g.wall.is_ok(), why: g.wall.as_ref().err().cloned().unwrap_or_default(), ask, paused, apps })
+        let (lasts, p) = { let s = lock(&self.shared.store); (yes(&s, LASTS), Profiles::of(&s)) };
+        Ok(WallState { lasts, profile: p.all[p.now].name.clone(), profiles: p.all.into_iter().map(|p| p.name).collect(), ready: g.wall.is_ok(), why: g.wall.as_ref().err().cloned().unwrap_or_default(), ask, paused, apps })
+    }
+    fn remember(&self, path: &str, by_hand: bool) -> Res<Named> {
+        let path = program_file(path)?; let n = process::named(&path);
+        let title = if n.title.is_empty() { Path::new(&path).file_stem().map_or(String::new(), |s| s.to_string_lossy().into_owned()) } else { n.title };
+        let a = Named { app: path.to_lowercase(), title, path };
+        lock(&self.shared.store).add_app(&a, by_hand)?; Ok(a)
     }
     fn block(&self, app: &str, on: bool) -> Res<()> {
-        let path = lock(&self.shared.store).about(app).map_err(|_| "This app is not known yet. Try again in a moment.")?.path;
+        // One that never ran is remembered now: its name is the path of its program.
+        let known = lock(&self.shared.store).about(app).ok(); let (app, path) = match known { Some(a) => (a.app, a.path), None => { let a = self.remember(app, false)?; (a.app, a.path) } }; let app = app.as_str();
         if app.starts_with("svc:") || path.is_empty() { return Err("This is a part of Windows and shares its program with others, so it can not be blocked alone.".into()); }
         let mut g = lock(&self.shared.gate);
         if on { g.wall.as_mut().map_err(|e| e.clone())?.block(app, &path).map_err(say)?; } else if let Ok(w) = &mut g.wall { w.free(app); }
         g.errors.remove(app);
         drop(g);
-        lock(&self.shared.store).block(app, on)
+        let s = lock(&self.shared.store); s.block(app, on)?; if yes(&s, LASTS) { lock(&self.shared.gate).last(&s); } Ok(())
+    }
+    fn profile(&self, what: &str, name: &str) -> Res<()> {
+        lock(&self.shared.gate).wall.as_ref().map_err(|e| e.clone())?;
+        let (mut p, had, ask) = { let s = lock(&self.shared.store); (Profiles::of(&s), s.blocked()?.into_iter().map(|a| a.app).collect::<Vec<_>>(), yes(&s, "ask")) };
+        let to = p.turn(what, name, had.clone(), ask)?; lock(&self.shared.store).set(PROFILES, &serde_json::to_string(&p)?)?; let Some(to) = to else { return Ok(()) };
+        // First what gets closed, then what gets open. One that does not work does not hold up the others.
+        let mut bad = None; for a in to.apps.iter().filter(|a| !had.contains(a)) { bad = self.block(a, true).err().or(bad); } for a in had.iter().filter(|a| !to.apps.contains(a)) { bad = self.block(a, false).err().or(bad); }
+        lock(&self.shared.store).set("ask", if to.ask { "true" } else { "false" })?; bad.map_or(Ok(()), Err)
     }
 
     fn devices(&self) -> Res<Devices> {
         let (mut all, born) = { let s = lock(&self.shared.store); (s.devices()?, s.born()?) };
         let router = lan::router().map(|r| r.to_string());
         for d in &mut all { d.router = Some(&d.ip) == router.as_ref() && d.last > now() - 86400; d.new = d.first > born + LEARN_SECS && d.first > now() - 86400; }
-        Ok(Devices { looking: self.shared.looking.load(Relaxed), me: lan::ours().iter().map(|o| o.0.to_string()).collect(), all })
+        let wifi = yes(&lock(&self.shared.store), WIFI); let n = lock(&self.shared.near);
+        Ok(Devices { warns: [&n.router.bad, &n.wifi].into_iter().filter(|w| !w.is_empty()).cloned().collect(), wifi, wifi_error: n.error.clone(), looking: self.shared.looking.load(Relaxed), me: lan::ours().iter().map(|o| o.0.to_string()).collect(), all })
     }
 
     /// The profiles, by number and name. The very first version had one without a number.
@@ -248,6 +357,8 @@ impl Engine {
         out
     }
     /// Writes down what is not yet in the history and ends the measuring.
+    /// The window has closed: the tunnels it started end with it.
+    pub fn alone(&self) { lock(&self.shared.vpn).tunnel = None; lock(&self.shared.ovpn).clear(); }
     pub fn stop(&self) {
         self.shared.stop.store(true, Relaxed);
         if let Some(t) = lock(&self.thread).take() { let _ = t.join(); }
@@ -275,11 +386,32 @@ fn note_devices(s: &Weak<Shared>, asked: &mut HashMap<String, Instant>) -> Optio
     Some(())
 }
 fn watch_devices(s: Weak<Shared>) {
-    let (mut asked, mut next) = (HashMap::new(), Instant::now());
+    let (mut asked, mut next, mut look, mut air) = (HashMap::new(), Instant::now(), Instant::now(), Instant::now());
     while s.upgrade().is_some_and(|s| !s.stop.load(Relaxed)) {
         if Instant::now() >= next { note_devices(&s, &mut asked); next = Instant::now() + Duration::from_secs(30); }
+        if Instant::now() >= look { look = Instant::now() + Duration::from_secs(5); if watch_router(&s).is_none() { return; } }
+        if Instant::now() >= air { air = Instant::now() + Duration::from_secs(30); if watch_wifi(&s).is_none() { return; } }
         std::thread::sleep(Duration::from_millis(250));
     }
+}
+/// Such an event belongs to no app.
+fn network() -> AppId { AppId { key: "svc:network".into(), title: "Your network".into(), ..Default::default() } }
+fn watch_router(s: &Weak<Shared>) -> Option<()> {
+    let ours: Vec<_> = lan::ours().into_iter().map(|o| o.0).collect(); let (router, all) = (lan::router(), lan::neighbours()); let s = s.upgrade()?;
+    let new = lock(&s.near).router.step(&ours, router, &all, Instant::now()); if let Some(w) = new { let _ = lock(&s.store).event(now(), &EventKind::Router, &network(), &w); } Some(())
+}
+/// Only when it was switched on, because Windows may ask the person about it.
+fn watch_wifi(s: &Weak<Shared>) -> Option<()> {
+    if !yes(&lock(&s.upgrade()?.store), WIFI) { return Some(()); }
+    let r = wifi::air(); let s = s.upgrade()?; let (own, near) = match r { Ok(r) => { lock(&s.near).error.clear(); r } Err(e) => { lock(&s.near).error = e; return Some(()); } }; let Some(own) = own else { return Some(()) };
+    let mut db = lock(&s.store); let mut known = db.setting(WIFI_KNOWN).ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(); let (warn, learned) = near::twin(&own, &near, &mut known); if learned { let _ = db.set(WIFI_KNOWN, &serde_json::to_string(&known).unwrap_or_default()); }
+    if let Some(w) = warn { let mut n = lock(&s.near); if n.wifi != w { n.wifi = w.clone(); drop(n); let _ = db.event(now(), &EventKind::Wifi, &network(), &w); } } Some(())
+}
+#[test]
+fn changes_the_profile() {
+    let mut p = Profiles { now: 0, all: vec![Profile { name: "Everyday".into(), ..Default::default() }] }; let l = |a: &[&str]| a.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+    assert_eq!(p.turn("new", "Cafe", l(&["a"]), false), Ok(None)); assert!(p.turn("new", "cafe", l(&["a", "b"]), true).is_err() && p.turn("new", "  ", l(&["a", "b"]), true).is_err()); let t = p.turn("use", "Everyday", l(&["a", "b"]), true).unwrap().unwrap(); assert_eq!((t.apps, t.ask), (l(&["a"]), false));
+    assert_eq!(p.turn("use", "everyday", l(&["a"]), false), Ok(None)); assert_eq!(p.turn("use", "Cafe", l(&[]), false).unwrap().unwrap().apps, l(&["a", "b"])); assert_eq!(p.turn("drop", "Cafe", l(&["a"]), true).unwrap().unwrap().apps, l(&[])); assert!(p.turn("drop", "Everyday", l(&[]), false).is_err() && p.turn("use", "x", l(&[]), false).is_err());
 }
 
 struct Before { created: i64, cpu: i64, read: u64, write: u64 }
@@ -296,7 +428,7 @@ struct Watch {
     sensors: sensors::Sensors,
     /// The process with the relay, and what it moved since the last look.
     relay: Option<(u32, Vec<Carried>)>,
-    _listener: Option<trace::Listener>,
+    listener: Option<trace::Listener>, heard: Instant,
     traffic: Traffic,
     before: HashMap<u32, Before>,
     at: Instant,
@@ -315,6 +447,8 @@ struct Watch {
     /// Those of the last look only.
     fresh: Lines,
     known: HashMap<String, Known>,
+    /// Seconds in front and only running, not written down yet.
+    times: HashMap<String, (f64, f64)>, /** Of this minute: how many looks, the parts added up, the cores. */ parts: (f64, HashMap<String, [f64; 3]>, Vec<f64>),
     /// A new file knows no app yet. What is there in the first minutes is not news.
     quiet_until: i64,
     news: Vec<(EventKind, AppId, String)>,
@@ -323,13 +457,32 @@ struct Watch {
     cleaned: i64,
 }
 
+fn listen() -> (Option<trace::Listener>, Traffic) { match trace::Listener::start() { Ok(l) => (Some(l), Traffic::On), Err(trace::Refused::NeedsAdmin) => (None, Traffic::NeedsAdmin), Err(trace::Refused::Other(e)) => (None, Traffic::Failed(e)) } }
+/// The file of a program on this computer, written as Windows itself does when it runs.
+#[cfg(unix)]
+fn program_file(path: &str) -> Res<String> {
+    use std::os::unix::fs::PermissionsExt; let real = std::fs::canonicalize(path).map_err(|_| "The program is not there any more.")?;
+    if !path.starts_with('/') || !real.metadata().is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0) { return Err("This is not a program on this computer.".into()); } Ok(real.to_string_lossy().into())
+}
+#[cfg(windows)]
+fn program_file(path: &str) -> Res<String> {
+    let real = std::fs::canonicalize(path).map_err(|_| "The program is not there any more.")?;
+    let p = real.to_string_lossy(); let p = p.strip_prefix(r"\\?\").unwrap_or(&p);
+    if p.get(1..3) != Some(":\\") || !real.is_file() || !real.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) { return Err("This is not a program on this computer. Choose a file that ends with .exe".into()); }
+    Ok(p.into())
+}
 impl Watch {
+    /// Without the stream every app would seem to send nothing, so it is started again.
+    fn hear(&mut self) {
+        let lost = self.listener.as_ref().map_or(matches!(self.traffic, Traffic::Failed(_)), |l| l.is_over());
+        if lost && self.heard.elapsed().as_secs() >= 5 { self.heard = Instant::now(); self.listener = None; (self.listener, self.traffic) = listen(); }
+    }
     fn new(known: HashMap<String, Known>, quiet_until: i64) -> Watch {
-        let (listener, traffic) = match trace::Listener::start() { Ok(l) => (Some(l), Traffic::On), Err(trace::Refused::NeedsAdmin) => (None, Traffic::NeedsAdmin), Err(trace::Refused::Other(e)) => (None, Traffic::Failed(e)) };
+        let (listener, traffic) = listen();
         Watch {
-            counters: perf::Counters::new(), pulse: perf::Pulse::new(), beats: vec![], each: vec![], names: HashMap::new(), sensors: sensors::Sensors::start(), relay: None, _listener: listener, traffic, before: HashMap::new(), at: Instant::now(), whose: HashMap::new(), last_whose: HashMap::new(), 
+            counters: perf::Counters::new(), pulse: perf::Pulse::new(), beats: vec![], each: vec![], names: HashMap::new(), sensors: sensors::Sensors::start(), relay: None, listener, heard: Instant::now(), traffic, before: HashMap::new(), at: Instant::now(), whose: HashMap::new(), last_whose: HashMap::new(), 
             services: process::services(), asked_services: Instant::now(), volumes: vec![], asked_volumes: None, talks: HashMap::new(), seen: HashSet::new(), windows: [(FINE, Window::default()), (COARSE, Window::default())],
-            lines: Lines::new(), fresh: Lines::new(), quiet_until, known, news: vec![], who: HashMap::new(), wrote_lines: now(), cleaned: 0,
+            lines: Lines::new(), fresh: Lines::new(), quiet_until, known, times: HashMap::new(), parts: Default::default(), news: vec![], who: HashMap::new(), wrote_lines: now(), cleaned: 0,
         }
     }
 
@@ -351,9 +504,13 @@ impl Watch {
             }
             if Instant::now() >= next {
                 next = Instant::now() + Duration::from_secs(1);
-                self.relay = { let mut r = lock(&s.relay); if r.as_ref().is_some_and(|r| r.1.elapsed().as_secs() > 5) { *r = None; } r.as_mut().map(|r| (r.0, std::mem::take(&mut r.2))) };
+                { let mut p = lock(&s.sniff); if p.as_ref().is_some_and(|p| p.1.elapsed().as_secs() > 6 && lock(&p.0.tape).0.is_none()) { *p = None; } }
+                taping(s); self.hear();
+                let mut guards = vec![];
+                self.relay = { let mut r = lock(&s.relay); if r.as_ref().is_some_and(|r| r.1.elapsed().as_secs() > 5) { *r = None; } if let Some(r) = r.as_ref() { guards = r.3.clone(); } r.as_mut().map(|r| (r.0, std::mem::take(&mut r.2))) };
                 if let Some((snap, secs)) = self.look() {
                     self.stopped(s);
+                    guard(s, &snap, &guards);
                     let new = self.strangers();
                     self.remember(&snap, secs, &s.store);
                     if !new.is_empty() { hold(s, &new); }
@@ -367,7 +524,7 @@ impl Watch {
                     if l.who.len() != self.who.len() { l.who = self.who.clone(); }
                     l.now = snap;
                 }
-                if now() - s.asked.load(Relaxed) > IDLE_AFTER { next += Duration::from_secs(IDLE_TICK as u64 - 1); }
+                if guards.is_empty() && now() - s.asked.load(Relaxed) > IDLE_AFTER { next += Duration::from_secs(IDLE_TICK as u64 - 1); }
             }
             // Somebody who opens the window does not wait for a slow look.
             if now() - s.asked.load(Relaxed) <= 1 { next = next.min(self.at + Duration::from_secs(1)); }
@@ -392,7 +549,7 @@ impl Watch {
             let join = |f: fn(&(String, String)) -> &str| { let mut v: Vec<_> = list.iter().map(f).collect(); v.dedup(); v.join(", ") };
             AppId { key: format!("svc:{}", join(|s| &s.0)), title: join(|s| &s.1), path, ..Default::default() }
         } else if path.is_empty() || p.pid == 4 {
-            AppId { key: p.name.to_lowercase(), title: match p.name.as_str() { "System" => "Windows kernel".into(), "Registry" => "Windows registry".into(), n => inside.and_then(|l| l.first()).map_or(n.into(), |s| s.1.clone()) }, ..Default::default() }
+            AppId { key: p.name.to_lowercase(), title: match p.name.as_str() { "System" => "Windows kernel".into(), "Registry" => "Windows registry".into(), "kernel" if cfg!(unix) => "Linux kernel".into(), n => inside.and_then(|l| l.first()).map_or(n.into(), |s| s.1.clone()) }, ..Default::default() }
         } else {
             let n = process::named(&path);
             AppId { key: path.to_lowercase(), title: if n.title.is_empty() { p.name.trim_end_matches(".exe").into() } else { n.title }, path, publisher: n.publisher, version: n.version }
@@ -513,8 +670,8 @@ impl Watch {
         let disks = disks.into_iter().map(|(n, read, write, busy)| { let d = sensed.disks.iter().find(|d| d.number == n).cloned().unwrap_or(Drive { name: format!("Disk {n}"), ..Default::default() }); Drive { number: n, letters: self.volumes.iter().filter(|v| v.disk == Some(n)).map(|v| v.name.clone()).collect(), read, write, busy, ..d } }).collect();
         let mut cards = sensed.cards;
         for c in &mut cards { if let Some((load, ram)) = c.luid.and_then(|l| p.cards.get(&l)) { c.load.get_or_insert(*load); if c.ram_used == 0 { c.ram_used = *ram; } } }
-        if let Some(t) = p.board { heat.push(Heat { name: "Mainboard".into(), heat: t }); }
-        let host = Host { cpu: busy, cores: p.cores, ram_used, ram_total, commit_used, commit_limit, gpu: p.gpu, gpu_ram: p.gpu_ram, read: host.read, write: host.write, rx: host.rx, tx: host.tx, up_secs: perf::up_secs(), cards, heat, disks };
+        if let Some(t) = p.board { heat.push(Heat { name: if cfg!(windows) { "Mainboard" } else { "Processor" }.into(), heat: t }); }
+        let host = Host { cpu: busy, cores: p.cores, ram_used, ram_total, commit_used, commit_limit, gpu: p.gpu, gpu_ram: p.gpu_ram, read: host.read, write: host.write, rx: host.rx, tx: host.tx, up_secs: perf::up_secs(), cards, heat, disks, battery: perf::battery() };
         Some((Snapshot { ts: now(), traffic: self.traffic.clone(), host, volumes: self.volumes.clone(), procs, conns }, secs))
     }
 
@@ -589,7 +746,18 @@ impl Watch {
         if self.windows.iter().any(|(step, w)| w.secs > 0.0 && w.start != s.ts / step * step) || s.ts - self.wrote_lines >= 60 { self.write_down(store, false); }
         let h = &s.host;
         let host = Sum { cpu: h.cpu * secs, ram: h.ram_used as f64 * secs, gpu: h.gpu.unwrap_or(0.0) * secs, read: h.read * secs, write: h.write * secs, rx: h.rx * secs, tx: h.tx * secs };
+        self.parts.0 += 1.0; for (k, v) in parts(h) { let o = self.parts.1.entry(k).or_default(); o[0] += v[0]; o[1] += v[1]; o[2] += 1.0; } self.parts.2.resize(h.cores.len(), 0.0); for (o, c) in self.parts.2.iter_mut().zip(&h.cores) { *o += c; }
         let idle = process::idle_secs() >= 300;
+        let front = if idle { None } else { process::front().and_then(|p| self.last_whose.get(&p)).map(|a| a.key.clone()) };
+        let mut here = HashSet::new();
+        for p in &s.procs {
+            if p.pid == 0 || p.app == "?" || !here.insert(p.app.as_str()) { continue; }
+            let is = front.as_deref() == Some(&p.app);
+            // Parts of Windows always run: that says nothing.
+            if !is && !own_program(&p.app, &p.path) { continue; }
+            let t = self.times.entry(p.app.clone()).or_default();
+            if is { t.0 += secs } else { t.1 += secs }
+        }
         for (step, w) in &mut self.windows {
             w.start = s.ts / *step * *step;
             w.secs += secs;
@@ -610,19 +778,37 @@ impl Watch {
         for (step, w) in &mut self.windows {
             if w.secs > 0.0 && (all || w.start != t / *step * *step) { told(s.write_use(*step, &std::mem::take(w), &self.who)); }
         }
+        if !self.times.is_empty() { told(s.write_time(t, &std::mem::take(&mut self.times), &self.who)); }
         if !self.lines.is_empty() { told(s.write_talk(t, &std::mem::take(&mut self.lines), &self.who)); }
+        let (n, all, cores) = std::mem::take(&mut self.parts); if n > 0.0 { told(s.write_parts(&PartsAt { ts: self.wrote_lines / 60 * 60, all: all.into_iter().map(|(k, v)| (k, [(v[0] / v[2]) as f32, (v[1] / v[2]) as f32])).collect(), cores: cores.iter().map(|c| (c / n).clamp(0.0, 100.0) as u8).collect() })); }
         told(s.write_each(&std::mem::take(&mut self.each)));
         self.wrote_lines = t;
         if t - self.cleaned > 3600 { told(s.forget_old(t)); self.cleaned = t; }
     }
 }
 
+/// Not a part of Windows.
+fn own_program(key: &str, path: &str) -> bool {
+    static WINDOWS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()).to_lowercase() + "\\");
+    !path.is_empty() && !key.starts_with("svc:") && !path.to_lowercase().starts_with(WINDOWS.as_str())
+}
 /// Windows itself and this program are never held back: without them the computer has no names, updates or clock.
-fn may_hold(a: &AppId) -> bool {
-    let path = a.path.to_lowercase();
-    let own = std::env::current_exe().is_ok_and(|p| p.to_string_lossy().to_lowercase() == path);
-    let windows = std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into()).to_lowercase() + "\\";
-    !path.is_empty() && !own && !a.key.starts_with("svc:") && !path.starts_with(&windows)
+fn may_hold(a: &AppId) -> bool { own_program(&a.key, &a.path) && !std::env::current_exe().is_ok_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&a.path)) }
+/// The programs that may not get out by themselves now, with the helpers of the chosen apps.
+fn held(s: &Snapshot, guards: &[Guard]) -> HashSet<String> {
+    if guards.is_empty() { return HashSet::new(); }
+    let by: HashMap<u32, &Proc> = s.procs.iter().map(|p| (p.pid, p)).collect();
+    s.procs.iter().filter(|p| may_hold(&AppId { key: p.app.clone(), path: p.path.clone(), ..Default::default() })).filter(|p| {
+        let mut at: &Proc = p;
+        let all = family(p.path.to_lowercase(), |_| { at = *by.get(&at.parent).filter(|u| u.created <= at.created)?; Some(at.path.to_lowercase()).filter(|p| !p.is_empty()) });
+        guards.iter().any(|g| chosen(&g.apps, &all) == g.only && !chosen(&g.free, &all[..1]))
+    }).map(|p| p.path.clone()).collect()
+}
+fn guard(s: &Shared, snap: &Snapshot, guards: &[Guard]) {
+    let mut g = lock(&s.gate);
+    let Ok(w) = &mut g.wall else { return };
+    if guards.is_empty() && w.guarded() == 0 { return; }
+    if let Err(wall::Refused::Other(e)) = w.guard(&held(snap, guards)) { eprintln!("An app could not be held back: {e}"); }
 }
 /// Blocks new apps, if that is wanted. Their first packets are out by then: they are only noticed because of them.
 fn hold(s: &Shared, new: &[AppId]) {
@@ -649,6 +835,12 @@ mod tests {
         for _ in 0..5 { w.look(); }
         println!("one look: {:?}", t.elapsed() / 5);
         assert!(t.elapsed() < Duration::from_secs(2));
+    }
+    /// Any program can be added, and only programs.
+    #[test]
+    fn knows_a_program_from_a_file() {
+        let me = std::env::current_exe().unwrap(); let p = program_file(&me.to_string_lossy()).unwrap(); assert!(if cfg!(unix) { p.starts_with('/') } else { p.ends_with(".exe") && !p.starts_with(r"\") });
+        assert!(program_file("Cargo.toml").is_err() && program_file(r"C:\nowhere\x.exe").is_err() && program_file(if cfg!(unix) { "/usr" } else { r"C:\Windows" }).is_err());
     }
     /// Two WireGuard files beside each other; one goes, the other stays. No tunnel is started.
     #[test]
@@ -678,19 +870,32 @@ mod tests {
         let own = std::env::current_exe().unwrap().to_string_lossy().into_owned();
         assert!(!may_hold(&app(&own.to_lowercase(), &own)));
     }
+    #[test]
+    fn holds_an_app_and_its_helpers() {
+        let p = |pid, parent, path: &str| Proc { pid, parent, created: pid as i64, app: path.to_lowercase(), path: path.into(), ..Default::default() };
+        let s = Snapshot { procs: vec![p(1, 0, r"C:\Windows\explorer.exe"), p(2, 1, r"C:\Program Files\Foo\foo.exe"), p(3, 2, r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application\1.2.3\msedgewebview2.exe"), p(4, 1, r"C:\Bar\bar.exe"), p(5, 2, r"C:\Tor\tor.exe")], ..Default::default() };
+        let foo = vec![r"c:\program files\foo\foo.exe".to_string()];
+        let names = |only, free: &[&str]| { let mut v: Vec<String> = held(&s, &[Guard { only, apps: foo.clone(), free: free.iter().map(|f| f.to_string()).collect() }]).into_iter().map(|p| p.rsplit('\\').next().unwrap().to_string()).collect(); v.sort(); v };
+        assert_eq!(names(true, &[]), ["foo.exe", "msedgewebview2.exe"]);
+        assert_eq!(names(false, &[r"c:\tor\tor.exe"]), ["bar.exe"]);
+        assert!(held(&s, &[]).is_empty());
+    }
     /// Works a processor and a disk, and looks for it in the answer.
     #[test]
     fn sees_work() {
-        let dir = std::env::temp_dir().join(format!("whoisthere-test-{}", std::process::id()));
+        // On Linux the usual place for such files is often in memory.
+        let dir = if cfg!(unix) { std::env::current_dir().unwrap() } else { std::env::temp_dir() }.join(format!("whoisthere-test-{}", std::process::id()));
         let e = Engine::start(&dir).unwrap();
         let until = Instant::now() + Duration::from_secs(4);
         let block = vec![7u8; 1 << 20];
         std::thread::spawn(move || while Instant::now() < until + Duration::from_secs(1) { std::hint::spin_loop() }); // one core, all the time
-        while Instant::now() < until { std::fs::write(dir.join("work"), &block).unwrap(); }
+        // Windows writes later when it likes, unless it is told to do it now. With a rest between, so the engine has the disk too.
+        while Instant::now() < until { use std::io::Write; let mut f = std::fs::File::create(dir.join("work")).unwrap(); f.write_all(&block).unwrap(); f.sync_all().unwrap(); std::thread::sleep(Duration::from_millis(40)); }
         let Reply::Now(s) = e.answer(Request::Now) else { panic!() };
         let me = s.procs.iter().find(|p| p.pid == std::process::id()).unwrap();
         let one_core = 100.0 / perf::processors() as f64;
-        assert!(me.cpu > one_core * 0.7 && me.cpu < one_core * 3.0 && me.write > 1e6, "{me:?}");
+        // The other tests run in this program too, so it may be more than the one core.
+        assert!(me.cpu > one_core * 0.7 && me.cpu <= 100.0 && me.write > 1e6, "{me:?}");
         assert!(s.host.cpu >= me.cpu * 0.5 && s.host.cpu <= 100.0 && s.host.ram_used > 0 && !s.conns.is_empty());
         let sum: f64 = s.procs.iter().map(|p| p.cpu).sum();
         assert!((sum - s.host.cpu).abs() < 10.0, "processes {sum}, computer {}", s.host.cpu);

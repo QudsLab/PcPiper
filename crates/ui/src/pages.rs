@@ -1,0 +1,131 @@
+//! The cards of the settings: what PcPiper does, where it is, AI access, the account, and new versions of it.
+use crate::{kit::*, packs, scene::*, shell::{Answer, Cx, Job}, text::*, world};
+use serde_json::{json, Value};
+use whoisthere_model::*;
+
+/// A name with a line below it, and `room` for what is set at its right end.
+fn row(ui: &mut Ui, p: &mut R, name: &str, about: &str, can: bool, room: f32) -> R { let t = ui.t; let c = p.cut_top(58.0); ui.line(c.x, c.y, c.w); let w = c.w - room - 12.0; ui.word(r(c.x, c.y + 9.0, w, 20.0), name, 14.0, if can { t.ink } else { t.soft }); ui.word(r(c.x, c.y + 30.0, w, 18.0), about, 12.5, t.soft); c }
+fn head(ui: &mut Ui, p: &mut R, sign: &str, text: &str) -> R { let t = ui.t; let mut c = p.cut_top(42.0); ui.sign(sign, c.x, c.y + 5.0, 20.0, t.rx); c.h = 30.0; ui.text(r(c.x + 32.0, c.y, c.w - 32.0, 30.0), text, 17.0, t.ink, B, AL); c }
+/// A panel that is as high as what is in it. Gives back how high it is.
+pub fn card(ui: &mut Ui, key: &str, x: f32, y: f32, w: f32, f: impl FnOnce(&mut Ui, &mut R)) -> f32 {
+    let key = id("card", key); let h = ui.tall(key, 240.0); ui.panel(r(x, y, w, h)); let mut p = r(x + 22.0, y + 17.0, w - 44.0, 1e6); f(ui, &mut p); let h = (p.y - y + 16.0).ceil(); ui.set_tall(key, h); h
+}
+
+/// Programs with an AI may ask what this one knows.
+#[derive(Default)]
+pub struct Ai { v: Value }
+impl Ai {
+    pub fn got(&mut self, cx: &mut Cx, a: Answer) { match a { Answer::Json(v) => self.v = v, Answer::Bad(e) => cx.say(e), _ => {} } }
+    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
+        cx.every("ai", "state", 2.0, || Job::Ai(Value::Null)); ui.again(1.0); let t = ui.t; let v = self.v.clone(); let on = v["on"] == true;
+        head(ui, p, "ai", "AI access"); let h = ui.para(r(p.x, p.y, p.w, 0.0), "Claude, Codex, Cursor and others can ask PcPiper what makes your computer slow. They can only read, and only on this computer.", 13.0, t.soft); p.cut_top(h + 10.0);
+        for (i, (name, about, now, key, can)) in [("Let AI programs ask", "With a key that only you have.", on, "on", true), ("They may see the network", "Which app talked to which server, and why.", v["network"] == true, "network", on)].into_iter().enumerate() { let c = row(ui, p, name, about, can, 50.0); if ui.toggle(id("ai set", i), c.right(), c.mid(), now, can, name) { self.v[key] = json!(!now); cx.job("ai", "set", Job::Ai(json!({ key: !now }))); } }
+        if !on { return; }
+        let (port, key, exe) = (v["port"].as_u64().unwrap_or(0), v["key"].as_str().unwrap_or("").to_string(), v["exe"].as_str().unwrap_or("").to_string());
+        for (i, (name, about, text)) in [("Claude Code", "One line for the terminal", format!("claude mcp add --transport http pcpiper http://127.0.0.1:{port}/mcp --header \"Authorization: Bearer {key}\"")), ("Other AI programs", "The part for their MCP settings", serde_json::to_string_pretty(&json!({ "mcpServers": { "pcpiper": { "command": exe, "args": ["mcp"] } } })).unwrap_or_default()), ("Your own programs", "The same as a plain local API", format!("curl -H \"Authorization: Bearer {key}\" http://127.0.0.1:{port}/api/now"))].into_iter().enumerate() {
+            let mut c = row(ui, p, name, about, true, 90.0); if ui.press_r(id("ai copy", i), &mut c, "Copy", "copy", How::Plain) { cx.job("", "", Job::Copy(text)); cx.say(if i == 1 { "Copied." } else { "Copied. It has the key in it, so keep it to yourself." }); }
+        }
+        let n = v["count"].as_u64().unwrap_or(0); let last = v["last"].as_i64().unwrap_or(0); let says = if n == 0 { "Nobody asked yet.".to_string() } else { format!("Asked {n} times, last {}: {}", ago(last as f64, cx.now), v["what"].as_str().unwrap_or("")) };
+        let mut c = row(ui, p, "The key", &says, true, 100.0); if ui.press_r(id("ai renew", 0), &mut c, "New key", "", How::Plain) { cx.job("ai", "set", Job::Ai(json!("renew"))); }
+    }
+}
+
+/// Whoever signs in on the website comes back through a link, for which the server gives this program a key. With it the services of the server are on, without one this is a guest.
+#[derive(Default)]
+pub struct Account { v: Value, bad: String, asks: bool }
+impl Account {
+    pub fn got(&mut self, _: &mut Cx, a: Answer) { self.asks = false; match a { Answer::Json(v) => { self.bad.clear(); self.v = v; } Answer::Bad(e) => self.bad = e, _ => {} } }
+    fn does(&mut self, cx: &mut Cx, v: Value) { self.asks = true; self.bad.clear(); cx.job("account", "does", Job::Tool(json!({ "account": v }))); }
+    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
+        let v = self.v.clone(); let waits = v["waits"] == true; cx.every("account", "state", if waits || v["checks"] == true { 1.0 } else { 5.0 }, || Job::Tool(json!({ "account": null }))); if waits { ui.again(0.5); }
+        let t = ui.t; let linked = v["linked"] == true; let site = v["site"].as_str().unwrap_or("pcpiper.qudslab.com").to_string(); let mut c = head(ui, p, "account", if linked { "Signed in" } else { "Guest" });
+        if linked { if ui.press_r(id("account out", 0), &mut c, "Sign out", "", How::Plain) { self.does(cx, json!("out")); } } else if !waits && ui.press_r(id("account in", 0), &mut c, if self.asks { "Asking the server…" } else { "Sign in" }, "open", if self.asks { How::Off } else { How::Main }) { self.does(cx, json!({ "link": "My computer" })); }
+        ui.word(p.cut_top(26.0), &if linked { format!("{site} knows this computer as “{}”.", v["name"].as_str().unwrap_or("")) } else { "Everything about this computer works without an account. It is free, and adds this:".into() }, 13.0, t.soft); p.cut_top(4.0);
+        if waits {
+            let c = p.cut_top(96.0); ui.rect(c, t.inner(), t.hair2, 10.0); ui.word(r(c.x + 14.0, c.y + 8.0, c.w - 28.0, 20.0), &format!("Your browser opened {site}. Sign in there. If it asks for a code, it is this:"), 13.0, t.soft); ui.text(r(c.x + 14.0, c.y + 34.0, c.w - 28.0, 50.0), v["code"].as_str().unwrap_or(""), 30.0, t.ink, N, AL);
+            p.cut_top(10.0); let mut c = p.cut_top(42.0); if ui.press_l(id("account open", 0), &mut c, "Open the website", "open", How::Main) { self.does(cx, json!("open")); } if ui.press_l(id("account copy", 0), &mut c, "Copy the code", "copy", How::Plain) { cx.job("", "", Job::Copy(v["code"].as_str().unwrap_or("").into())); cx.say("Copied."); } if ui.press_l(id("account leave", 0), &mut c, "Cancel", "", How::Plain) { self.does(cx, json!("leave")); }
+        }
+        if v["checks"] == true { ui.word(p.cut_top(30.0), "Checking the link from the website…", 13.0, t.soft); ui.again(0.3); }
+        if let Some(who) = v["offer"].as_str() {
+            let c = p.cut_top(92.0); ui.rect(c, t.inner(), t.soft, 10.0); ui.text(r(c.x + 14.0, c.y + 8.0, c.w - 28.0, 22.0), &format!("Sign in as {who}?"), 14.5, t.ink, B, AL); ui.word(r(c.x + 14.0, c.y + 29.0, c.w - 28.0, 18.0), &format!("{site} asks for this. Say yes only when it was you."), 12.5, t.soft);
+            let mut b = r(c.x + 14.0, c.y + 50.0, c.w - 28.0, 36.0); if ui.press_l(id("account yes", 0), &mut b, "Yes, it is me", "", How::Main) { self.does(cx, json!("yes")); } if ui.press_l(id("account no", 0), &mut b, "No", "", How::Plain) { self.does(cx, json!("no")); } p.cut_top(6.0);
+        }
+        for (sign, name, about, ready) in [("vpn", "Free servers that were tried", "The VPN page has them at once.", true), ("ai", "AI access from another place", "Encrypted from end to end. It is not ready yet.", false)] {
+            let c = p.cut_top(50.0); ui.line(c.x, c.y, c.w); ui.sign(sign, c.x + 1.0, c.mid() - 8.0, 16.0, t.soft); ui.word(r(c.x + 32.0, c.y + 6.0, c.w - 90.0, 20.0), name, 13.5, t.ink); ui.word(r(c.x + 32.0, c.y + 26.0, c.w - 90.0, 18.0), about, 12.0, t.soft);
+            let on = linked && ready; let b = r(c.right() - 44.0, c.mid() - 11.0, 44.0, 22.0); ui.rect(b, if on { t.rx } else { 0 }, if on { 0 } else { t.hair2 }, 11.0); ui.text(b, if on { "On" } else { "Off" }, 12.0, if on { t.on_rx() } else { t.soft }, B, AC);
+        }
+        let e = if self.bad.is_empty() { v["error"].as_str().unwrap_or("").to_string() } else { self.bad.clone() }; if !e.is_empty() { p.cut_top(8.0); let h = ui.para(r(p.x, p.y, p.w, 0.0), &e, 13.0, t.bad); p.cut_top(h); }
+    }
+}
+
+/// New versions of the program itself.
+#[derive(Default)]
+pub struct Update { pub v: Value, /** Asked just now, and says what came of it. */ asks: bool }
+impl Update {
+    pub fn got(&mut self, cx: &mut Cx, what: &str, a: Answer) {
+        match a { Answer::Json(v) => self.v = v, Answer::Bad(e) => { cx.say(e); } _ => {} }
+        if what == "check" { self.asks = false; if self.there().is_none() { let e = self.v["error"].as_str().unwrap_or(""); cx.say(if e.is_empty() { format!("PcPiper {} is the newest version.", self.mine()) } else { e.into() }); } }
+    }
+    pub fn mine(&self) -> &str { self.v["mine"].as_str().unwrap_or(env!("CARGO_PKG_VERSION")) }
+    /// The version that waits.
+    pub fn there(&self) -> Option<String> { self.v["new"].as_str().map(String::from) }
+    pub fn phase(&self) -> &str { self.v["phase"].as_str().unwrap_or("") }
+    pub fn every(&self, ui: &mut Ui, cx: &mut Cx) { let busy = !self.phase().is_empty(); cx.every("update", "state", if busy { 0.3 } else { 20.0 }, || Job::Tool(json!({ "update": null }))); if busy { ui.again(0.1); } }
+    pub fn check(&mut self, cx: &mut Cx) { if !std::mem::replace(&mut self.asks, true) { cx.job("update", "check", Job::Tool(json!({ "update": "check" }))); } }
+    pub fn go(&mut self, cx: &mut Cx) { self.v["phase"] = json!("get"); cx.job("update", "go", Job::Tool(json!({ "update": "go" }))); }
+    pub fn card(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) -> bool {
+        let t = ui.t; let mut out = false; let new = self.there(); let mut c = head(ui, p, "update", &format!("PcPiper {}", self.mine()));
+        if new.is_some() { if ui.press_r(id("set update", 0), &mut c, "Update", "down", How::Main) { out = true; } } else if ui.press_r(id("set check", 0), &mut c, if self.asks { "Looking…" } else { "Look now" }, "", if self.asks { How::Off } else { How::Plain }) { self.check(cx); }
+        ui.word(p.cut_top(22.0), &match new { Some(n) => format!("Version {n} is ready to be fetched{}.", if cfg!(windows) { "" } else { " from its page on GitHub" }), None if self.v["asked"] == true => "This is the newest version. It looks for a new one by itself.".into(), None => "It looks for a new version by itself.".into() }, 13.0, t.soft);
+        ui.word(p.cut_top(22.0), "Free and open, by QudsLab: github.com/QudsLab/PcPiper", 12.5, t.faint); out
+    }
+    /// What is better in it, and how far it is. Pressing the button has started it already.
+    pub fn sheet(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) -> f32 {
+        let t = ui.t; let mut p = at.inset(22.0, 18.0); p.h = 1e6; let new = self.there().unwrap_or_default(); let c = p.cut_top(34.0); ui.logo(c.x - 5.0, c.y - 9.0, 44.0); ui.text(r(c.x + 42.0, c.y, c.w - 42.0, 30.0), &format!("PcPiper {new}"), 18.0, t.ink, B, AL); p.cut_top(8.0);
+        for n in self.v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).take(6) { ui.dot(p.x + 4.0, p.y + 10.0, 5.0, t.rx); let h = ui.para(r(p.x + 18.0, p.y, p.w - 18.0, 0.0), n, 13.5, t.body); p.cut_top(h + 5.0); }
+        p.cut_top(8.0); let phase = self.phase().to_string(); let e = self.v["error"].as_str().unwrap_or("").to_string(); let part = self.v["part"].as_f64().unwrap_or(0.0);
+        if phase.is_empty() && !e.is_empty() { let h = ui.para(r(p.x, p.y, p.w, 0.0), &e, 13.0, t.bad); p.cut_top(h + 10.0); let mut c = p.cut_top(34.0); if ui.press_l(id("update again", 0), &mut c, "Try again", "", How::Main) { self.go(cx); } }
+        else { let c = p.cut_top(20.0); ui.word(c, match phase.as_str() { _ if cfg!(unix) => "Opening the page of the new version…", "check" => "Checking the file…", "swap" => "Starting the new version…", _ => "Fetching it from GitHub…" }, 13.0, t.soft); ui.num(c, &percent(part * 100.0), 13.0, t.ink); p.cut_top(6.0); let c = p.cut_top(6.0); ui.meter(c, part, t.rx); p.cut_top(10.0); ui.word(p.cut_top(18.0), if cfg!(windows) { "It starts again by itself. Your history and settings stay." } else { "Install it over this one. Your history and settings stay." }, 12.5, t.faint); }
+        p.y - at.y + 16.0
+    }
+}
+
+/// What is set once and then forgotten.
+#[derive(Default)]
+pub struct General { rec: Recording, /** It goes on beside the clock when its windows are closed. */ tray: bool, /** Counting on without the window, and starting with Windows. */ pub stays: [bool; 2] }
+const FROM: &str = if cfg!(windows) { "From Windows" } else { "From the system" };
+const HOMES: [&str; 3] = [FROM, "Chosen", "Hidden"];
+/// `UTC+06:00`
+pub fn zone_name(z: i64) -> String { format!("UTC{}{:02}:{:02}", if z < 0 { "−" } else { "+" }, z.abs() / 3600, z.abs() / 60 % 60) }
+impl General {
+    pub fn got(&mut self, a: Answer) { match a { Answer::Reply(Reply::Record(s)) => self.rec = s, Answer::Json(v) if v["stays"].is_boolean() => self.tray = v["stays"] == true, _ => {} } }
+    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
+        cx.every("general", "record", 3.0, || Job::Ask(Request::Record { on: None, minutes: None, clear: false })); head(ui, p, "settings", "General");
+        // The installer has made it possible; without it there is nothing to choose.
+        if cfg!(windows) { for (i, (key, name, about)) in [("background", "Run in the background", "It goes on counting when the window is closed."), ("startup", "Start with Windows", "Without a window, as soon as you sign in.")].into_iter().enumerate() {
+            let can = i == 0 || self.stays[0]; let on = self.stays[i] && can; let c = row(ui, p, name, about, can, 50.0); if ui.toggle(id("set stays", i), c.right(), c.mid(), on, can, name) { self.stays[i] = !on; cx.save(key, &json!(!on)); }
+        } }
+        if cfg!(windows) { cx.every("general", "tray", 5.0, || Job::Tool(json!({ "tray": null }))); let on = self.tray; let c = row(ui, p, "Stay beside the clock", "For the light of your screens, also after a new start of Windows.", true, 50.0); if ui.toggle(id("set tray", 0), c.right(), c.mid(), on, true, "Stay beside the clock") { self.tray = !on; cx.job("general", "tray", Job::Tool(json!({ "tray": { "stays": !on } }))); } }
+        if cfg!(windows) && !cx.counted() && cx.shot.is_some() { let mut c = row(ui, p, "Administrator access", "Without it Windows does not tell which app sends how much.", true, 90.0); if ui.press_r(id("set admin", 0), &mut c, "Allow", "", How::Main) { cx.count(); } }
+        if crate::shell::there(crate::shell::PACKETS) { let on = self.rec.on; let c = row(ui, p, "Keep packets", "To look into them later. Never more than 2 GB.", true, 50.0); if ui.toggle(id("set keep", 0), c.right(), c.mid(), on, cx.counted() || on, "Keep packets") { self.rec.on = !on; cx.ask("general", "record", Request::Record { on: Some(!on), minutes: None, clear: false }); }
+        let mut c = row(ui, p, "Packets stay for", "Then they are deleted.", true, Ui::pick_width(&packs::keeps())); if let Some(i) = ui.pick_r("set minutes", &mut c, &packs::keeps(), packs::keep_at(self.rec.minutes)) { self.rec.minutes = packs::keep_of(i); cx.ask("general", "record", Request::Record { on: None, minutes: Some(packs::keep_of(i)), clear: false }); } }
+        let data = cx.here.2.clone(); let mut c = row(ui, p, "Its folder", if data.is_empty() { "Everything it writes down" } else { &data }, true, 100.0); if !data.is_empty() && ui.press_r(id("set folder", 0), &mut c, "Open", "folder", How::Plain) { crate::menu::quiet(cx, Job::Show(data)); }
+    }
+    /// Where the lines of the map begin, and which clock is shown.
+    pub fn place(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
+        let t = ui.t; head(ui, p, "map", "Where you are"); let now = match cx.home.as_deref() { None => 0, Some("") => 2, _ => 1 }; let name = match cx.home() { "" => "The lines of the map come from its lower edge.".into(), c => format!("The lines of the map begin in {}.", name_of(c)) };
+        let mut c = row(ui, p, "Your place on the map", &name, true, Ui::pick_width(&HOMES)); if let Some(i) = ui.pick_r("set home", &mut c, &HOMES, now) { let to = match i { 0 => None, 1 => Some(cx.here.1.clone()).filter(|c| !c.is_empty()).or(Some("US".into())), _ => Some(String::new()) }; cx.set_home(to); }
+        if now == 1 {
+            let key = id("set land", 0); let c = p.cut_top(44.0); let q = ui.field(key, r(c.x, c.y + 3.0, 200.0, 34.0), "Another country", false).trim().to_lowercase(); let mut x = c.x + 210.0;
+            if q.is_empty() { ui.place(cx.home(), x, c.y + 20.0, 22.0); ui.word(r(x + 32.0, c.y + 3.0, 240.0, 34.0), name_of(cx.home()), 13.5, t.ink); }
+            else { let mut l: Vec<&str> = world::lands().iter().map(|l| l.code).filter(|c| name_of(c).to_lowercase().contains(&q)).collect(); l.sort_by_key(|c| !name_of(c).to_lowercase().starts_with(&q)); let mut pick = None; if l.is_empty() { ui.word(r(x, c.y + 3.0, 200.0, 34.0), "No country has this name.", 13.0, t.soft); }
+                for k in l { let w = wide(name_of(k), 13.0, W) + 46.0; if x + w > c.right() { break; } let b = r(x, c.y + 4.0, w, 32.0); ui.rect(b, 0, t.hair2, 8.0); if ui.spot(id("set land", k), b, name_of(k), 8.0, 0, t.raise).click { pick = Some(k); } ui.place(k, b.x + 9.0, b.mid(), 20.0); ui.word(r(b.x + 36.0, b.y, b.w, b.h), name_of(k), 13.0, t.ink); x += w + 7.0; } if let Some(k) = pick { ui.put(key, ""); cx.set_home(Some(k.into())); } }
+        }
+        let own = cx.zone.is_some(); let room = Ui::pick_width(&[FROM, "Own"]) + if own { 128.0 } else { 0.0 }; let mut c = row(ui, p, "Clock", &format!("All times are shown in {}.", zone_name(zone())), true, room);
+        if let Some(i) = ui.pick_r("set zone", &mut c, &[FROM, "Own"], own as usize) { cx.set_zone(if i == 0 { None } else { Some(zone()) }); } if own { let by = ui.steps("set zone by", c.right(), c.mid(), &zone_name(zone())[3..]); if by != 0 { cx.set_zone(Some((zone() + by as i64 * 1800).clamp(-43200, 50400))); } }
+    }
+    pub fn asks(&self, ui: &mut Ui, p: &mut R) {
+        let t = ui.t; head(ui, p, "lock", "What PcPiper itself asks the internet");
+        for (a, b) in [("A new version", "Now and then it asks GitHub for the newest one. Nothing about you goes along."), ("Free servers", "Only when you press Find. The log names these connections."), ("Speed test", "Only when you press Start: Cloudflare, Speedtest and Fast see your address."), ("Whose address is it", "Only when you press it: the public register of addresses."), ("Tor and other parts", "Only after you agreed to the download, from their makers."), ("Statistics", "None. It reports nothing to anybody.")] { let c = p.cut_top(46.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 5.0, c.w, 18.0), a, 13.0, t.ink); ui.word(r(c.x, c.y + 23.0, c.w, 18.0), b, 12.5, t.soft); }
+    }
+}

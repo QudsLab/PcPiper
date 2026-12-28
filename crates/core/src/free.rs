@@ -1,0 +1,225 @@
+//! Free proxies and VPN servers: from the website when an account is linked, where they were tried already, and else
+//! from public lists on GitHub, tried here, a few at a time, until some work. Nothing is fetched before the person asks for it. Strangers run these servers, so each one has to prove
+//! that it leaves encrypted connections alone.
+use crate::{geo, now, ovpn, relay::{proves, Kind}, win::fetch, Res};
+use serde::{Deserialize, Serialize};
+use std::{collections::{HashMap, HashSet}, net::Ipv4Addr, sync::{atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed}, Mutex, MutexGuard}, time::Duration};
+
+/// One repository in a line: its name, then the file of each kind.
+const LIST: &str = include_str!("free.txt");
+/// As many are tried at the same time, and at most so many of them all. A program that knocks at thousands of
+/// addresses looks like one that does harm.
+const AT_ONCE: usize = 16;
+const MOST: usize = 600;
+/// More good ones than this nobody needs.
+const ENOUGH: usize = 24;
+const LONGEST: usize = 4 * 1024 * 1024;
+const FRESH: i64 = 1800;
+
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub enum Do { State, /** Fetches the lists and tries what is in them. */ Find, Stop }
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Source { pub repo: String, pub kinds: Vec<&'static str>, /** Addresses in it, once it was fetched. */ pub count: Option<usize>, pub error: String }
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Server { pub kind: Kind, pub host: String, pub port: u16, pub country: String, pub ms: u32, /** The whole file, of an OpenVPN server. */ pub config: Option<String> }
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct State { #[serde(skip)] pub sources: Vec<Source>, /** "lists", "tests" or nothing. */ pub now: &'static str, pub found: usize, pub done: usize, pub total: usize, pub good: Vec<Server>, pub when: i64 }
+
+type Key = (u8, Ipv4Addr, u16);
+#[derive(Default)]
+struct All { state: State, /** In how many lists each one is. */ seen: HashMap<Key, u16>, files: HashMap<Key, String>, fetched: i64 }
+static ALL: Mutex<Option<All>> = Mutex::new(None);
+/// Where the list of the website is, when an account is linked.
+pub static SITE: Mutex<Option<String>> = Mutex::new(None);
+/// Hears which addresses are tried next, so the monitor can say what these connections are.
+pub static TELL: std::sync::OnceLock<fn(Vec<String>)> = std::sync::OnceLock::new();
+static STOP: AtomicBool = AtomicBool::new(false);
+fn all() -> MutexGuard<'static, Option<All>> { ALL.lock().unwrap_or_else(|e| e.into_inner()) }
+fn with<T>(f: impl FnOnce(&mut All) -> T) -> T { f(all().get_or_insert_with(|| All { state: State { sources: lines().map(|(repo, l)| Source { repo: repo.into(), kinds: l.iter().map(|f| f.0).collect(), ..Default::default() }).collect(), ..Default::default() }, ..Default::default() })) }
+fn lines() -> impl Iterator<Item = (&'static str, Vec<(&'static str, &'static str)>)> { LIST.lines().filter(|l| !l.is_empty()).map(|l| { let mut p = l.split('|'); (p.next().unwrap(), p.filter_map(|f| f.split_once('=')).collect()) }) }
+const KINDS: [(&str, Kind); 4] = [("http", Kind::Http), ("socks4", Kind::Socks4), ("socks5", Kind::Socks), ("ovpn", Kind::Ovpn)];
+
+pub fn answer(d: Do) -> State {
+    match d {
+        Do::State => {}
+        Do::Stop => STOP.store(true, Relaxed),
+        // Only with an account: without one there is no list, and the page says so.
+        Do::Find => if SITE.lock().unwrap_or_else(|e| e.into_inner()).is_some() && with(|a| { let free = a.state.now.is_empty(); if free { (a.state.now, a.state.done, a.state.total) = ("lists", 0, 0); a.state.good.clear(); } free }) {
+            STOP.store(false, Relaxed);
+            std::thread::spawn(|| { find(); with(|a| { a.state.now = ""; a.state.when = now(); }); });
+        },
+    }
+    with(|a| a.state.clone())
+}
+
+/// Works through a list with several threads. `each` says false when it is enough.
+fn many<T: Send + Sync>(l: &[T], threads: usize, each: impl Fn(&T) -> bool + Sync) {
+    let (next, over) = (AtomicUsize::new(0), AtomicBool::new(false));
+    std::thread::scope(|s| for _ in 0..threads.min(l.len()) {
+        let _ = std::thread::Builder::new().stack_size(256 * 1024).spawn_scoped(s, || while !over.load(Relaxed) && !STOP.load(Relaxed) { let Some(t) = l.get(next.fetch_add(1, Relaxed)) else { break }; if !each(t) { over.store(true, Relaxed); } });
+    });
+}
+fn find() {
+    let site = SITE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(l) = site.and_then(|s| text(&s).ok()).map(|t| from_site(&t)).filter(|l| !l.is_empty()) { with(|a| { (a.state.done, a.state.total, a.state.found) = (l.len(), l.len(), l.len()); a.state.good = l; }); return; }
+    if with(|a| now() - a.fetched > FRESH || a.seen.is_empty()) {
+        with(|a| { a.seen.clear(); a.files.clear(); a.state.found = 0; for s in &mut a.state.sources { (s.count, s.error) = (None, String::new()); } });
+        let l: Vec<_> = lines().enumerate().collect();
+        many(&l, 8, |(i, (repo, files))| {
+            let (mut here, mut trouble) = (HashSet::new(), String::new());
+            for (kind, path) in files {
+                let n = KINDS.iter().position(|k| k.0 == *kind).unwrap() as u8;
+                match text(&format!("https://raw.githubusercontent.com/{repo}/HEAD/{}", path.replace(' ', "%20"))) {
+                    Ok(t) if n == 3 => for (key, file) in t.lines().filter_map(gate) { with(|a| { a.files.entry(key).or_insert(file); }); here.insert(key); },
+                    Ok(t) => here.extend(t.lines().filter_map(|l| address(l, n))),
+                    Err(e) => trouble = e.to_string(),
+                }
+            }
+            with(|a| { for k in &here { *a.seen.entry(*k).or_default() += 1; } a.state.found = a.seen.len(); let s = &mut a.state.sources[*i]; s.count = Some(here.len()); if here.is_empty() { s.error = if trouble.is_empty() { "Nothing useful in it".into() } else { trouble }; } });
+            true
+        });
+        if STOP.load(Relaxed) { return; }
+        with(|a| a.fetched = now());
+    }
+    // What many lists name is more likely to be there. The kinds take turns.
+    let mut by: [Vec<(u16, Key)>; 4] = Default::default();
+    with(|a| for (k, n) in &a.seen { by[k.0 as usize].push((*n, *k)); });
+    for l in &mut by { l.sort_by(|a, b| b.cmp(a)); }
+    by[3].truncate(80); // these also need OpenVPN and administrator rights: they must not crowd out the rest
+    let longest = by.iter().map(Vec::len).max().unwrap_or(0);
+    let todo: Vec<Key> = (0..longest).flat_map(|i| [2, 0, 1, 3].map(|k| by[k].get(i).map(|x| x.1))).flatten().take(MOST).collect();
+    with(|a| (a.state.now, a.state.done, a.state.total) = ("tests", 0, todo.len()));
+    if let Some(tell) = TELL.get() { tell(todo.iter().map(|k| k.1.to_string()).collect()); }
+    many(&todo, AT_ONCE, |k| {
+        let ms = try_one(*k);
+        with(|a| {
+            a.state.done += 1;
+            if let Some(ms) = ms { if !STOP.load(Relaxed) {
+                let s = Server { kind: KINDS[k.0 as usize].1, host: k.1.to_string(), port: k.2, country: geo::country(k.1.into()).into(), ms, config: a.files.get(k).cloned() };
+                let at = a.state.good.partition_point(|g| g.ms < ms); a.state.good.insert(at, s);
+            } }
+            a.state.good.len() < ENOUGH
+        })
+    });
+}
+/// The list of the website. It is looked through like any other: only addresses of the open internet, only clean files.
+fn from_site(t: &str) -> Vec<Server> {
+    #[derive(Deserialize, Default)]
+    #[serde(default)]
+    struct One { kind: String, host: String, port: u16, ms: u32, config: Option<String> }
+    let v: serde_json::Value = serde_json::from_str(t).unwrap_or_default();
+    let mut l: Vec<Server> = v["servers"].as_array().into_iter().flatten().filter_map(|s| {
+        let s: One = serde_json::from_value(s.clone()).ok()?;
+        let kind = match s.kind.as_str() { "http" => Kind::Http, "socks4" => Kind::Socks4, "socks5" => Kind::Socks, "openvpn" => Kind::Ovpn, _ => return None };
+        let ip: Ipv4Addr = s.host.parse().ok()?;
+        let config = if kind == Kind::Ovpn { Some(ovpn::clean(&s.config?).ok()?.0) } else { None };
+        (is_public(ip) && port_ok(s.port)).then(|| Server { kind, host: s.host, port: s.port, country: geo::country(ip.into()).into(), ms: s.ms.max(1), config })
+    }).take(200).collect();
+    l.sort_by_key(|s| s.ms); l
+}
+fn text(url: &str) -> Res<String> {
+    let mut b = vec![];
+    fetch::get(url, |p, _| { b.extend_from_slice(p); if b.len() > LONGEST { Err("The list is too long.".into()) } else { Ok(()) } })?;
+    Ok(String::from_utf8_lossy(&b).into_owned())
+}
+
+/// Only addresses of the open internet: a list of strangers must not lead into the own network.
+fn is_public(ip: Ipv4Addr) -> bool {
+    let [a, b, c, _] = ip.octets();
+    !matches!((a, b, c), (0 | 10 | 127, ..) | (100, 64..=127, _) | (169, 254, _) | (172, 16..=31, _) | (192, 0, 0 | 2) | (192, 88, 99) | (192, 168, _) | (198, 18 | 19, _) | (198, 51, 100) | (203, 0, 113) | (224..=255, ..))
+}
+/// No proxy lives where mail, files, remote desktops and databases do.
+fn port_ok(p: u16) -> bool { !matches!(p, 0 | 7 | 19 | 21..=23 | 25 | 53 | 110 | 111 | 135..=139 | 143 | 389 | 445 | 465 | 587 | 636 | 993 | 995 | 1433 | 1521 | 3306 | 3389 | 5432 | 5900 | 6379 | 11211 | 27017) }
+/// `1.2.3.4:80`, `socks5://1.2.3.4:1080` and the like. A kind in the line wins over the kind of the file.
+fn address(l: &str, kind: u8) -> Option<Key> {
+    let w = l.trim().split([' ', '\t', ',', '|', ';', '#']).next()?;
+    let (kind, rest) = match w.split_once("://") { Some((s, r)) => (match s.to_ascii_lowercase().as_str() { "http" | "https" => 0, "socks4" | "socks4a" => 1, "socks5" | "socks5h" => 2, _ => return None }, r.trim_end_matches('/')), None => (kind, w) };
+    let mut p = rest.split(':');
+    let (ip, port) = (p.next()?.parse().ok()?, p.next()?.parse().ok()?);
+    (is_public(ip) && port_ok(port)).then_some((kind, ip, port))
+}
+/// A line of VPN Gate: the last column is the OpenVPN file. What could start a program or lead elsewhere is taken out of it.
+fn gate(l: &str) -> Option<(Key, String)> {
+    if l.starts_with(['*', '#']) { return None; }
+    let raw = String::from_utf8(plain64(l.rsplit(',').next()?.trim())?).ok()?;
+    let text = ovpn::clean(&raw).ok()?.0;
+    let mut r = text.lines().find_map(|l| l.trim().strip_prefix("remote "))?.split_whitespace();
+    let (ip, port): (Ipv4Addr, u16) = (r.next()?.parse().ok()?, r.next()?.parse().ok()?);
+    (is_public(ip) && port_ok(port)).then_some(((3, ip, port), text))
+}
+fn plain64(s: &str) -> Option<Vec<u8>> {
+    let (mut out, mut have, mut bits) = (Vec::with_capacity(s.len() * 3 / 4), 0u32, 0);
+    if s.len() < 40 || s.len() > 64 * 1024 { return None; }
+    for c in s.trim_end_matches('=').bytes() {
+        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, _ => return None };
+        (have, bits) = (have << 6 | v as u32, bits + 6);
+        if bits >= 8 { bits -= 8; out.push((have >> bits) as u8); }
+    }
+    Some(out)
+}
+
+fn try_one(k: Key) -> Option<u32> {
+    let t = std::time::Instant::now();
+    if k.0 < 3 { proves(KINDS[k.0 as usize].1, k.1, k.2, Duration::from_secs(4)).ok()?; } else {
+        let udp = with(|a| a.files.get(&k).is_some_and(|f| f.lines().any(|l| l.trim().starts_with("proto udp"))));
+        speaks_openvpn((k.1, k.2).into(), udp)?;
+    }
+    Some((t.elapsed().as_millis() as u32).max(1))
+}
+/// The first packet of OpenVPN, and whether the right one comes back. Nobody is signed in.
+fn speaks_openvpn(to: std::net::SocketAddr, udp: bool) -> Option<()> {
+    use std::io::{Read, Write};
+    let wait = Some(Duration::from_secs(3));
+    let mut hello = [0u8; 14];
+    hello[0] = 7 << 3;
+    hello[1..9].copy_from_slice(&fetch::random::<8>()?);
+    let good = |b: &[u8]| (b.len() >= 14 && b[0] >> 3 == 8).then_some(());
+    let mut b = [0u8; 2048];
+    if udp {
+        let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        s.set_read_timeout(wait).ok()?; s.connect(to).ok()?; s.send(&hello).ok()?;
+        let n = s.recv(&mut b).ok()?;
+        return good(&b[..n]);
+    }
+    let mut s = std::net::TcpStream::connect_timeout(&to, wait?).ok()?;
+    s.set_read_timeout(wait).ok()?;
+    s.write_all(&[&[0, 14][..], &hello].concat()).ok()?;
+    let mut n = [0u8; 2]; s.read_exact(&mut n).ok()?;
+    let n = (u16::from_be_bytes(n) as usize).min(2048);
+    s.read_exact(&mut b[..n]).ok()?;
+    good(&b[..n])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_list_is_sound() {
+        let l: Vec<_> = lines().collect();
+        assert!(l.len() == 50 && l.iter().all(|(r, f)| r.split('/').count() == 2 && !f.is_empty() && f.iter().all(|f| KINDS.iter().any(|k| k.0 == f.0))));
+        assert_eq!(l.iter().map(|x| x.0).collect::<HashSet<_>>().len(), l.len());
+    }
+    #[test]
+    fn reads_only_open_addresses() {
+        let a = |l: &str| address(l, 0).map(|k| (k.0, k.1.to_string(), k.2));
+        assert_eq!(a("8.8.4.4:3128"), Some((0, "8.8.4.4".into(), 3128)));
+        assert_eq!(a("socks5://8.8.4.4:1080/"), Some((2, "8.8.4.4".into(), 1080)));
+        assert_eq!(a("8.8.4.4:8080 US"), Some((0, "8.8.4.4".into(), 8080)));
+        for l in ["", "# x", "10.0.0.1:80", "192.168.1.1:80", "127.0.0.1:80", "100.64.1.1:80", "8.8.4.4:25", "8.8.4.4:3389", "vmess://8.8.4.4:80", "a.example:80", "8.8.4.4"] { assert_eq!(a(l), None, "{l}"); }
+    }
+    #[test]
+    fn reads_the_list_of_the_site() {
+        let l = from_site(r#"{"updated":1,"servers":[{"kind":"socks5","host":"8.8.4.4","port":1080,"country":"US","ms":90},{"kind":"http","host":"8.8.8.8","port":3128,"ms":20},{"kind":"http","host":"192.168.1.1","port":80,"ms":1},{"kind":"http","host":"8.8.8.8","port":25,"ms":1},{"kind":"openvpn","host":"8.8.8.8","port":1194,"ms":3},{"kind":"odd","host":"8.8.8.8","port":80}]}"#);
+        assert_eq!(l.iter().map(|s| (s.host.as_str(), s.ms)).collect::<Vec<_>>(), [("8.8.8.8", 20), ("8.8.4.4", 90)]); assert!(from_site("<html>").is_empty());
+    }
+    #[test]
+    fn unpacks() { assert_eq!(plain64("VGhpcyBpcyBhIHRlc3Qgb2YgdGhlIHVucGFja2luZyBwYXJ0Lg==").unwrap(), b"This is a test of the unpacking part."); assert!(plain64("$$$$").is_none()); }
+    /// Asks GitHub and strangers' servers for real: cargo test -p whoisthere-core free -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn finds_some() {
+        answer(Do::Find);
+        let t = std::time::Instant::now();
+        loop { std::thread::sleep(Duration::from_secs(2)); let s = answer(Do::State); if s.good.len() >= 5 { answer(Do::Stop); } if s.now.is_empty() || t.elapsed().as_secs() > 100 { println!("{} lists, {} without anything, {} addresses, {} of {} tried, {:?}", s.sources.len(), s.sources.iter().filter(|s| !s.error.is_empty()).count(), s.found, s.done, s.total, s.good.iter().map(|g| (g.kind, &g.country, g.ms)).collect::<Vec<_>>()); for x in s.sources.iter().filter(|s| !s.error.is_empty()) { println!("  {} {}", x.repo, x.error); } assert!(!s.good.is_empty()); return; } }
+    }
+}

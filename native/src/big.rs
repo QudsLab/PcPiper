@@ -19,17 +19,6 @@ fn with<T>(w: &BigWindow, f: impl FnOnce(&mut Traffic, &BigWindow) -> T) -> Opti
 fn clock() -> f64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()) }
 pub fn point(p: &whoisthere_core::model::Point) -> Point { Point { ts: p.ts, rx: p.rx, tx: p.tx, idle: p.idle } }
 
-/// How far the clock on the wall is ahead of the world's, in seconds.
-fn zone() -> i64 {
-    use windows_sys::Win32::System::Time::*;
-    unsafe {
-        let mut z: TIME_ZONE_INFORMATION = std::mem::zeroed();
-        let extra = match GetTimeZoneInformation(&mut z) { TIME_ZONE_ID_DAYLIGHT => z.DaylightBias, TIME_ZONE_ID_STANDARD => z.StandardBias, _ => 0 };
-        -(z.Bias + extra) as i64 * 60
-    }
-}
-const TIME_ZONE_ID_STANDARD: u32 = 1;
-const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
 
 pub fn open(w: &BigWindow) {
     let _ = w.show();
@@ -40,6 +29,10 @@ pub fn open(w: &BigWindow) {
     win.with_winit_window(|w| w.focus_window());
     tick(w.as_weak(), Duration::from_millis(1));
 }
+/// Another window or a link leads to a place in this one.
+pub enum To { Account, App(String), Page(usize), Here }
+pub static WINDOW: std::sync::OnceLock<slint::Weak<BigWindow>> = std::sync::OnceLock::new();
+pub fn go(to: To) { if let Some(w) = WINDOW.get() { let _ = w.upgrade_in_event_loop(move |w| { open(&w); shell(|s| match to { To::Account => s.turn(pcpiper_ui::shell::SETTINGS), To::App(a) => s.cx.open = Some(a), To::Page(p) => s.turn(p), To::Here => {} }); wake(&w.as_weak()); }); } }
 /// Colours and kinds of graphs, for the whole window.
 fn dress(w: &BigWindow, l: &Look) {
     let c = look::dress(w, l.theme(), &l.pair, &l.line);
@@ -51,7 +44,7 @@ fn wishes(w: &BigWindow) {
     let win = w.window();
     for wish in shell(|s| s.wins()).unwrap_or_default() { match wish {
         Win::Drag => { win.with_winit_window(|w| w.drag_window()); }
-        Win::Small => w.invoke_small(),
+        Win::Small => w.invoke_small(), Win::ShowSmall => if !SEEN.small.load(Relaxed) { w.invoke_small(); },
         Win::Minimize => win.set_minimized(true),
         Win::Maximize => win.set_maximized(!win.is_maximized()),
         Win::Close => { let _ = w.hide(); closed(w); }
@@ -64,6 +57,7 @@ fn closed(w: &BigWindow) {
     SEEN.big.store(false, Relaxed);
     shell(|s| s.closed());
     for (tag, job) in shell(|s| s.jobs()).unwrap_or_default() { does::it(w.as_weak(), tag, job); }
+    std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(2)); crate::tidy(true); }); tray::left();
 }
 /// Draws, and comes back when the picture has moved far enough to be seen.
 fn tick(w: slint::Weak<BigWindow>, after: Duration) {
@@ -101,8 +95,10 @@ fn tick(w: slint::Weak<BigWindow>, after: Duration) {
 pub fn answer(w: &slint::Weak<BigWindow>, tag: pcpiper_ui::shell::Tag, a: pcpiper_ui::shell::Answer) { shell(|s| s.answer(tag, a)); wake(w); }
 
 pub fn prepare(w: &BigWindow, small: slint::Weak<SmallWindow>, tell: mpsc::Sender<()>) {
-    PAGE.with(|p| *p.borrow_mut() = Some(Traffic::new(w, zone())));
-    SHELL.with(|s| { let mut new = Shell::new(w, zone()); new.start(); *s.borrow_mut() = Some(new); });
+    w.global::<pcpiper_ui::Look>().on_corner(|x, y, which, _| pcpiper_ui::texture::corner(x, y, which));
+    let _ = WINDOW.set(w.as_weak());
+    PAGE.with(|p| *p.borrow_mut() = Some(Traffic::new(w, desk::zone())));
+    SHELL.with(|s| { let mut new = Shell::new(w, desk::zone()); new.start(); *s.borrow_mut() = Some(new); });
     let me = w.as_weak();
     w.window().on_close_requested(move || { if let Some(w) = me.upgrade() { closed(&w); } slint::CloseRequestResponse::HideWindow });
     let say = tell.clone();
@@ -112,6 +108,7 @@ pub fn prepare(w: &BigWindow, small: slint::Weak<SmallWindow>, tell: mpsc::Sende
     macro_rules! to { ($name:ident, |$s:ident $(, $a:ident)*| $f:expr) => { { let me = w.as_weak(); w.$name(move |$($a),*| { if shell(|$s| $f).unwrap_or(false) { wake(&me); } }); } } }
     to!(on_pointer, |s, what, x, y| s.point(what, x, y));
     to!(on_wheel, |s, x, y, by| s.wheel(x, y, by));
+    { let me = w.as_weak(); w.on_other(move |col, key, x, y| { shell(|s| s.row_menu(col, &key, (x, y))); wake(&me); }); }
     to!(on_act, |s, key| { s.act(key); true });
     to!(on_edited, |s, i, text| { s.edited(i, &text); true });
     to!(on_done, |s, _i| { s.entered(); true });

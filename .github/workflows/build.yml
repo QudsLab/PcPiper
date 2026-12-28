@@ -1,15 +1,103 @@
 name: Build
 on:
-  push: {branches: [main]}
+  push: {branches: [main, 'try-*']}
   pull_request:
 permissions: {contents: read}
+concurrency: {group: "${{ github.ref }}", cancel-in-progress: true}
+# Each system builds its own package, installs it, opens every page once and keeps the pictures.
 jobs:
   windows:
-    runs-on: windows-latest
-    timeout-minutes: 30
+    strategy: {fail-fast: false, matrix: {include: [{on: windows-latest, chip: x64, file: setup}, {on: windows-11-arm, chip: arm64, file: arm64-setup}]}}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - run: cargo build --release --workspace --locked
+      - uses: Swatinem/rust-cache@v2
+      - run: ./build.ps1
+        shell: pwsh
       # Tests that read real hardware or measure a busy computer have no use on a rented one.
-      - run: >-
-          cargo test --workspace --locked -- --skip engine:: --skip win::
+      - run: cargo test --workspace --locked -- --skip engine:: --skip win::
+      - name: Install it, open every page, remove it
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem output/*-${{ matrix.file }}.exe | Select-Object -First 1
+          $p = Start-Process $setup.FullName '--silent' -Wait -PassThru; if ($p.ExitCode -ne 0) { throw "The installer ended with $($p.ExitCode)" }
+          $exe = "$env:ProgramFiles\PcPiper\PcPiper.exe"; if (-not (Test-Path $exe)) { throw 'It was not installed' }
+          $p = Start-Process $exe 'tour', "$PWD\tour" -Wait -PassThru; if ($p.ExitCode -ne 0) { throw "It ended with $($p.ExitCode)" }
+          python tools/check_tour.py tour; if ($LASTEXITCODE -ne 0) { throw 'Something was not right' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "tour-windows-${{ matrix.chip }}", path: tour}
+      - uses: actions/upload-artifact@v4
+        with: {name: "package-windows-${{ matrix.chip }}", path: output/*.exe}
+
+  linux:
+    strategy: {fail-fast: false, matrix: {include: [{on: ubuntu-22.04, chip: x64}, {on: ubuntu-22.04-arm, chip: arm64}]}}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y rpm xvfb xauth
+      - run: bash packaging/linux/build.sh
+      - run: cargo test --locked -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui
+        env: {PCPIPER_SPARE: 1}
+      - name: Install it and open every page
+        run: |
+          sudo apt-get install -y ./output/*.deb
+          curl -s --limit-rate 300k -o /dev/null 'https://speed.cloudflare.com/__down?bytes=40000000' &
+          xvfb-run -a -s '-screen 0 1600x1000x24' pcpiper tour "$PWD/tour"
+          python3 tools/check_tour.py tour --traffic
+          pcpiper --version; desktop-file-validate /usr/share/applications/pcpiper.desktop || true
+          sudo apt-get remove -y pcpiper; test ! -e /usr/bin/pcpiper
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "tour-linux-${{ matrix.chip }}", path: tour}
+      - uses: actions/upload-artifact@v4
+        with: {name: "package-linux-${{ matrix.chip }}", path: "output/*.deb\noutput/*.rpm"}
+
+  # The packages on other Linux systems than the one they were built on.
+  elsewhere:
+    needs: linux
+    strategy: {fail-fast: false, matrix: {image: ['debian:12', 'debian:13', 'ubuntu:24.04', 'fedora:latest', 'opensuse/tumbleweed']}}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: {name: package-linux-x64, path: package}
+      - run: |
+          cat > run.sh <<'S'
+          set -e
+          case "$1" in
+            debian*|ubuntu*) export DEBIAN_FRONTEND=noninteractive; apt-get update -q; apt-get install -yq xvfb xauth python3 /w/package/*.deb ;;
+            fedora*) dnf install -yq xorg-x11-server-Xvfb xorg-x11-xauth python3 /w/package/*.rpm ;;
+            opensuse*) zypper -n install xorg-x11-server-Xvfb xauth python3 && zypper -n --no-gpg-checks install --allow-unsigned-rpm /w/package/*.rpm ;;
+          esac
+          Xvfb :7 -screen 0 1600x1000x24 & sleep 2
+          DISPLAY=:7 pcpiper tour /w/tour; python3 /w/tools/check_tour.py /w/tour
+          S
+          docker run --rm -v "$PWD:/w" '${{ matrix.image }}' bash /w/run.sh '${{ matrix.image }}'
+
+  macos:
+    strategy: {fail-fast: false, matrix: {include: [{on: macos-15, chip: arm64}, {on: macos-15-intel, chip: x64}]}}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: bash packaging/macos/build.sh
+      - run: cargo test --locked -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui
+        env: {PCPIPER_SPARE: 1}
+      - name: Install it and open every page
+        run: |
+          hdiutil attach output/*.dmg -mountpoint /tmp/pcpiper; cp -R /tmp/pcpiper/PcPiper.app /Applications/; hdiutil detach /tmp/pcpiper
+          curl -s --limit-rate 300k -o /dev/null 'https://speed.cloudflare.com/__down?bytes=40000000' &
+          /Applications/PcPiper.app/Contents/MacOS/PcPiper tour "$PWD/tour"
+          python3 tools/check_tour.py tour --traffic
+          open -a PcPiper; sleep 6; pgrep -x PcPiper; open 'pcpiper://signin?code=short'; sleep 2; screencapture -x tour/screen.png || true; pkill -x PcPiper; sleep 2; ! pgrep -x PcPiper
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "tour-macos-${{ matrix.chip }}", path: tour}
+      - uses: actions/upload-artifact@v4
+        with: {name: "package-macos-${{ matrix.chip }}", path: output/*.dmg}

@@ -13,5 +13,18 @@ serde.workspace = true
 serde_json.workspace = true
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
 png = "0.17" # the pictures of programs
+
+[target.'cfg(windows)'.dependencies]
 windows-service = "0.8"
 windows-sys.workspace = true
+
+# The pictures of programs lie in files of several kinds here.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+image = { version = "0.25", default-features = false, features = ["png"] }
+resvg = { version = "0.49", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+# Looks for fontconfig when it starts, so building needs nothing of it.
+fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }

@@ -65,7 +65,7 @@ impl Tor {
         drop((a, b));
         let file = dir.join("torrc");
         std::fs::write(&file, settings(dir, &exe, socks, control, exit))?;
-        use std::os::windows::process::CommandExt;
+        use crate::win::CommandExt;
         const NO_WINDOW: u32 = 0x0800_0000;
         let mut child = Command::new(&exe).arg("-f").arg(&file).arg("--defaults-torrc").arg(dir.join("none")).arg("--ignore-missing-torrc").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(NO_WINDOW).spawn()?;
         let (at, out) = (Arc::new(Mutex::new((0, "Starting".to_string()))), child.stdout.take().unwrap());

@@ -51,7 +51,7 @@ impl Tunnel {
         if win::process::list().iter().any(|p| p.name.eq_ignore_ascii_case("wiresock-client.exe") || p.name.eq_ignore_ascii_case("wiresock-client-service.exe")) { return Err("WireSock already runs with another tunnel. Turn that one off first.".into()); }
         let file = dir.join("tunnel.conf");
         std::fs::write(&file, config)?;
-        use std::os::windows::process::CommandExt;
+        use crate::win::CommandExt;
         const NO_WINDOW: u32 = 0x0800_0000;
         let child = Command::new(exe).args(["run", "-config"]).arg(&file).args(["-log-level", "info"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(NO_WINDOW).spawn();
         let mut child = match child { Ok(c) => c, Err(e) => { let _ = std::fs::remove_file(&file); return Err(e.into()); } };

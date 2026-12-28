@@ -5,8 +5,8 @@ import { Word, Num, Dot, IconButton, Cells, Reading } from "parts.slint";
 export component Board inherits Rectangle {
     in property <bool> speeds: true; in property <string> down; in property <string> up;
     in property <bool> chart: true; in property <image> picture; in property <length> tall: 30px;
-    in property <string> busiest; in property <[Reading]> readings; in property <bool> buttons: true;
-    callback open; callback shut;
+    in property <string> busiest; in property <string> busiest-much; in property <[Reading]> readings; in property <bool> buttons: true;
+    callback app; callback open; callback shut;
     height: column.preferred-height;
     column := VerticalLayout {
         x: 0px; y: 0px; width: 100%; spacing: 8px; alignment: start;
@@ -24,7 +24,14 @@ export component Board inherits Rectangle {
             }
         }
         if root.chart: Image { height: root.tall; source: root.picture; image-fit: fill; accessible-role: image; accessible-label: "Traffic of the last minutes"; }
-        if root.busiest != "": Word { text: root.busiest; font-size: 12px; color: Look.body; overflow: elide; }
+        // Which app moves the most just now. A click leads to it in the large window.
+        if root.busiest != "": Rectangle {
+            height: 26px; border-radius: 7px; border-width: 1px; border-color: Look.hair2; background: look-at.has-hover && root.busiest-much != "" ? Look.raise : transparent;
+            accessible-role: button; accessible-label: "Busiest app: " + root.busiest; accessible-action-default => { root.app(); }
+            Word { x: 9px; width: parent.width - much.width - 24px; height: 100%; text: root.busiest; font-size: 12px; color: Look.body; overflow: elide; vertical-alignment: center; }
+            much := Num { x: parent.width - self.width - 9px; height: 100%; text: root.busiest-much; font-size: 12px; }
+            look-at := TouchArea { mouse-cursor: root.busiest-much != "" ? pointer : default; clicked => { root.app(); } }
+        }
         if root.readings.length > 0: HorizontalLayout { padding-right: 3px; Cells { readings: root.readings; } }
     }
 }
@@ -32,7 +39,7 @@ export component Board inherits Rectangle {
 export component SmallWindow inherits Window {
     in property <bool> speeds <=> board.speeds; in property <string> down <=> board.down; in property <string> up <=> board.up;
     in property <bool> chart <=> board.chart; in property <image> picture <=> board.picture; in property <length> tall <=> board.tall;
-    in property <string> busiest <=> board.busiest; in property <[Reading]> readings <=> board.readings;
+    in property <string> busiest <=> board.busiest; in property <string> busiest-much <=> board.busiest-much; callback app <=> board.app; in property <[Reading]> readings <=> board.readings;
     out property <length> needs: board.height + 21px;
     callback open <=> board.open; callback shut <=> board.shut; callback drag; callback menu(string, string);
     title: "PcPiper, small"; no-frame: true; always-on-top: true; width: 250px; background: Look.panel; default-font-family: Look.words;

@@ -9,6 +9,18 @@ extern "system" {
     fn NtQueryInformationProcess(process: HANDLE, class: i32, buf: *mut c_void, len: u32, need: *mut u32) -> i32;
 }
 
+/// Who runs this program, as Windows numbers people, and whether with administrator rights.
+pub fn me() -> (String, bool) {
+    use windows_sys::Win32::Security::{Authorization::ConvertSidToStringSidW, *};
+    let (mut token, mut up, mut n, mut who, mut name): (HANDLE, u32, u32, [u64; 32], *mut u16) = (null_mut(), 0, 0, [0; 32], null_mut());
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 { return Default::default(); }
+        GetTokenInformation(token, TokenElevation, (&mut up as *mut u32).cast(), 4, &mut n);
+        let ok = GetTokenInformation(token, TokenUser, who.as_mut_ptr().cast(), 256, &mut n) != 0 && ConvertSidToStringSidW((*(who.as_ptr() as *const TOKEN_USER)).User.Sid, &mut name) != 0;
+        CloseHandle(token); let sid = if ok { text_at(name) } else { String::new() }; if ok { LocalFree(name.cast()); } (sid, up != 0)
+    }
+}
+
 /// Counters as Windows keeps them: they only grow.
 #[derive(Clone, Debug)]
 pub struct Raw {
@@ -27,14 +39,17 @@ pub struct Raw {
 
 /// Every process in one question. Works without administrator rights, also for other people's processes.
 pub fn list() -> Vec<Raw> {
-    const PROCESSES: i32 = 5;
+    // The full list also says what went to a disk. Without administrator rights there is only the short one, which
+    // counts everything a program reads and writes, also what it says to another program.
+    static KIND: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(148);
+    use std::sync::atomic::Ordering::Relaxed; let kind = KIND.load(Relaxed); let full = kind == 148;
     const TOO_SMALL: i32 = 0xC000_0004u32 as i32;
     let mut buf: Vec<u64> = vec![0; 128 * 1024];
     let filled = loop {
         let mut need = 0;
-        let r = unsafe { NtQuerySystemInformation(PROCESSES, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut need) };
+        let r = unsafe { NtQuerySystemInformation(kind, buf.as_mut_ptr().cast(), (buf.len() * 8) as u32, &mut need) };
         if r == TOO_SMALL && buf.len() < 16 << 20 { buf.resize((need as usize / 8 + 16 * 1024).max(buf.len() * 2), 0); continue; }
-        if r < 0 { return vec![]; }
+        if r < 0 { if full { KIND.store(5, Relaxed); return list(); } return vec![]; }
         break need as usize;
     };
     let (base, mut at, mut out) = (buf.as_ptr() as *const u8, 0usize, Vec::with_capacity(400));
@@ -47,7 +62,11 @@ pub fn list() -> Vec<Raw> {
             let (len, name) = ((p.add(56) as *const u16).read_unaligned() as usize / 2, (p.add(64) as *const *const u16).read_unaligned());
             let pid = u8_(80) as u32;
             let name = if name.is_null() { if pid == 0 { "Idle".into() } else { "System".into() } } else { String::from_utf16_lossy(std::slice::from_raw_parts(name, len)) };
-            out.push(Raw { pid, parent: u8_(88) as u32, name, created: u8_(32) as i64, cpu: (u8_(40) + u8_(48)) as i64, ram: u8_(8), read: u8_(232), write: u8_(240), threads: u4(4), handles: u4(96) });
+            // 256 bytes, 136 for each thread, then the counters of the disks, and where the owner stands.
+            let more = 256 + u4(4) as usize * 136; let end = if u4(0) == 0 { filled - at } else { u4(0) as usize };
+            if full && pid == std::process::id() { let sid = if more + 56 <= end { u4(more + 52) as usize } else { 0 }; if sid < more || sid + 8 > end || *p.add(sid) != 1 || *p.add(sid + 1) > 15 { KIND.store(5, Relaxed); return list(); } }
+            let (read, write) = if full && more + 16 <= end { (u8_(more), u8_(more + 8)) } else { (u8_(232), u8_(240)) };
+            out.push(Raw { pid, parent: u8_(88) as u32, name, created: u8_(32) as i64, cpu: (u8_(40) + u8_(48)) as i64, ram: u8_(8), read, write, threads: u4(4), handles: u4(96) });
             match u4(0) { 0 => break, next => at += next as usize }
         }
     }
@@ -127,6 +146,24 @@ pub fn closer(pid: u32, created: i64) -> Result<Closer, String> {
         }
         CloseHandle(h);
         Ok(out)
+    }
+}
+
+/// The process whose window is in front. Store apps are shown in a frame that belongs to Windows: the app inside counts.
+pub fn front() -> Option<u32> {
+    use windows_sys::{core::BOOL, Win32::UI::WindowsAndMessaging::*};
+    unsafe extern "system" fn other(h: HWND, to: isize) -> BOOL {
+        let (to, mut pid) = (&mut *(to as *mut (u32, u32)), 0);
+        GetWindowThreadProcessId(h, &mut pid);
+        if pid != 0 && pid != to.0 { to.1 = pid; 0 } else { 1 }
+    }
+    unsafe {
+        let (h, mut pid) = (GetForegroundWindow(), 0);
+        if h.is_null() || IsIconic(h) != 0 { return None; }
+        GetWindowThreadProcessId(h, &mut pid);
+        if pid == 0 { return None; }
+        if path(pid).to_lowercase().ends_with("\\applicationframehost.exe") { let mut two = (pid, 0u32); EnumChildWindows(h, Some(other), &mut two as *mut _ as isize); if two.1 != 0 { return Some(two.1); } }
+        Some(pid)
     }
 }
 

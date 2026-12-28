@@ -64,7 +64,7 @@ impl Ovpn {
         std::fs::write(&files[0], config)?;
         c.arg("--config").arg(&files[0]).args(["--route-nopull", "--route", "0.0.0.0", "0.0.0.0", "vpn_gateway", "9000", "--script-security", "1", "--auth-nocache", "--auth-retry", "none", "--suppress-timestamps", "--verb", "3"]);
         if login { std::fs::write(&files[1], format!("{}\n{}\n", user.replace(['\r', '\n'], ""), password.replace(['\r', '\n'], "")))?; c.arg("--auth-user-pass").arg(&files[1]); }
-        use std::os::windows::process::CommandExt;
+        use crate::win::CommandExt;
         const NO_WINDOW: u32 = 0x0800_0000;
         let at = Arc::new(Mutex::new(Tunneled { id: id.into(), says: "Starting".into(), ..Default::default() }));
         let child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(NO_WINDOW).spawn();

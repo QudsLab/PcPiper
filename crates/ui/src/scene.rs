@@ -43,6 +43,14 @@ impl Tones {
         let kinds = if dark { [0xff7d7d7d, 0xff3f93f0, 0xffd9801f, 0xff1fa37a, 0xff9a6cf0, 0xffe0568a, 0xffa88a1a] } else { [0xffaeb5be, 0xff5a9fe6, 0xffe39a55, 0xff4bb291, 0xffa284ea, 0xffe27b9f, 0xffc2a63c] };
         Tones { page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid, rx: 0xff00_0000 | c.rx, tx: 0xff00_0000 | c.tx, bad: if dark { 0xffe5484d } else { 0xffc42b3a }, fresh: if dark { 0xffe8b04b } else { 0xffa66e00 }, chosen: 0x1a00_0000 | ink & 0xff_ffff, dark, fx: c.fx, kinds }
     }
+    /// A box on glass: thinner glass, so what lies behind both still shows.
+    pub fn inner(&self) -> u32 { thin(self.bar, 0.45) }
+    /// The edge of glass, and where light falls on it.
+    pub fn edge(&self) -> u32 { thin(self.ink, 0.15) }
+    /// Behind the one of several that is chosen, so it is found at once.
+    pub fn lit(&self) -> u32 { thin(self.rx, if self.dark { 0.26 } else { 0.2 }) }
+    /// Words on the colour of received.
+    pub fn on_rx(&self) -> u32 { let f = |s: u32| (self.rx >> s & 255) as f32; if f(16) * 0.299 + f(8) * 0.587 + f(0) * 0.114 > 150.0 { 0xff0c0c0d } else { 0xffffffff } }
     pub fn pair(&self) -> look::Colours { look::Colours { rx: self.rx & 0xff_ffff, tx: self.tx & 0xff_ffff, line: self.hair2 & 0xff_ffff, grid: self.grid & 0xff_ffff, fx: self.fx } }
 }
 pub fn thin(c: u32, part: f32) -> u32 { ((part.clamp(0.0, 1.0) * 255.0) as u32) << 24 | c & 0xff_ffff }
@@ -51,18 +59,18 @@ pub fn thin(c: u32, part: f32) -> u32 { ((part.clamp(0.0, 1.0) * 255.0) as u32) 
 #[derive(Clone, Default)]
 pub struct Pic { pub n: u64, pub i: Image }
 #[derive(Clone, Default)]
-pub struct Piece { pub r: R, pub fill: u32, pub line: u32, pub round: f32, pub thick: f32, pub text: String, pub size: f32, pub font: u8, pub ink: u32, pub align: u8, pub wrap: bool, pub pic: Pic, pub sharp: bool, pub tint: u32, pub say: String, pub key: i32, pub on: bool }
+pub struct Piece { pub r: R, pub fill: u32, pub line: u32, pub round: f32, pub thick: f32, pub text: String, pub size: f32, pub font: u8, pub ink: u32, pub align: u8, pub wrap: bool, pub pic: Pic, pub sharp: bool, pub tint: u32, pub say: String, pub key: i32, pub on: bool, /** Glass on the ground of the window. */ pub frost: bool }
 impl PartialEq for Piece {
-    fn eq(&self, o: &Piece) -> bool { self.r == o.r && self.fill == o.fill && self.line == o.line && self.round == o.round && self.thick == o.thick && self.size == o.size && self.font == o.font && self.ink == o.ink && self.align == o.align && self.wrap == o.wrap && self.pic.n == o.pic.n && self.sharp == o.sharp && self.tint == o.tint && self.key == o.key && self.on == o.on && self.text == o.text && self.say == o.say }
+    fn eq(&self, o: &Piece) -> bool { self.r == o.r && self.fill == o.fill && self.line == o.line && self.round == o.round && self.thick == o.thick && self.size == o.size && self.font == o.font && self.ink == o.ink && self.align == o.align && self.wrap == o.wrap && self.pic.n == o.pic.n && self.sharp == o.sharp && self.tint == o.tint && self.key == o.key && self.on == o.on && self.frost == o.frost && self.text == o.text && self.say == o.say }
 }
 fn colour(c: u32) -> Color { Color::from_argb_encoded(c) }
-impl Piece { fn el(&self) -> El { El { x: self.r.x, y: self.r.y, w: self.r.w, h: self.r.h, fill: colour(self.fill), line: colour(self.line), round: self.round, thick: self.thick, text: self.text.as_str().into(), size: self.size, font: self.font as i32, ink: colour(self.ink), align: self.align as i32, wrap: self.wrap, pic: self.pic.i.clone(), drawn: self.pic.n != 0, sharp: self.sharp, tint: colour(self.tint), say: self.say.as_str().into(), key: self.key, on: self.on } } }
+impl Piece { fn el(&self) -> El { El { x: self.r.x, y: self.r.y, w: self.r.w, h: self.r.h, fill: colour(self.fill), line: colour(self.line), round: self.round, thick: self.thick, text: self.text.as_str().into(), size: self.size, font: self.font as i32, ink: colour(self.ink), align: self.align as i32, wrap: self.wrap, pic: self.pic.i.clone(), drawn: self.pic.n != 0, sharp: self.sharp, tint: colour(self.tint), say: self.say.as_str().into(), key: self.key, on: self.on, frost: self.frost } } }
 
 #[derive(Clone, Copy, Default)]
 struct Hit { id: Id, r: R, cursor: u8 }
 /// What the pointer does to something.
 #[derive(Clone, Copy, Default, Debug)]
-pub struct Touch { pub over: bool, pub click: bool, pub held: bool, pub twice: bool }
+pub struct Touch { pub over: bool, pub click: bool, pub held: bool, pub twice: bool, /** The other button. */ pub right: bool }
 #[derive(Clone, PartialEq, Default)]
 struct Field { id: Id, r: R, hint: String, secret: bool, stamp: i32, wanted: bool }
 struct Kept { stamp: u64, pic: Pic, used: u64 }
@@ -74,32 +82,39 @@ pub struct Ui {
     pub soon: f64,
     /// How charts are drawn, large and small.
     pub graph: Kind, pub small: Kind,
+    /// Charts that are drawn in a way of their own, by name. `rekind`: one of them was changed just now.
+    pub kinds: std::collections::BTreeMap<String, Kind>, pub rekind: bool,
     /// How long lists were the last time.
-    talls: HashMap<Id, f32>,
-    layers: Vec<(R, Vec<Piece>)>, stack: Vec<usize>, hits: Vec<Hit>, old: Vec<Hit>, spots: Vec<Id>, scrolls: Vec<(Id, R, f32)>, offs: HashMap<Id, f32>,
-    began: Id, hot: Id, held: Id, clicked: Id, twice: Id, focus: Id, inside: bool, ring: bool, grabbed: f32,
+    talls: HashMap<Id, f32>, /** Where the mark behind a choice is on its way to the chosen one: place, width, when. */ pub glide: HashMap<Id, (f32, f32, f64)>, /** Since when something is on its way, and when that was last shown. */ pub loading: (f64, f64),
+    layers: Vec<(R, Vec<Piece>)>, stack: Vec<usize>, hits: Vec<Hit>, old: Vec<Hit>, spots: Vec<Id>, scrolls: Vec<(Id, R, f32)>, opened: Vec<(usize, f32, R)>, offs: HashMap<Id, f32>,
+    began: Id, hot: Id, held: Id, /** The page asks something, and all behind it is soft. */ pub veiled: bool, /** The logo and what shines may move. */ pub moves: bool, clicked: Id, twice: Id, right: Id, focus: Id, inside: bool, ring: bool, grabbed: f32,
     count: usize, fields: Vec<Field>, was: Vec<Field>, texts: HashMap<Id, (String, i32)>, wanted: Id,
+    /// What lies behind the sheets, and how many of them there are in this picture.
+    pub back: Option<crate::texture::Back>, pub sheets: usize,
+    /// The largest panel: under it the ground is left out.
+    pub hole: R,
     cache: HashMap<u64, Kept>, serial: u64, turn: u64, areas_was: Vec<R>,
     shown: Vec<Shown>, top: Rc<VecModel<Layer>>, inputs: Rc<VecModel<Input>>, areas: Rc<VecModel<Area>>,
 }
 impl Ui {
     pub fn new(w: &BigWindow) -> Ui {
-        let u = Ui { t: Tones::of("ash", "sky", ""), scale: 1.0, size: (0.0, 0.0), clock: 0.0, mouse: (-1.0, -1.0), from: (0.0, 0.0), esc: false, enter: false, keys: String::new(), soon: 9.0, graph: Kind::Line, small: Kind::Bars, talls: HashMap::new(), layers: vec![], stack: vec![], hits: vec![], old: vec![], spots: vec![], scrolls: vec![], offs: HashMap::new(), began: 0, hot: 0, held: 0, clicked: 0, twice: 0, focus: 0, inside: false, ring: false, grabbed: 0.0,
-            count: 0, fields: vec![], was: vec![], texts: HashMap::new(), wanted: 0, cache: HashMap::new(), serial: 0, turn: 0, areas_was: vec![], shown: vec![], top: Default::default(), inputs: Default::default(), areas: Default::default() };
+        let u = Ui { t: Tones::of("ash", "sky", ""), scale: 1.0, size: (0.0, 0.0), clock: 0.0, loading: (0.0, -9.0), mouse: (-1.0, -1.0), from: (0.0, 0.0), esc: false, enter: false, keys: String::new(), soon: 9.0, graph: Kind::Line, small: Kind::Bars, kinds: Default::default(), rekind: false, talls: HashMap::new(), glide: HashMap::new(), layers: vec![], stack: vec![], hits: vec![], old: vec![], spots: vec![], scrolls: vec![], opened: vec![], offs: HashMap::new(), began: 0, hot: 0, held: 0, veiled: false, moves: true, clicked: 0, twice: 0, right: 0, focus: 0, inside: false, ring: false, grabbed: 0.0,
+            count: 0, fields: vec![], was: vec![], texts: HashMap::new(), wanted: 0, back: None, sheets: 0, hole: R::default(), cache: HashMap::new(), serial: 0, turn: 0, areas_was: vec![], shown: vec![], top: Default::default(), inputs: Default::default(), areas: Default::default() };
         w.set_layers(ModelRc::from(u.top.clone())); w.set_inputs(ModelRc::from(u.inputs.clone())); w.set_areas(ModelRc::from(u.areas.clone()));
         u
     }
     pub fn begin(&mut self, w: &BigWindow, clock: f64) {
         self.scale = w.window().scale_factor();
         let s = w.window().size().to_logical(self.scale);
-        self.size = (s.width, s.height); self.clock = clock; self.soon = 9.0; self.turn += 1;
-        self.layers.clear(); self.hits.clear(); self.spots.clear(); self.scrolls.clear(); self.fields.clear();
+        self.size = (s.width, s.height); self.clock = clock; self.soon = 9.0; self.turn += 1; self.sheets = 0; self.veiled = false; self.hole = R::default();
+        self.layers.clear(); self.hits.clear(); self.spots.clear(); self.scrolls.clear(); self.opened.clear(); self.fields.clear();
         self.stack.clear(); self.layer(r(0.0, 0.0, s.width, s.height));
     }
     /// Shows what was said since `begin`. True: something was pressed, so it has to be said once more.
     pub fn end(&mut self, w: &BigWindow, areas: Vec<R>) -> bool {
-        let again = self.clicked != 0 || self.twice != 0 || self.esc || self.enter || !self.keys.is_empty();
-        self.clicked = 0; self.twice = 0; self.began = 0; self.esc = false; self.enter = false; self.keys.clear();
+        let again = self.clicked != 0 || self.twice != 0 || self.right != 0 || self.esc || self.enter || !self.keys.is_empty();
+        w.set_hole_x(self.hole.x); w.set_hole_y(self.hole.y); w.set_hole_w(self.hole.w); w.set_hole_h(self.hole.h);
+        self.clicked = 0; self.twice = 0; self.right = 0; self.began = 0; self.esc = false; self.enter = false; self.keys.clear();
         for (i, (at, els)) in std::mem::take(&mut self.layers).into_iter().enumerate() {
             if i == self.shown.len() { let model = Rc::new(VecModel::default()); self.top.push(Layer { x: at.x, y: at.y, w: at.w, h: at.h, els: ModelRc::from(model.clone()) }); self.shown.push(Shown { r: at, els: vec![], model }); }
             let s = &mut self.shown[i];
@@ -142,13 +157,14 @@ impl Ui {
             2 => { let h = std::mem::take(&mut self.held); self.aim(); if h != 0 && self.hot == h { self.clicked = h; } true }
             3 => { self.inside = false; if self.held == 0 { self.mouse = (-1.0, -1.0); } self.aim(); true }
             4 => { self.aim(); self.twice = self.hot; true }
+            5 => { if self.held != 0 { return false; } self.aim(); self.right = self.hot; self.ring = false; self.focus = 0; true }
             _ => { self.aim(); self.held != 0 || was != self.hot || self.old.iter().any(|h| h.id == self.hot && h.cursor >= 2) }
         }
     }
     /// The wheel. True: a list moved. False: whoever is under the pointer may use it.
     pub fn wheel(&mut self, x: f32, y: f32, by: f32) -> bool {
         self.mouse = (x, y);
-        let Some((id, _, most)) = self.scrolls.iter().rev().find(|s| s.1.has((x, y))).copied() else { return false };
+        let Some((id, _, most)) = self.scrolls.iter().rev().find(|s| s.1.has((x, y)) && s.2 > 0.0).copied() else { return false };
         let o = self.offs.entry(id).or_default(); *o = (*o - by * 1.4).clamp(0.0, most); true
     }
     pub fn act(&mut self, key: i32) { if let Some(id) = self.spots.get(key as usize) { self.clicked = *id; } }
@@ -171,27 +187,29 @@ impl Ui {
     pub fn enter(&mut self) { self.enter = true; }
 
     // ---------- layers
-    fn at(&mut self) -> &mut (R, Vec<Piece>) { let i = *self.stack.last().unwrap(); &mut self.layers[i] }
+    pub fn at(&mut self) -> &mut (R, Vec<Piece>) { let i = *self.stack.last().unwrap(); &mut self.layers[i] }
     /// What follows lies over everything before it and is cut off at `at`.
-    pub fn layer(&mut self, at: R) { self.layers.push((at, vec![])); self.count = self.layers.len(); self.stack.push(self.layers.len() - 1); }
+    pub fn layer(&mut self, at: R) { let at = self.even(at); self.layers.push((at, vec![])); self.count = self.layers.len(); self.stack.push(self.layers.len() - 1); }
     pub fn close(&mut self) { if self.stack.len() > 1 { self.stack.pop(); } }
     /// A list that can be longer than its place. `f` gets the rectangle of all of it; what is outside is not made.
-    pub fn scroll(&mut self, id: Id, at: R, inside: f32, f: impl FnOnce(&mut Ui, R)) {
-        let most = (inside - at.h).max(0.0);
-        let bar = r(at.right() - 9.0, at.y, 9.0, at.h);
-        let tall = (at.h * at.h / inside.max(1.0)).max(28.0);
-        let grip = id ^ 0x5c;
+    pub fn scroll(&mut self, id: Id, at: R, inside: f32, f: impl FnOnce(&mut Ui, R)) { let p = self.open_list(id, at, inside); f(self, p); self.shut_list(); }
+    /// The two ends of `scroll`, for what does not fit into one function. The bar stands at the right edge of `at`.
+    pub fn open_list(&mut self, id: Id, at: R, inside: f32) -> R {
+        let most = (inside - at.h).max(0.0); let tall = (at.h * at.h / inside.max(1.0)).max(28.0); let grip = id ^ 0x5c;
         if self.held == grip { let d = (self.mouse.1 - self.from.1) / (at.h - tall).max(1.0) * most; let v = (self.grabbed + d).clamp(0.0, most); self.offs.insert(id, v); }
         let off = { let o = self.offs.entry(id).or_default(); *o = o.clamp(0.0, most); *o };
         if self.held != grip { self.grabbed = if self.hot == grip { off } else { self.grabbed }; }
-        self.layer(at); let i = self.scrolls.len(); self.scrolls.push((id, at, most));
-        f(self, r(at.x, at.y - off.round(), at.w, inside));
+        self.layer(at); self.opened.push((self.scrolls.len(), inside, at)); self.scrolls.push((id, at, most));
+        r(at.x, at.y - off.round(), at.w, inside)
+    }
+    pub fn shut_list(&mut self) {
+        let Some((i, inside, at)) = self.opened.pop() else { return }; let (id, _, most) = self.scrolls[i];
         if most > 1.0 {
-            let y = at.y + (at.h - tall) * off / most;
-            let t = self.hit_as(grip, bar, 0);
-            self.rect(r(at.right() - 4.0, y, 3.0, tall), if t.over || t.held { self.t.soft } else { self.t.hair2 }, 0, 1.5);
+            let off = self.offs.get(&id).copied().unwrap_or(0.0); let tall = (at.h * at.h / inside.max(1.0)).max(28.0); let y = at.y + (at.h - tall) * off / most; let c = self.t.soft;
+            let t = self.hit_as(id ^ 0x5c, r(at.right() - 9.0, at.y, 9.0, at.h), 0); let on = t.over || t.held; let w = if on { 4.0 } else { 2.0 };
+            self.rect(r(at.right() - 2.0 - w, y, w, tall), thin(c, if on { 0.8 } else { 0.35 }), 0, w / 2.0);
         }
-        self.scrolls[i].2 = most; self.close();
+        self.close();
     }
     /// The same when only drawing it tells how long it is: `f` gives that back.
     pub fn flow(&mut self, id: Id, at: R, f: impl FnOnce(&mut Ui, R) -> f32) {
@@ -199,6 +217,9 @@ impl Ui {
         self.scroll(id, at, was, |ui, p| now = f(ui, p));
         if (now - was).abs() > 0.5 { self.talls.insert(id, now); self.soon = 0.008; }
     }
+    /// How high something was the last time, and how high it is now.
+    pub fn tall(&self, id: Id, first: f32) -> f32 { self.talls.get(&id).copied().unwrap_or(first) }
+    pub fn set_tall(&mut self, id: Id, h: f32) { if self.talls.get(&id).is_none_or(|o| (o - h).abs() > 0.5) { self.talls.insert(id, h); self.soon = 0.008; } }
     /// When it is drawn again at the latest.
     pub fn again(&mut self, secs: f64) { self.soon = self.soon.min(secs); }
     pub fn scroll_to(&mut self, id: Id, y: f32) { self.offs.insert(id, y.max(0.0)); }
@@ -206,11 +227,16 @@ impl Ui {
     pub fn seen(&mut self, at: R) -> bool { let c = self.at().0; let b = c.both(&at); b.w > 0.0 && b.h > 0.0 }
 
     // ---------- things
+    /// One point of the screen, however large its points are.
+    fn one(&self) -> f32 { self.scale.floor().max(1.0) / self.scale }
+    /// Edges lie on whole points of the screen: between two of them a border would be thick on one side and thin on the other.
+    fn even(&self, a: R) -> R { let k = self.scale; let f = |v: f32| (v * k).round() / k; let (x, y) = (f(a.x), f(a.y)); r(x, y, f(a.x + a.w) - x, f(a.y + a.h) - y) }
     pub fn push(&mut self, mut p: Piece) -> bool {
+        if p.frost || p.line >> 24 != 0 { p.r = self.even(p.r); } else if p.text.is_empty() && p.pic.n == 0 && (p.r.h == 1.0 || p.r.w == 1.0) { let one = self.one(); let e = self.even(p.r); p.r = r(e.x, e.y, if p.r.w == 1.0 { one } else { e.w }, if p.r.h == 1.0 { one } else { e.h }); }
         let l = self.at(); let b = l.0.both(&p.r); if b.w <= 0.0 || b.h <= 0.0 { return false; }
         p.r.x -= l.0.x; p.r.y -= l.0.y; l.1.push(p); true
     }
-    pub fn rect(&mut self, r: R, fill: u32, line: u32, round: f32) { self.push(Piece { r, fill, line, round, thick: if line >> 24 != 0 { 1.0 } else { 0.0 }, ..Default::default() }); }
+    pub fn rect(&mut self, r: R, fill: u32, line: u32, round: f32) { let one = self.one(); self.push(Piece { r, fill, line, round, thick: if line >> 24 != 0 { one } else { 0.0 }, ..Default::default() }); }
     pub fn text(&mut self, r: R, text: &str, size: f32, ink: u32, font: u8, align: u8) { if !text.is_empty() && r.w > 2.0 { self.push(Piece { r, text: text.into(), size, ink, font, align, ..Default::default() }); } }
     pub fn word(&mut self, r: R, text: &str, size: f32, ink: u32) { self.text(r, text, size, ink, W, AL); }
     pub fn num(&mut self, r: R, text: &str, size: f32, ink: u32) { self.text(r, text, size, ink, N, AR); }
@@ -233,6 +259,8 @@ impl Ui {
         let pic = Pic { n: if i.size().width == 0 { 0 } else { self.serial }, i };
         self.cache.insert(key, Kept { stamp, pic: pic.clone(), used: turn }); pic
     }
+    /// Something was pressed or typed and is not told yet.
+    pub fn busy(&self) -> bool { self.clicked != 0 || self.twice != 0 || self.right != 0 || self.esc || self.enter || !self.keys.is_empty() }
     pub fn forget(&mut self) { self.cache.clear(); }
 
     // ---------- touching
@@ -240,7 +268,7 @@ impl Ui {
     pub fn hit_as(&mut self, id: Id, at: R, cursor: u8) -> Touch {
         let c = self.at().0; let at = c.both(&at);
         if at.w > 0.0 && at.h > 0.0 { self.hits.push(Hit { id, r: at, cursor }); }
-        Touch { over: self.hot == id, click: self.clicked == id, held: self.held == id, twice: self.twice == id }
+        Touch { over: self.hot == id, click: self.clicked == id, held: self.held == id, twice: self.twice == id, right: self.right == id }
     }
     pub fn hit(&mut self, id: Id, at: R) -> Touch { self.hit_as(id, at, 1) }
     /// A place that can be pressed, with a name for those who do not see it, and for the keyboard.

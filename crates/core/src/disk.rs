@@ -1,8 +1,11 @@
 //! What fills a drive: every folder with its size. Folders are read by several threads, without administrator
 //! rights, so some folders of Windows stay closed. Links are not followed, so nothing is counted twice through them.
+#[cfg(windows)]
 use crate::win::wide;
 use serde::Serialize;
-use std::{collections::HashMap, io::Write, path::{Path, PathBuf}, ptr::{null, null_mut}, sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc, Condvar, Mutex, MutexGuard}, time::Instant};
+use std::{collections::HashMap, io::Write, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc, Condvar, Mutex, MutexGuard}, time::Instant};
+use std::path::MAIN_SEPARATOR as SEP;
+#[cfg(windows)]
 use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
 
 /// Smaller files are only counted, or a drive with millions of them would fill the memory.
@@ -38,13 +41,34 @@ pub struct Look { pub path: Vec<(u32, String)>, pub tree: Piece, /** Bytes of ea
 #[derive(Serialize, Debug, Default, Clone)]
 pub struct Row { pub i: Option<u32>, pub n: String, pub s: u64, pub f: u32, pub d: u32, pub at: u32, pub t: u8 }
 
+/// A file or folder that was looked for. `i` is its own number when it is a folder, `up` the one it lies in.
+#[derive(Serialize, Debug, Default, Clone, PartialEq)]
+pub struct Hit { pub i: Option<u32>, pub up: u32, pub n: String, /** The folder it lies in. */ pub path: String, pub s: u64, pub t: u8 }
+/// Looks for the small files, which the scan only counted. Dropping it ends the work.
+pub struct Hunt { found: Arc<Mutex<Hunted>>, stop: Arc<AtomicBool> }
+#[derive(Serialize, Debug, Default, Clone)]
+pub struct Hunted { pub words: String, pub done: bool, pub folders: u32, pub of: u32, pub all: u64, pub hits: Vec<Hit> }
+impl Drop for Hunt { fn drop(&mut self) { self.stop.store(true, Relaxed); } }
+impl Hunt { pub fn found(&self) -> Hunted { lock(&self.found).clone() } }
+/// A file of the scan, for those who compare them.
+pub(crate) struct Large { pub folder: u32, pub path: String, pub name: String, pub size: u64, pub kind: u8 }
+/// Every word has to be in the name. `*.mp4` means the end of it.
+struct Words(Vec<(String, bool)>);
+impl Words {
+    fn new(s: &str) -> Words { Words(s.to_lowercase().split_whitespace().map(|w| (w.trim_matches('*').to_string(), w.starts_with('*') && !w.ends_with('*'))).filter(|w| !w.0.is_empty()).collect()) }
+    fn fit(&self, name: &str) -> bool { let n = name.to_lowercase(); !self.0.is_empty() && self.0.iter().all(|(w, end)| if *end { n.ends_with(w.as_str()) } else { n.contains(w.as_str()) }) }
+}
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
 fn ending(name: &str) -> String { name.rsplit_once('.').map_or("", |x| x.1).chars().take(12).collect::<String>().to_lowercase() }
 
 pub(crate) struct Entry { pub name: String, pub dir: bool, pub size: u64, /** Seconds since 1970: made, changed. */ pub made: u32, pub changed: u32 }
+#[cfg(windows)]
 fn secs(filetime: i64) -> u32 { (filetime / 10_000_000 - 11_644_473_600).clamp(0, u32::MAX as i64) as u32 }
 /// None: Windows does not let us in.
+#[cfg(windows)]
 pub(crate) fn read(path: &str, buf: &mut [u64]) -> Option<Vec<Entry>> {
+    use std::ptr::{null, null_mut};
     unsafe {
         let h = CreateFileW(wide(&format!(r"\\?\{path}")).as_ptr(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, null(), OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, null_mut());
         if h == INVALID_HANDLE_VALUE { return None; }
@@ -67,24 +91,41 @@ pub(crate) fn read(path: &str, buf: &mut [u64]) -> Option<Vec<Entry>> {
     }
 }
 
+/// None: the system does not let us in. What is mounted inside of a folder is another drive, so it is left out.
+#[cfg(unix)]
+pub(crate) fn read(path: &str, _: &mut [u64]) -> Option<Vec<Entry>> {
+    use std::os::unix::fs::MetadataExt; let dir = Path::new(path); let mounted = mounted(); let secs = |s: i64| s.clamp(0, u32::MAX as i64) as u32;
+    Some(std::fs::read_dir(dir).ok()?.flatten().filter_map(|e| {
+        let m = e.metadata().ok()?; let is = m.is_dir(); if is && mounted.contains(&e.path()) { return None; }
+        let made = m.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+        // What it takes on the drive, not how long it says it is.
+        Some(Entry { name: e.file_name().to_string_lossy().into_owned(), dir: is, size: m.blocks() * 512, made: secs(made), changed: secs(m.mtime()) })
+    }).collect())
+}
+#[cfg(unix)]
+fn mounted() -> Arc<std::collections::HashSet<PathBuf>> {
+    type Kept = Option<(Instant, Arc<std::collections::HashSet<PathBuf>>)>; static KEPT: Mutex<Kept> = Mutex::new(None); let mut g = lock(&KEPT);
+    if let Some((t, l)) = &*g { if t.elapsed().as_secs() < 20 { return l.clone(); } } let l = Arc::new(crate::win::mounts().into_iter().collect()); *g = Some((Instant::now(), Arc::clone(&l))); l
+}
+
 impl Scan {
     /// `root` is a drive ("C:") or a folder. The result is written to `keep` when it is ready.
     pub fn start(root: &str, keep: Option<PathBuf>) -> Scan {
-        let path = root.trim_end_matches('\\').to_string();
-        let work0 = Work { folders: vec![Folder { name: path.as_str().into(), ..Default::default() }], todo: vec![(0, path.clone() + "\\")], left: threads(), ..Default::default() };
+        let path = root.trim_end_matches(SEP).to_string();
+        let work0 = Work { folders: vec![Folder { name: path.as_str().into(), ..Default::default() }], todo: vec![(0, format!("{path}{SEP}"))], left: threads(), ..Default::default() };
         let s = Arc::new(Shared::new(path, keep, work0));
         for _ in 0..threads() { let s = s.clone(); std::thread::spawn(move || work(&s)); }
         Scan(s)
     }
     /// The last result, from its file.
-    pub fn open(file: &Path) -> Option<Scan> { load(&std::fs::read(file).ok()?).map(|s| Scan(Arc::new(s))) }
-    pub fn progress(&self) -> Progress { let s = &self.0; let done = s.done.load(Relaxed); Progress { root: s.root.clone(), done, files: s.files.load(Relaxed), bytes: s.bytes.load(Relaxed), closed: s.closed.load(Relaxed), millis: if done { s.took.load(Relaxed) } else { s.began.elapsed().as_millis() as u64 }, when: s.when.load(Relaxed) } }
-    pub fn path(&self, folder: u32) -> Option<String> { let w = lock(&self.0.work); path(&w.folders, folder).map(|p| if p.len() == 2 { p + "\\" } else { p }) }
+    pub fn open(file: &Path) -> Option<Scan> { load_kept(&std::fs::read(file).ok()?).map(|s| Scan(Arc::new(s))) }
+    pub fn progress(&self) -> Progress { let s = &self.0; let done = s.done.load(Relaxed); Progress { root: if s.root.is_empty() { SEP.to_string() } else { s.root.clone() }, done, files: s.files.load(Relaxed), bytes: s.bytes.load(Relaxed), closed: s.closed.load(Relaxed), millis: if done { s.took.load(Relaxed) } else { s.began.elapsed().as_millis() as u64 }, when: s.when.load(Relaxed) } }
+    pub fn path(&self, folder: u32) -> Option<String> { let w = lock(&self.0.work); path(&w.folders, folder).map(|p| if p.len() == 2 && cfg!(windows) || p.is_empty() { format!("{p}{SEP}") } else { p }) }
     /// Everything in a folder, also the smallest file: files are read from the drive now, folders have their size from the scan.
     /// Answers how many there are, and `many` of them starting at `from`.
     pub fn list(&self, at: u32, order: &str, turned: bool, from: usize, many: usize) -> Option<(usize, Vec<Row>)> {
         let (dir, mut l) = { let w = lock(&self.0.work); let f = &w.folders; (path(f, at)?, f[at as usize].kids.iter().map(|&i| { let d = &f[i as usize]; Row { i: Some(i), n: d.name.to_string(), s: d.size, f: d.files, d: d.dirs, at: d.changed, t: main_kind(d) } }).collect::<Vec<_>>()) };
-        l.extend(read(&(dir + "\\"), &mut vec![0u64; 16 * 1024]).unwrap_or_default().into_iter().filter(|e| !e.dir).map(|e| Row { i: None, t: kind(&ending(&e.name)), n: e.name, s: e.size, at: e.changed, ..Default::default() }));
+        l.extend(read(&format!("{dir}{SEP}"), &mut vec![0u64; 16 * 1024]).unwrap_or_default().into_iter().filter(|e| !e.dir).map(|e| Row { i: None, t: kind(&ending(&e.name)), n: e.name, s: e.size, at: e.changed, ..Default::default() }));
         let name = |r: &Row| r.n.to_lowercase();
         match order {
             "name" => l.sort_by_cached_key(|r| (r.i.is_none(), name(r))),
@@ -98,6 +139,40 @@ impl Scan {
     }
     /// The folder with this path, if the scan has it. Used to find it again after a new scan.
     pub fn find(&self, path: &[String]) -> Option<u32> { let w = lock(&self.0.work); let mut at = 0u32; for n in path { at = *w.folders[at as usize].kids.iter().find(|k| *w.folders[**k as usize].name == **n)?; } Some(at) }
+    /// Folders and files of 1 MB and more with these words in their name, the largest first. The first number is how many there are.
+    pub fn search(&self, words: &str, many: usize) -> (usize, Vec<Hit>) {
+        let k = Words::new(words); let w = lock(&self.0.work); let f = &w.folders; let mut l: Vec<(u32, Option<&str>, u64)> = vec![];
+        for (i, d) in f.iter().enumerate() { if i > 0 && k.fit(&d.name) { l.push((i as u32, None, d.size)); } l.extend(d.big.iter().filter(|b| k.fit(&b.0)).map(|b| (i as u32, Some(&*b.0), b.1))); }
+        l.sort_by_key(|x| std::cmp::Reverse(x.2));
+        (l.len(), l.into_iter().take(many).map(|(i, file, s)| { let d = &f[i as usize]; match file { Some(n) => Hit { i: None, up: i, n: n.into(), path: path(f, i).unwrap_or_default(), s, t: kind(&ending(n)) }, None => Hit { i: Some(i), up: d.up, n: d.name.to_string(), path: path(f, d.up).unwrap_or_default(), s, t: main_kind(d) } } }).collect())
+    }
+    /// The same for the files below 1 MB. For that every folder is read again.
+    pub fn hunt(&self, words: &str) -> Hunt {
+        let of = lock(&self.0.work).folders.len() as u32; let h = Hunt { found: Arc::new(Mutex::new(Hunted { words: words.into(), of, ..Default::default() })), stop: Default::default() }; let (next, left) = (Arc::new(std::sync::atomic::AtomicU32::new(0)), Arc::new(std::sync::atomic::AtomicUsize::new(threads())));
+        for _ in 0..threads() { let (s, found, stop, next, left, k) = (self.0.clone(), h.found.clone(), h.stop.clone(), next.clone(), left.clone(), Words::new(words)); std::thread::spawn(move || {
+            let mut buf = vec![0u64; 16 * 1024]; let mut own = vec![]; let mut n = 0;
+            loop {
+                let i = next.fetch_add(1, Relaxed); if i >= of || stop.load(Relaxed) { break; } let Some(p) = path(&lock(&s.work).folders, i) else { break }; n += 1;
+                own.extend(read(&format!("{p}{SEP}"), &mut buf).unwrap_or_default().into_iter().filter(|e| !e.dir && e.size < BIG && k.fit(&e.name)).map(|e| Hit { i: None, up: i, t: kind(&ending(&e.name)), n: e.name, path: p.clone(), s: e.size }));
+                if n == 128 { let mut f = lock(&found); f.folders += n; f.take(&mut own); n = 0; }
+            }
+            let mut f = lock(&found); f.folders += n; f.take(&mut own); if left.fetch_sub(1, Relaxed) == 1 { f.done = true; }
+        }); }
+        h
+    }
+    /// Every file of 1 MB and more. What lies in one of `not`, right below the top, is left out.
+    pub(crate) fn large(&self, not: &[&str]) -> Vec<Large> {
+        let w = lock(&self.0.work); let f = &w.folders; let mut out = vec![]; let mut todo = vec![0u32];
+        while let Some(i) = todo.pop() { let d = &f[i as usize]; todo.extend(d.kids.iter().filter(|k| i != 0 || !not.contains(&f[**k as usize].name.to_lowercase().as_str()))); if d.big.is_empty() { continue; } let p = path(f, i).unwrap_or_default(); out.extend(d.big.iter().map(|b| Large { folder: i, path: p.clone(), name: b.0.to_string(), size: b.1, kind: kind(&ending(&b.0)) })); } out
+    }
+    /// Everything below a folder as a table: folders with their sums, and files of 1 MB and more.
+    pub fn table(&self, at: u32, o: &mut dyn Write) -> std::io::Result<u64> {
+        let w = lock(&self.0.work); let f = &w.folders; let quoted = |s: &str| format!("\"{}\"", s.replace('"', "\"\"")); let Some(top) = path(f, at) else { return Err(std::io::Error::other("This folder is not known.")) };
+        // The mark at the beginning tells Excel that names may have any letter.
+        o.write_all("\u{feff}Path,What,Bytes,Files,Folders,Changed\r\n".as_bytes())?; let (mut n, mut todo) = (0, vec![(at, top)]);
+        while let Some((i, p)) = todo.pop() { let d = &f[i as usize]; writeln!(o, "{},Folder,{},{},{},{}\r", quoted(&p), d.size, d.files, d.dirs, day(d.changed))?; n += 1; for b in &d.big { writeln!(o, "{},File,{},,,\r", quoted(&format!("{p}{SEP}{}", b.0)), b.1)?; n += 1; } let mut k = d.kids.clone(); k.sort_by_key(|k| f[*k as usize].size); todo.extend(k.into_iter().map(|k| (k, format!("{p}{SEP}{}", f[k as usize].name)))); }
+        Ok(n)
+    }
     /// Also while it is still reading: then it is what was found so far.
     pub fn look(&self, at: u32) -> Option<Look> {
         let w = lock(&self.0.work);
@@ -116,6 +191,11 @@ impl Scan {
         Some(Look { path: up, tree: piece(f, at, (here.size / 900).max(1), 14), kinds: here.kinds.map(|k| (k as f64 * MB) as u64), endings, largest: largest.into_iter().map(|(i, n, s)| (i, n.to_string(), path(f, i).unwrap_or_default(), s, kind(&ending(n)))).collect() })
     }
 }
+/// More than this nobody reads.
+const HITS: usize = 500;
+impl Hunted { fn take(&mut self, l: &mut Vec<Hit>) { self.all += l.len() as u64; self.hits.append(l); self.hits.sort_by_key(|h| std::cmp::Reverse(h.s)); self.hits.truncate(HITS); } }
+/// Seconds since 1970 as 2026-12-27. Nothing for 0.
+fn day(s: u32) -> String { if s == 0 { return String::new(); } let z = s as i64 / 86400 + 719468; let era = z / 146097; let d = z - era * 146097; let y = (d - d / 1460 + d / 36524 - d / 146096) / 365; let doy = d - (365 * y + y / 4 - y / 100); let m = (5 * doy + 2) / 153; let month = if m < 10 { m + 3 } else { m - 9 }; format!("{}-{month:02}-{:02}", y + era * 400 + (month <= 2) as i64, doy - (153 * m + 2) / 5 + 1) }
 const MB: f64 = 1048576.0;
 fn main_kind(d: &Folder) -> u8 { d.kinds.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |x| x.0 as u8) }
 impl Shared {
@@ -123,7 +203,7 @@ impl Shared {
 }
 impl Drop for Scan { fn drop(&mut self) { self.0.stop.store(true, Relaxed); self.0.more.notify_all(); } }
 
-fn path(f: &[Folder], mut i: u32) -> Option<String> { let mut p = vec![&*f.get(i as usize)?.name]; while i != 0 { i = f[i as usize].up; p.push(&f[i as usize].name); } p.reverse(); Some(p.join("\\")) }
+fn path(f: &[Folder], mut i: u32) -> Option<String> { let mut p = vec![&*f.get(i as usize)?.name]; while i != 0 { i = f[i as usize].up; p.push(&f[i as usize].name); } p.reverse(); Some(p.join(&SEP.to_string())) }
 fn piece(f: &[Folder], i: u32, least: u64, deep: u32) -> Piece {
     let d = &f[i as usize];
     let mut k = vec![];
@@ -140,6 +220,9 @@ fn piece(f: &[Folder], i: u32, least: u64, deep: u32) -> Piece {
 
 // ---------- the file of a finished scan: small numbers take one byte
 const MARK: &[u8] = b"WITSCAN2";
+/// The same, packed: about half.
+const PACKED: &[u8] = b"WITSCANZ";
+fn load_kept(b: &[u8]) -> Option<Shared> { match b.strip_prefix(PACKED) { Some(b) => load(&crate::unpack(b)?), None => load(b) } }
 fn num(o: &mut Vec<u8>, mut v: u64) { while v > 127 { o.push(v as u8 | 128); v >>= 7; } o.push(v as u8); }
 fn word(o: &mut Vec<u8>, s: &str) { num(o, s.len() as u64); o.extend(s.as_bytes()); }
 fn write(s: &Shared, w: &Work) -> Vec<u8> {
@@ -217,7 +300,7 @@ fn work(s: &Shared) {
         own.dirs = subs.len() as u32;
         for n in subs {
             let i = w.folders.len() as u32;
-            w.todo.push((i, format!("{dir}{n}\\")));
+            w.todo.push((i, format!("{dir}{n}{SEP}")));
             w.folders.push(Folder { name: n.into(), up: at, ..Default::default() });
             w.folders[at as usize].kids.push(i);
         }
@@ -240,7 +323,7 @@ fn work(s: &Shared) {
     s.done.store(true, Relaxed);
     if let Some(p) = &s.keep { // written beside the old one first, so a power cut does not cost both
         let data = write(s, &w);
-        drop(w);
+        drop(w); let data = [PACKED, &crate::pack(&data)].concat();
         let part = p.with_extension("part");
         let _ = p.parent().map(std::fs::create_dir_all);
         if std::fs::File::create(&part).and_then(|mut f| f.write_all(&data)).is_ok() { let _ = std::fs::rename(&part, p); }
@@ -279,13 +362,16 @@ mod tests {
         assert_eq!(again.look(0).unwrap().tree, l.tree);
         assert_eq!((again.progress().when, again.find(&["a".into(), "deep".into()])), (s.progress().when, s.find(&["a".into(), "deep".into()])));
         let raw = std::fs::read(&kept).unwrap();
-        assert!(load(&raw[..raw.len() - 3]).is_none() && load(b"something").is_none()); // a damaged file is not used
+        assert!(load_kept(&raw[..raw.len() - 3]).is_none() && load_kept(b"something").is_none() && load_kept(&crate::unpack(&raw[8..]).unwrap()).is_some()); // a damaged file is not used
         std::fs::remove_file(kept).unwrap();
         assert_eq!((l.largest[0].1.as_str(), l.endings[0].0.as_str()), ("film.MP4", "mp4"));
         let inside = s.look(a.i.unwrap()).unwrap();
         assert_eq!(inside.path.len(), 2);
         assert_eq!(s.path(a.i.unwrap()).unwrap(), dir.join("a").to_string_lossy());
         assert!(s.look(999).is_none());
+        let (n, hits) = s.search("*.mp4 film", 9); assert_eq!((n, hits[0].n.as_str(), hits[0].path.ends_with(&format!("a{SEP}deep"))), (1, "film.MP4", true)); assert_eq!((s.search("deep", 9).1[0].i.is_some(), s.search("19.txt", 9).0, s.search("  ", 9).0), (true, 0, 0));
+        let h = s.hunt("9.TXT"); let f = (0..200).find_map(|_| { std::thread::sleep(std::time::Duration::from_millis(10)); let f = h.found(); f.done.then_some(f) }).unwrap(); assert_eq!((f.all, f.hits.len(), f.folders, f.hits[0].path.ends_with(&format!("{SEP}a"))), (2, 2, 3, true));
+        let mut o = vec![]; assert_eq!(s.table(0, &mut o).unwrap(), 5); let o = String::from_utf8(o).unwrap(); assert!(o.contains(&format!("\"{}\",File,{},,,\r\n", dir.join("big.bin").display(), 2 << 20)) && o.lines().count() == 6, "{o}"); assert_eq!((day(951_782_400).as_str(), day(1_798_329_600).as_str()), ("2000-02-29", "2026-12-27"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

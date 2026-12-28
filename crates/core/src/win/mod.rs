@@ -1,14 +1,20 @@
 //! Everything that asks Windows something.
 pub mod apps;
+pub(crate) mod crypt;
 pub mod fetch;
+pub mod line;
 pub mod lan;
 pub mod net;
 pub mod perf;
 pub mod process;
 pub mod proxy;
 pub mod sensors;
+mod quic;
+pub use std::os::windows::process::CommandExt;
+pub mod sniff;
 pub mod trace;
 pub mod wall;
+pub mod wifi;
 
 pub enum Place { Desktop, Local, Programs, /** Where older, 32-bit programs are. */ Programs86, Home, Data }
 pub fn program_files() -> Option<std::path::PathBuf> { folder(Place::Programs) }
