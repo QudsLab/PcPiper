@@ -51,7 +51,7 @@ What is ticked was tested with example data and unit tests. What still wants a t
 
 ## Platforms
 
-- [ ] **Linux and macOS.** [Plan](#linux-and-macos)
+- [~] **Linux and macOS.** Traffic, map, log, processes, graphics, disks, speed test and history work there. Firewall, VPN, settings of screens, and packets on macOS are missing. [Plan](#linux-and-macos)
 - [ ] **A version that runs without installing.\*** There was one; it was taken out on purpose in 0.0.2. No plan to bring it back.
 - [ ] **AI access from another computer.** [Plan](#other-computers-and-ai-from-another-computer)
 
@@ -85,4 +85,4 @@ USB: the SAT and vendor commands for the common bridge chips (JMicron, ASMedia, 
 First a way through that is encrypted from end to end: both computers make keys and show the same short number to compare. Then the same numbers as the local API, reading only, for a second PcPiper or an AI tool. Needs the account on the website.
 
 ### Linux and macOS
-`crates/ui` and `crates/model` know nothing of Windows. Everything under `crates/core/src/win` needs a sibling: on Linux `/proc`, netlink and eBPF or nftables; on macOS a network extension, which needs a paid Apple account. Linux first: processes, connections and system numbers, then traffic per app, then blocking.
+The two systems have their own parts in `crates/core/src/unix`, with the same names as those of Windows. Next on Linux: blocking with nftables, which needs a helper with administrator rights, then the proxy for chosen apps, then brightness over DDC/CI. On macOS, blocking and packets of each app need a network extension, which needs a paid Apple account; a signed program needs the same.

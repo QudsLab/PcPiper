@@ -47,10 +47,11 @@ pub fn entries() -> Vec<Entry> {
 /// The picture of a program: a file with it.
 #[cfg(target_os = "linux")]
 pub fn picture(icon: &str) -> Option<PathBuf> {
-    if icon.is_empty() { return None; } if icon.starts_with('/') { return Some(PathBuf::from(icon)).filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "png")); }
+    if icon.is_empty() { return None; } if icon.starts_with('/') { return Some(PathBuf::from(icon)).filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "png" || e == "svg")); }
     let home = super::folder(super::Place::Local); let l: Vec<PathBuf> = home.iter().flat_map(|h| [h.join("icons"), h.join("flatpak/exports/share/icons")]).chain(["/usr/share/icons", "/usr/local/share/icons", "/var/lib/flatpak/exports/share/icons"].map(PathBuf::from)).collect();
     for size in ["64x64", "128x128", "48x48", "256x256", "512x512", "32x32"] { for d in &l { for theme in ["hicolor", "Adwaita", "breeze", "Papirus", "gnome"] { let p = d.join(theme).join(size).join("apps").join(format!("{icon}.png")); if p.is_file() { return Some(p); } } } }
-    Some(PathBuf::from(format!("/usr/share/pixmaps/{icon}.png"))).filter(|p| p.is_file())
+    for d in &l { for theme in ["hicolor", "Adwaita", "breeze", "Papirus", "gnome"] { let p = d.join(theme).join("scalable/apps").join(format!("{icon}.svg")); if p.is_file() { return Some(p); } } }
+    ["png", "svg"].iter().map(|e| PathBuf::from(format!("/usr/share/pixmaps/{icon}.{e}"))).find(|p| p.is_file())
 }
 #[cfg(target_os = "macos")]
 pub fn picture(app: &str) -> Option<PathBuf> {

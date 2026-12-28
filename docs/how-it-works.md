@@ -104,9 +104,28 @@ It only touches the places in `crates/core/src/junk.rs`: your own temporary file
 
 Measured on 27 December 2026 as Task Manager counts it. The part in the background: 21 MB. The window while it is used: 60 to 64 MB beside that. During a scan of a drive with 1.1 million files the window took 73 MB. It depends on the size of the window, the length of your history and the number of files.
 
+## On Linux
+
+PcPiper runs with your own rights, without a part for administrators.
+
+- **Traffic of each app:** the kernel counts the bytes of every TCP connection, and tells which of your programs has it open. Programs of other users stand together without a name. UDP, such as HTTP/3 and calls, is missing in this count, and so are connections shorter than half a second.
+- **More of it, and the Packets page:** both need the right to see packets. Give it once, and again after each update of the package:
+
+  ```bash
+  sudo setcap cap_net_raw+ep /usr/bin/pcpiper
+  ```
+
+  Then open PcPiper again. It counts UDP and short connections too, and finds the names of servers in the answers of your name server. Every user who may start PcPiper can then see the packets of this computer.
+- **Graphics:** AMD and Intel through the kernel (`/sys/class/drm`), NVIDIA through the library that comes with its own driver. With the free nouveau driver only little is told.
+- **Temperatures:** whatever has a sensor in `/sys/class/hwmon`, the processor too.
+
+## On macOS
+
+PcPiper runs with your own rights. macOS counts the traffic of each app itself, and its program `nettop` tells it. The numbers of graphics and disks come from the system's list of devices (IOKit). Programs of other users only tell their memory and processor time.
+
 ## What is kept
 
-One SQLite file, `whoisthere.db`, in `%LocalAppData%\PcPiper`: two samples a second of the whole computer for 2 days, every minute for 2 days, every ten minutes for 90 days, contacted servers for 90 days. VPN profiles and proxy passwords in it are encrypted for this computer. The last scan of each drive is a file of its own in `%LocalAppData%\PcPiper\disk` (about 16 MB for 3.5 million files). Removing PcPiper in Windows asks whether the history goes too. A picture of your own behind the window is kept as a smaller copy, `ground.jpg`. The program sends nothing about you anywhere.
+One SQLite file, `whoisthere.db`, in `%LocalAppData%\PcPiper` (Linux `~/.local/share/PcPiper`, macOS `~/Library/Application Support/PcPiper`): two samples a second of the whole computer for 2 days, every minute for 2 days, every ten minutes for 90 days, contacted servers for 90 days. VPN profiles and proxy passwords in it are encrypted for this computer. The last scan of each drive is a file of its own in `%LocalAppData%\PcPiper\disk` (about 16 MB for 3.5 million files). Removing PcPiper in Windows asks whether the history goes too. A picture of your own behind the window is kept as a smaller copy, `ground.jpg`. The program sends nothing about you anywhere.
 
 ## How the numbers are made
 

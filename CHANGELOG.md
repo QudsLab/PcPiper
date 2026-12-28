@@ -2,6 +2,9 @@
 
 ## 0.0.2, not released yet
 
+- PcPiper runs on Linux and macOS, on Intel, AMD and ARM: traffic of each app, map, log, processes, graphics, disks, speed test and history. The firewall, the VPN and the settings of screens are still for Windows only, and packets for Windows and Linux.
+- Windows on ARM has an installer of its own.
+- NPUs, the processors for AI, stand beside the graphics cards. Graphics inside of a processor show the memory they share with the computer.
 - Firewall: blocks can stay when PcPiper is closed, up to five profiles, and warnings when another device answers as your router or your Wi-Fi may have a copy.
 - VPN: chosen apps can use a VPN that is already connected on this computer, and a profile can count for certain servers only.
 - Packets: IPv6, and more kinds of traffic: QUIC with the name of its server, HTTP/2, DHCP, mDNS, SSDP, NTP, SMB, NetBIOS and SSH.

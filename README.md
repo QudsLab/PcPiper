@@ -6,11 +6,13 @@
 
 **See what every app on your computer uses, and who it talks to.**
 
-Resource monitor, network map, firewall and per-app VPN for Windows, in one file.
+Resource monitor and network map for Windows, Linux and macOS. On Windows also a firewall and a VPN for each app.
 
 [![Build](https://github.com/QudsLab/PcPiper/actions/workflows/build.yml/badge.svg)](https://github.com/QudsLab/PcPiper/actions/workflows/build.yml)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20and%2011-0a78d1)
+![Linux](https://img.shields.io/badge/Linux-deb%20and%20rpm-2b8a3e)
+![macOS 11 and newer](https://img.shields.io/badge/macOS-11%20and%20newer-555555)
 ![Rust](https://img.shields.io/badge/made%20with-Rust-c25a06)
 [![Version](https://img.shields.io/github/v/release/QudsLab/PcPiper?include_prereleases&label=version)](https://github.com/QudsLab/PcPiper/releases)
 
@@ -20,12 +22,12 @@ Resource monitor, network map, firewall and per-app VPN for Windows, in one file
 
 </div>
 
-- **One file.** It is the installer, the program and the updater. Everything it keeps is in one folder of your own.
-- **Light.** Its own window without a browser inside: about 20 MB of memory in the background, about 60 MB more while the window is open, and somewhat more while it scans a large drive. [How that was measured](docs/how-it-works.md#memory).
+- **Small.** One program file and nothing beside it. Everything it keeps is in one folder of your own.
+- **Light.** Measured on Windows: its own window without a browser inside: about 20 MB of memory in the background, about 60 MB more while the window is open, and somewhat more while it scans a large drive. [How that was measured](docs/how-it-works.md#memory).
 - **PcPiper collects nothing about you.** No account needed, no telemetry, no crash reports. What it writes down stays in its own folder.
 - **Free software,** under the GPL.
 
-> PcPiper is young. This page describes 0.0.2, which is not released yet: its installer and source follow soon. What you can download today is 0.0.1, with fewer pages. It works on the computers it was made on; please tell us where it does not.
+> PcPiper is young, and its Linux and macOS versions are new in 0.0.2. They have [fewer pages](#on-linux-and-macos) than Windows. Please tell us where something does not work.
 
 ## Pictures
 
@@ -71,6 +73,38 @@ The real program with example data. The small window stays on top of others:
 
 GlassWire as listed on its [pricing](https://www.glasswire.com/pricing/) and [feature](https://www.glasswire.com/features/) pages in December 2026. Something wrong? [Tell us](https://github.com/QudsLab/PcPiper/issues).
 
+## On Linux and macOS
+
+The same program with the same look. What a system does not let it do yet has no page there, instead of one that does nothing.
+
+| | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Traffic of each app, map, log, history of 90 days | Yes | Yes, [TCP best](docs/how-it-works.md#on-linux) | Yes |
+| Processor, memory, disks, processes | Yes | Yes | Yes |
+| Graphics cards | Yes | Yes | Yes |
+| Disk: folders, search, copies, clean up, speed | Yes | Yes | Yes |
+| Speed test, AI access, themes, small window | Yes | Yes | Yes |
+| Packets | Yes | After [one command](docs/how-it-works.md#on-linux) | Not yet |
+| Firewall, own network, VPN for each app | Yes | Not yet | Not yet |
+| Screens and evening light, icon beside the clock | Yes | Not yet | Not yet |
+| Health of a disk | Yes | Temperature only | Not yet |
+| Updates | By itself | Shows the new version | Shows the new version |
+
+### Graphics cards, processors and NPUs
+
+PcPiper asks the system and the driver that is there; nothing has to be installed for it. What a driver does not tell is left out, and the rest works.
+
+| | Windows | Linux | macOS |
+| --- | --- | --- | --- |
+| Processors of Intel, AMD and others | Load of each thread | Load of each thread, temperature | Load of each thread |
+| NVIDIA | Load, memory, temperature, power, fan | Load, memory, temperature, power, fan, with NVIDIA's own driver | |
+| AMD | Load, memory, temperature, and what else the driver tells | Load, memory, temperature, power, fan | Load, memory |
+| Intel, also inside the processor | Load, memory, and what else the driver tells | Load; memory and temperature where the driver tells | Load, memory |
+| Apple | | | Load, memory |
+| NPU | Load and memory (Windows 11) | Load on Intel | Not told by macOS |
+
+Tried on real hardware so far: an NVIDIA GeForce RTX 5060 Ti on Windows and Linux, with an Intel or AMD processor. For all others the code follows what the makers and systems describe, tested with made-up answers of their drivers. [Tell us](https://github.com/QudsLab/PcPiper/issues) what yours shows.
+
 ## Features at a glance
 
 | | |
@@ -101,11 +135,37 @@ GlassWire as listed on its [pricing](https://www.glasswire.com/pricing/) and [fe
 - **Updates:** PcPiper looks at the releases here now and then. A button at the top shows a new version, says what is better, fetches and installs it; Windows asks you to allow it. The file has to match its published SHA-256, and your history and settings stay.
 - **Small window:** speeds, processor, memory, graphics, temperatures, on top of other windows, in the same theme. Choose what it shows; its graph has its own style, colours, height and time. It can also name the busiest app; a click opens that app. It can stay open when the big one is closed.
 
-Not there yet: speed limits for each app, ad and tracker blocking, looking into encrypted requests, AI access from another computer, the temperature of the processor, a signed program, and Linux, macOS and Android. [The whole list, with a plan for each](PCPIPER-GAPS.md).
+Not there yet: speed limits for each app, ad and tracker blocking, looking into encrypted requests, AI access from another computer, the temperature of the processor on Windows, a signed program, the missing pages on Linux and macOS, and Android. [The whole list, with a plan for each](PCPIPER-GAPS.md).
 
 ## Start
 
-You need Windows 10 or 11 (64-bit). Take the newest **setup.exe** from [Releases](https://github.com/QudsLab/PcPiper/releases) and open it. From 0.0.2 on it asks whether PcPiper may run in the background and start with Windows. Then Windows asks once for administrator access, and PcPiper opens. It does not ask again until an update or its removal.
+Take the newest file for your computer from [Releases](https://github.com/QudsLab/PcPiper/releases). All are 64-bit.
+
+| Computer | File |
+| --- | --- |
+| Windows 10 and 11, Intel or AMD | `PcPiper-…-setup.exe` |
+| Windows 11 on ARM | `PcPiper-…-arm64-setup.exe` |
+| Debian 12, Ubuntu 22.04, Mint 21 and newer | `PcPiper-…-linux-x64.deb`, on ARM `…-arm64.deb` |
+| Fedora, openSUSE and others with RPM | `PcPiper-…-linux-x64.rpm`, on ARM `…-arm64.rpm` |
+| Mac with Apple chip, macOS 11 and newer | `PcPiper-…-macos-arm64.dmg` |
+| Mac with Intel processor, macOS 11 and newer | `PcPiper-…-macos-x64.dmg` |
+
+### Linux
+
+```bash
+sudo apt install ./PcPiper-0.0.2-linux-x64.deb      # Debian, Ubuntu, Mint
+sudo dnf install ./PcPiper-0.0.2-linux-x64.rpm      # Fedora
+```
+
+It is then among your programs, and `pcpiper` opens it too. It needs no administrator rights to run. A newer package goes over the old one; `sudo apt remove pcpiper` takes it away and leaves your history in `~/.local/share/PcPiper`.
+
+### macOS
+
+Open the file and pull PcPiper into Applications. The program is not signed with an Apple account yet, so macOS stops it the first time: open System Settings, Privacy & Security, and press "Open Anyway" at the bottom. Your history is in `~/Library/Application Support/PcPiper`.
+
+### Windows
+
+Open the setup file. It asks whether PcPiper may run in the background and start with Windows. Then Windows asks once for administrator access, and PcPiper opens. It does not ask again until an update or its removal.
 
 A newer installer updates what is there, and PcPiper can also update itself. Windows removes it under Settings, Apps, Installed apps; you choose whether the history goes too. The history of a 0.0.1 comes along when it was installed.
 
@@ -117,7 +177,7 @@ cd PcPiper
 .\build.ps1
 ```
 
-The installer is then in `output`. That one file is the installer and the whole program.
+The installer is then in `output`. That one file is the installer and the whole program. On Linux it is `packaging/linux/build.sh`, on macOS `packaging/macos/build.sh`.
 
 Windows only lets administrators see the bytes of each app, block apps and start tunnels, so one part of PcPiper has these rights and no window. Settings, General turns off its work in the background and its start with Windows. [What it does with these rights](docs/how-it-works.md#administrator-rights).
 

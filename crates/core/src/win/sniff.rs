@@ -86,7 +86,7 @@ impl Drop for Raw { fn drop(&mut self) { unsafe { libc::close(self.0); } } }
 #[cfg(target_os = "linux")]
 pub(super) fn door() -> Result<Raw, String> {
     unsafe {
-        let h = libc::socket(libc::AF_PACKET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, (libc::ETH_P_ALL as u16).to_be() as i32); if h < 0 { return Err("The system only shows packets to an administrator.".into()); } let r = Raw(h);
+        let h = libc::socket(libc::AF_PACKET, libc::SOCK_DGRAM | libc::SOCK_CLOEXEC, (libc::ETH_P_ALL as u16).to_be() as i32); if h < 0 { return Err("Linux shows packets only after this command, once: sudo setcap cap_net_raw+ep /usr/bin/pcpiper. Then open PcPiper again.".into()); } let r = Raw(h);
         let wait = libc::timeval { tv_sec: 0, tv_usec: 300_000 }; libc::setsockopt(h, libc::SOL_SOCKET, libc::SO_RCVTIMEO, (&wait as *const libc::timeval).cast(), size_of::<libc::timeval>() as _); let room = 4 * 1024 * 1024i32; libc::setsockopt(h, libc::SOL_SOCKET, libc::SO_RCVBUF, (&room as *const i32).cast(), 4); Ok(r)
     }
 }

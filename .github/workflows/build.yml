@@ -6,6 +6,20 @@ permissions: {contents: read}
 concurrency: {group: "${{ github.ref }}", cancel-in-progress: true}
 # Each system builds its own package, installs it, opens every page once and keeps the pictures.
 jobs:
+  # Beside the packages, so nobody waits for the other.
+  test:
+    strategy: {fail-fast: false, matrix: {on: [windows-latest, windows-11-arm, ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel]}}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      # Tests that read real hardware or measure a busy computer have no use on a rented one.
+      - if: runner.os == 'Windows'
+        run: 'cargo test --workspace --locked -- --skip engine:: --skip win::'
+      - if: runner.os != 'Windows'
+        run: cargo test --locked -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui
+
   windows:
     strategy: {fail-fast: false, matrix: {include: [{on: windows-latest, chip: x64, file: setup}, {on: windows-11-arm, chip: arm64, file: arm64-setup}]}}
     runs-on: ${{ matrix.on }}
@@ -15,8 +29,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: ./build.ps1
         shell: pwsh
-      # Tests that read real hardware or measure a busy computer have no use on a rented one.
-      - run: 'cargo test --workspace --locked -- --skip engine:: --skip win::'
       - name: Install it, open every page, remove it
         shell: pwsh
         run: |
@@ -40,8 +52,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y rpm xvfb xauth
       - run: bash packaging/linux/build.sh
-      - run: cargo test --locked -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui
-        env: {PCPIPER_SPARE: 1}
       - name: Install it and open every page
         run: |
           sudo apt-get install -y ./output/*.deb
@@ -87,8 +97,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
       - run: bash packaging/macos/build.sh
-      - run: cargo test --locked -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui
-        env: {PCPIPER_SPARE: 1}
       - name: Install it and open every page
         run: |
           hdiutil attach output/*.dmg -mountpoint /tmp/pcpiper; cp -R /tmp/pcpiper/PcPiper.app /Applications/; hdiutil detach /tmp/pcpiper
