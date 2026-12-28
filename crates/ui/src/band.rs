@@ -80,7 +80,7 @@ impl Time {
         // The time moves by whole pixels, so nothing in the picture trembles.
         if self.live() && !self.stopped() { b = (b / px).floor() * px; a = b - px * (plot.w * ui.scale) as f64; ui.again(px.clamp(0.016, 1.0)); }
         let v = View { a, b, w: plot.w, h: plot.h, scale: ui.scale };
-        let (pts, step): (&[Point], f64) = d.own.as_deref().map_or((&self.points, self.step), |l| (l, l.windows(2).take(6).map(|w| w[1].ts - w[0].ts).fold(f64::MAX, f64::min).clamp(1.0, 86400.0))); let twin = d.draw == Draw::Twin;
+        let (pts, step): (&[Point], f64) = d.own.as_deref().map_or((&self.points, self.step), |l| (l, step_of(l))); let twin = d.draw == Draw::Twin;
         let mut l: Vec<&Point> = pts.iter().filter(|p| p.ts >= a - step * 2.0 && p.ts <= b + step * 2.0).collect(); l.dedup_by(|x, y| x.ts == y.ts);
         let kind = ui.kinds.get(&d.name).copied().unwrap_or(match d.draw { Draw::Line => Kind::Line, Draw::Dots => Kind::Dots, Draw::Twin => ui.graph }); let plain = kind == Kind::Line;
         let pairs = twin || kind == Kind::Bars; let two: Vec<graph::Point> = if pairs { l.iter().map(|p| graph::Point { ts: p.ts, rx: (d.a)(p), tx: if twin { (d.b)(p) } else { 0.0 }, idle: false }).collect() } else { vec![] };
@@ -166,6 +166,12 @@ impl Time {
     }
 }
 /// Lines and the areas under them. A hole longer than a few steps is left open.
+/// How far apart the points of a chart are. The first ones may be one a minute from before the window was opened, with
+/// one a second after them: then the wider distance counts, or each of the old ones would stand alone.
+fn step_of(l: &[Point]) -> f64 {
+    let gaps: Vec<f64> = l.windows(2).take(6).map(|w| w[1].ts - w[0].ts).collect(); let least = gaps.iter().copied().fold(f64::MAX, f64::min);
+    gaps.into_iter().filter(|g| *g <= (least * 1.5).max(90.0)).fold(1.0, f64::max).min(86400.0)
+}
 fn paths(l: &[Point], step: f64, at: impl Fn(&Point) -> (f32, f32), ground: f32) -> Vec<(Path, Path)> {
     let mut out = vec![]; let mut from = 0;
     for i in 1..=l.len() {
@@ -195,4 +201,15 @@ fn single(l: &[&Point], step: f64, live: bool, kind: Kind, v: &View, d: &Def, to
     let (on, half, off) = (graph::stamp(s, t.rx & 0xff_ffff, 255), graph::stamp(s, t.rx & 0xff_ffff, 0x66), graph::stamp(s, t.grid & 0xff_ffff, 255)); let left = ((first as f64 * secs - v.a) / (v.b - v.a) * pw as f64).round() as i32;
     for c in 0..=(pw as usize / s + 1) { let (a, peak) = all.get(&(first + c as i64)).map_or((0, 0), |o| (part(o[1] / o[0]), part(o[2]))); for j in 0..rows { graph::put(&mut m, if j < a { &on } else if j < peak { &half } else { &off }, s, left + (c * s) as i32, ph as i32 - ((j + 1) * s) as i32); } }
     chart::image(&m)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn old_points_do_not_stand_alone() {
+        let l = |t: &[f64]| t.iter().map(|t| Point { ts: *t, ..Default::default() }).collect::<Vec<_>>();
+        let mixed = l(&[0.0, 60.0, 120.0, 180.0, 181.0, 182.0, 183.0]); assert_eq!(step_of(&mixed), 60.0); assert_eq!(paths(&mixed, step_of(&mixed), |p| (p.ts as f32, 1.0), 9.0).len(), 1);
+        assert_eq!(step_of(&l(&[0.0, 1.0, 2.0, 5000.0, 5001.0])), 1.0); assert_eq!(step_of(&l(&[0.0, 600.0, 1200.0, 90000.0])), 600.0); assert_eq!(step_of(&l(&[4.0])), 1.0);
+    }
 }

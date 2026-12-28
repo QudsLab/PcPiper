@@ -16,6 +16,8 @@ pub fn everyone(cx: &Cx) -> Vec<Some1> {
     let mut l: Vec<_> = m.into_values().collect(); l.sort_by_cached_key(|a| (a.rank, !a.online, a.title.to_lowercase(), a.app.clone())); l
 }
 pub fn fits(a: &Some1, q: &str) -> bool { q.is_empty() || a.title.to_lowercase().contains(q) || a.path.to_lowercase().contains(q) }
+/// The one that was added just now comes first; all others stay.
+fn front(mut l: Vec<Some1>, added: Option<&str>) -> Vec<Some1> { l.sort_by_key(|a| Some(a.app.as_str()) != added); l }
 pub const TILE: f32 = 62.0;
 /// So many tiles beside each other that the row is full.
 pub fn cols(w: f32) -> usize { ((w + 10.0) / 270.0).floor().max(1.0) as usize }
@@ -24,7 +26,7 @@ pub fn tile(p: R, i: usize, n: usize) -> R { r(p.x, p.y + (i / n) as f32 * (TILE
 pub fn needs(ui: &mut Ui, cx: &mut Cx, p: &mut R, text: &str) { let t = ui.t; let c = p.cut_top(52.0); p.cut_top(12.0); ui.rect(c, t.inner(), t.hair2, 9.0); let mut b = r(c.x + 16.0, c.y, c.w - 26.0, c.h); if ui.press_r(id("needs", text), &mut b, "Allow as administrator", "", How::Main) { cx.count(); } ui.word(b, text, 14.0, t.ink); }
 
 #[derive(Default)]
-pub struct Wall { net: bool, /** A name for a new profile is asked. */ naming: bool, /** The profile goes when it is pressed again. */ sure: Option<String>, state: Option<WallState>, devices: Option<Devices>, /** What was switched and is not told back yet. */ hopes: HashMap<String, bool>, /** Was added just now, so it is looked for. */ added: Option<String> }
+pub struct Wall { net: bool, /** A name for a new profile is asked. */ naming: bool, /** The profile goes when it is pressed again. */ sure: Option<String>, state: Option<WallState>, devices: Option<Devices>, /** What was switched and is not told back yet. */ hopes: HashMap<String, bool>, /** Was added just now, so it stands first. Nothing is searched for it: that would hide all the others. */ added: Option<String>, /** What was searched before goes. */ clear: bool }
 impl Wall {
     pub fn show_net(&mut self) { self.net = true; }
     /// Two things that count for all apps, and the profiles.
@@ -52,7 +54,7 @@ impl Wall {
         match (what, a) {
             ("state", Answer::Reply(Reply::Wall(w))) => { cx.paused = w.paused; self.state = Some(w); self.hopes.clear(); }
             ("devices", Answer::Reply(Reply::Devices(d))) => { self.hopes.remove("\u{2}"); self.devices = Some(d); } ("find", _) => cx.stale("wall", "devices"),
-            ("add", Answer::Json(v)) => if let Some(t) = v["title"].as_str() { cx.say(format!("{t} is in the list now.")); self.added = Some(t.into()); cx.stale("shell", "met"); },
+            ("add", Answer::Json(v)) => if let Some(t) = v["title"].as_str() { cx.say(format!("{t} is in the list now.")); self.added = Some(v["app"].as_str().unwrap_or("").into()); self.clear = true; cx.stale("shell", "met"); },
             (w, Answer::Bad(e)) => { self.hopes.clear(); if w != "devices" { cx.say(e); } cx.stale("wall", "state"); }
             (w, _) => { if !w.is_empty() { cx.say(w); } cx.stale("wall", "state"); cx.stale("wall", "devices"); }
         }
@@ -61,12 +63,12 @@ impl Wall {
         ui.panel(at); let mut bar = r(at.x + 18.0, at.y + 10.0, at.w - 36.0, 44.0); if let Some(i) = ui.pick_l("wall part", &mut bar, &["Apps", "Own network"], self.net as usize) { self.net = i == 1; }
         let body = r(at.x + 1.0, at.y + 62.0, at.w - 2.0, at.h - 63.0); if self.net { return self.network(ui, cx, bar, body); }
         cx.every("wall", "state", 3.0, || Job::Ask(Request::Wall)); let Some(state) = self.state.clone() else { return ui.loads(at, "Asking the firewall") }; let t = ui.t;
-        if state.ready { let p = state.paused; if ui.press_r(id("pause", 0), &mut bar, if p { "Start traffic again" } else { "Stop all traffic" }, if p { "play" } else { "pause" }, if p { How::Red } else { How::Plain }) { cx.ask("wall", if p { "The network is open again." } else { "Nothing gets in or out now." }, Request::Pause { on: !p }); } } let find = id("wall find", 0); if let Some(t) = self.added.take() { ui.put(find, &t); } if ui.press_r(id("wall add", 0), &mut bar, "Add an app", "plus", How::Plain) { cx.job("wall", "add", Job::Program); } let q = ui.find_r(find, &mut bar, "Find an app", 260.0);
+        if state.ready { let p = state.paused; if ui.press_r(id("pause", 0), &mut bar, if p { "Start traffic again" } else { "Stop all traffic" }, if p { "play" } else { "pause" }, if p { How::Red } else { How::Plain }) { cx.ask("wall", if p { "The network is open again." } else { "Nothing gets in or out now." }, Request::Pause { on: !p }); } } let find = id("wall find", 0); if std::mem::take(&mut self.clear) { ui.put(find, ""); } if ui.press_r(id("wall add", 0), &mut bar, "Add an app", "plus", How::Plain) { cx.job("wall", "add", Job::Program); } let q = ui.find_r(find, &mut bar, "Find an app", 260.0);
         ui.flow(id("wall", 0), body, |ui, p| {
             let top = p.y; let mut p = r(p.x + 18.0, p.y + 4.0, p.w - 38.0, 1e6);
             if !state.ready { needs(ui, cx, &mut p, if state.why.is_empty() { "Blocking does not work here." } else { &state.why }); } else if state.paused { let c = p.cut_top(48.0); p.cut_top(12.0); ui.rect(c, thin(t.bad, 0.12), t.bad, 9.0); ui.word(c.inset(16.0, 0.0), "All traffic is stopped. No app can reach the network.", 14.0, t.ink); }
             self.rules(ui, cx, &mut p, &state);
-            let off: HashSet<&str> = state.apps.iter().map(|a| a.app.as_str()).collect(); let bad: Vec<_> = state.apps.iter().filter(|a| q.is_empty() || a.title.to_lowercase().contains(&q) || a.path.to_lowercase().contains(&q)).collect(); let good: Vec<_> = everyone(cx).into_iter().filter(|a| !off.contains(a.app.as_str()) && fits(a, &q)).collect(); let n = cols(p.w);
+            let off: HashSet<&str> = state.apps.iter().map(|a| a.app.as_str()).collect(); let bad: Vec<_> = state.apps.iter().filter(|a| q.is_empty() || a.title.to_lowercase().contains(&q) || a.path.to_lowercase().contains(&q)).collect(); let good: Vec<_> = everyone(cx).into_iter().filter(|a| !off.contains(a.app.as_str()) && fits(a, &q)).collect(); let good = front(good, self.added.as_deref()); let n = cols(p.w);
             let h = p.cut_top(34.0); ui.title(h, "Blocked", &state.apps.len().to_string());
             if bad.is_empty() { let h = ui.para(r(p.x, p.y + 2.0, p.w, 0.0), if q.is_empty() { "No app is blocked. Switch one off below and nothing gets in or out of it." } else { "No blocked app has this name." }, 14.0, t.soft); p.cut_top(h + 12.0); }
             else {
@@ -77,7 +79,7 @@ impl Wall {
                 p.cut_top(bad.len().div_ceil(n) as f32 * (TILE + 10.0) + 6.0);
             }
             let h = p.cut_top(34.0); ui.title(h, "Allowed", &good.len().to_string()); if good.is_empty() { ui.none(p, "No app has this name. “Add an app” takes any program from your drives."); p.cut_top(50.0); }
-            for (i, a) in good.iter().enumerate() { let c = tile(p, i, n); if ui.seen(c) { let on = self.hopes.get(&a.app).copied().unwrap_or(true); self.one(ui, cx, c, &a.app, &a.title, &a.path, if a.online { "Connected now" } else if a.idle { "Not running" } else { "Not connected" }, if a.online { t.rx } else { 0 }, on, state.ready); } }
+            for (i, a) in good.iter().enumerate() { let c = tile(p, i, n); if ui.seen(c) { let on = self.hopes.get(&a.app).copied().unwrap_or(true); self.one(ui, cx, c, &a.app, &a.title, &a.path, if self.added.as_deref() == Some(&a.app) { "Added just now" } else if a.online { "Connected now" } else if a.idle { "Not running" } else { "Not connected" }, if a.online { t.rx } else { 0 }, on, state.ready); } }
             p.cut_top(good.len().div_ceil(n) as f32 * (TILE + 10.0) + 8.0); p.y - top
         });
     }
@@ -108,5 +110,15 @@ impl Wall {
             }
             p.y - top
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_added_app_hides_no_other() {
+        let l = || ["a", "b", "c"].map(|n| Some1 { app: n.into(), title: n.into(), ..Default::default() }).to_vec(); let names = |l: Vec<Some1>| l.into_iter().map(|a| a.app).collect::<String>();
+        assert_eq!(names(front(l(), Some("c"))), "cab"); assert_eq!(names(front(l(), None)), "abc"); assert_eq!(names(front(l(), Some("gone"))), "abc");
     }
 }

@@ -106,7 +106,8 @@ pub fn does(j: &pcpiper_ui::shell::Job) -> Option<pcpiper_ui::shell::Answer> {
         Job::Ai(v) => { static S: Mutex<(bool, bool)> = Mutex::new((false, false)); let mut s = S.lock().unwrap(); if let Some(b) = v["on"].as_bool() { s.0 = b; } if let Some(b) = v["network"].as_bool() { s.1 = b; } Answer::Json(json!({ "on": s.0, "network": s.1, "port": if s.0 { json!(41878) } else { Value::Null }, "key": if s.0 { json!("0123456789abcdef0123456789abcdef") } else { Value::Null }, "exe": "C:\\PcPiper\\PcPiper.exe", "count": 12, "last": now as i64 - 40, "what": "top_apps" })) }
         Job::Tool(v) => Answer::Json(tool(v, now)),
         Job::Owner(_) => Answer::Json(json!({ "who": "Example Cloud Ltd", "name": "EXAMPLE-CLOUD-4", "from": "203.0.113.0", "to": "203.0.113.255", "country": "US" })), Job::Csv(n, _) => Answer::Json(json!(format!("C:\\Example\\{n}"))),
-        Job::Closer(..) => Answer::Json(json!({ "user": "Example", "admin": false, "priority": "Normal", "cpu_secs": 812.0, "peak_ram": 1.1e9, "command": "example.exe --type=renderer --lang=en" })), Job::End(..) | Job::Count | Job::File(_) | Job::Program => Answer::Json(Value::Null), _ => return None,
+        Job::Program => Answer::Json(json!({ "app": ALL.iter().find(|a| a.0 == "Blender").unwrap().1.to_lowercase(), "title": "Blender" })),
+        Job::Closer(..) => Answer::Json(json!({ "user": "Example", "admin": false, "priority": "Normal", "cpu_secs": 812.0, "peak_ram": 1.1e9, "command": "example.exe --type=renderer --lang=en" })), Job::End(..) | Job::Count | Job::File(_) => Answer::Json(Value::Null), _ => return None,
     })
 }
 

@@ -174,6 +174,8 @@ impl Shell {
         if self.cx.shot.as_ref().is_none_or(|o| o.ts != s.ts) { self.cx.past.remember(&s); } self.cx.shot = Some(s); }
     /// The window is closed while the small one stays: what a drive holds takes much memory, so it goes. It comes back from its file.
     pub fn closed(&mut self) { if self.page == DISK { self.disk.leave(&mut self.cx); } }
+    /// For pictures: what lies over a page, or its other half.
+    pub fn show(&mut self, what: &str) { match what { "traffic" => self.turn(TRAFFIC), "looks" => self.over = Over::Look, "report" => self.over = Over::Report, "lines" => { self.map.setting("mapView", "lines"); self.turn(MAP); } "app" => { self.turn(2); let a = self.cx.shot.as_ref().and_then(|s| s.procs.iter().max_by(|a, b| a.rx.total_cmp(&b.rx)).map(|p| p.app.clone())); self.cx.open = a; } _ => {} } }
     pub fn turn(&mut self, page: usize) { if !there(page) { return; } if page != self.page { if self.page == DISK { self.disk.leave(&mut self.cx); } self.page = page; } self.sheet = None; self.why = None; self.over = Over::No; self.cx.menu = None; }
     /// From the graph to the line in the log that tells more.
     pub fn show_event(&mut self, event: i64) { self.turn(LOG); self.log.show(event); self.cx.stale("log", "events"); }

@@ -113,7 +113,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // The website opened it with an address of its own. The window that is open takes it.
     if let Some(l) = args.get(1).filter(|a| a.starts_with(setup::LINK)) { setup::hand_over(l); if !first(setup::WINDOW) { show_other(); return Ok(()); } return start(false); }
     report::watch(match args.get(1).map(String::as_str) { Some("background" | "collect") => "background", Some("place" | "unplace" | "remove") => "setup", _ => "window" });
-    if tour::wanted().is_some() { return if first(setup::WINDOW) { start(false) } else { eprintln!("PcPiper runs already."); Ok(()) }; }
+    if tour::wanted().is_some() { return if example() || first(setup::WINDOW) { start(false) } else { eprintln!("PcPiper runs already."); Ok(()) }; }
     // The installer and what removes the program are this program too.
     if let Some(code) = setup::run(&args)? { std::process::exit(code); }
     // It has just taken the place of an older version.

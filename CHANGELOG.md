@@ -7,6 +7,8 @@
 - Suggestions: a small card says when PcPiper could be set better for your computer, also from what helped on others. Nothing changes until you press its button.
 - Packets and samples can stay for up to a year. You choose the room for packets, whether only their beginnings are kept, and how often a sample is saved.
 - AI tools can look through kept packets, and with a switch of its own block an app, keep packets and change a few settings.
+- Fixed: adding an app to the firewall hid all the others. It stands first in the list now.
+- Fixed: charts of disks, heat and graphics were torn into single strokes in the first minutes after the window was opened.
 - A mistake in one part no longer takes the others along: the page says so, and the counting begins again by itself.
 - The history stays as long as you want: 30 days, 90 days, a year, or always. It is no longer deleted after 90 days. Graphs and lists can show a whole year.
 - Performance mode for small computers: a plain background, nothing that moves on its own, and about a quarter of the work for the processor. It turns itself on where it is needed.
