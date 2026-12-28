@@ -164,6 +164,8 @@ impl Ui {
 
     // ---------- numbers as lengths
     pub fn meter(&mut self, at: R, share: f64, c: u32) { let g = self.t.grid; self.rect(at, g, 0, at.h / 2.0); let w = (at.w as f64 * share.clamp(0.0, 1.0)) as f32; if w > 0.4 { self.rect(r(at.x, at.y, w.max(at.h.min(2.0)), at.h), c, 0, at.h / 2.0); } }
+    /// A number on its way to where it belongs, so nothing jumps.
+    pub fn eased(&mut self, key: Id, goal: f32) -> f32 { let (x, _, was) = self.glide.get(&key).copied().unwrap_or((goal, 0.0, self.clock)); let x = x + (goal - x) * (1.0 - (-(self.clock - was).clamp(0.0, 0.1) as f32 * 9.0).exp()); let x = if (goal - x).abs() < 0.003 || !self.moves { goal } else { self.again(0.02); x }; self.glide.insert(key, (x, 0.0, self.clock)); x }
     /// Received and sent, against the most of the list.
     pub fn two_bar(&mut self, at: R, rx: f64, tx: f64, most: f64, c: u32) { let t = self.t; let m = most.max(1.0); let a = (at.w as f64 * rx / m) as f32; let b = (at.w as f64 * tx / m) as f32; self.rect(at, t.grid, 0, 1.5); if a > 0.4 { self.rect(r(at.x, at.y, a, at.h), c, 0, 1.5); } if b > 2.4 { self.rect(r(at.x + a + 2.0, at.y, b - 2.0, at.h), t.tx, 0, 1.5); } }
     /// A length that can be drawn with the pointer. Gives back where it is held.

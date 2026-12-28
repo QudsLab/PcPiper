@@ -35,6 +35,8 @@ component Line inherits Rectangle {
 }
 
 export component Stage inherits FocusScope {
+    // It lies over everything: taking the first press for itself would keep that press from what is under it.
+    focus-on-click: false;
     in property <[Layer]> layers; in property <[Input]> inputs; in property <[Area]> areas; in property <int> cursor;
     // How it is pointed at: 0 down, 1 moved, 2 up, 3 left it, 4 pressed twice, 5 the other button.
     callback point(int, length, length); callback wheel(length, length, length); callback act(int); callback edited(int, string); callback done(int); callback key(string, bool, bool) -> bool;

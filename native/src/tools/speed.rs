@@ -2,6 +2,7 @@
 //! Each of them stands somewhere else and measures a little differently, so their middle says more than one alone.
 //! Nothing of it happens before the person presses Start.
 use crate::*;
+use super::records;
 use std::{sync::atomic::{AtomicU64, AtomicU32}, time::Instant};
 use whoisthere_core::{now, win::{fetch, line}, Res};
 
@@ -14,13 +15,18 @@ const MOST: u64 = 1_200_000_000;
 const FINE: f64 = 5.0;
 
 #[derive(Default)]
-struct State { on: bool, turn: u32, list: Vec<String>, at: usize, phase: &'static str, since: Option<Instant>, now: f64, curve: Vec<Value>, results: serde_json::Map<String, Value>, last: Vec<Value>, provider: Option<String>, read: bool }
+struct State { on: bool, turn: u32, list: Vec<String>, at: usize, phase: &'static str, since: Option<Instant>, now: f64, /** Of the part that runs, so far. */ mean: f64, peak: f64, curve: Vec<Value>, results: serde_json::Map<String, Value>, last: Vec<Value>, provider: Option<String>, read: bool }
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 fn state<T>(f: impl FnOnce(&mut State) -> T) -> T { let mut g = STATE.lock().unwrap_or_else(|e| e.into_inner()); let s = g.get_or_insert_default(); if !s.read { s.read = true; s.last = setting("speeds").as_array().cloned().unwrap_or_default(); } f(s) }
+pub fn tests() -> Vec<Value> { state(|s| s.last.clone()) }
+/// The list of all tests, and what is written down of it.
+pub fn change(f: impl FnOnce(&mut Vec<Value>)) { let l = state(|s| { f(&mut s.last); s.last.clone() }); records::save(&l); }
+/// What is known of the place that is measured now shows at once, not only when all of it is done.
+fn tell(turn: u32, nth: usize, v: Value) { state(|s| if TURN.load(Relaxed) == turn { if let Some(p) = s.list.get(nth).cloned() { let r = s.results.entry(p).or_insert_with(|| json!({})); for (k, x) in v.as_object().into_iter().flatten() { r[k] = x.clone(); } } }); }
 /// The number of the test that runs. Another one means: stop.
 static TURN: AtomicU32 = AtomicU32::new(0);
 
-/// {"start": ["cloudflare", …]}, "stop", "forget" or null for the state.
+/// {"start": ["cloudflare", …]}, "stop", "forget" or null for the state. {"keep": bool}: the server keeps the tests too. "load" gets them from there.
 pub fn answer(q: &Value) -> Result<Value, String> {
     if let Some(l) = q["start"].as_array() {
         let list: Vec<String> = PLACES.iter().filter(|p| l.iter().any(|x| x == *p)).map(|p| p.to_string()).collect(); if list.is_empty() { return Err("Choose where to measure.".into()); }
@@ -29,7 +35,10 @@ pub fn answer(q: &Value) -> Result<Value, String> {
     }
     if q == "stop" { TURN.fetch_add(1, Relaxed); state(|s| (s.on, s.phase, s.now) = (false, "", 0.0)); }
     if q == "forget" { state(|s| s.last.clear()); keep("speeds", &json!([])); }
-    Ok(state(|s| json!({ "on": s.on, "at": s.list.get(s.at), "list": s.list, "phase": s.phase, "part": s.since.map_or(0.0, |t| (t.elapsed().as_secs_f64() / match s.phase { "down" => DOWN, "up" => UP, _ => 2.0 }).min(1.0)), "now": s.now, "curve": s.curve, "results": s.results, "middle": middle(&s.results), "last": s.last, "provider": s.provider })))
+    let mut said = Value::Null;
+    if let Some(on) = q["keep"].as_bool() { keep("speedKeep", &json!(on)); if on { records::send()?; said = json!("Your speed tests are on the server too."); } }
+    if q == "load" { said = json!(match records::load()? { 0 => "The server has no other tests of you.".to_string(), 1 => "One test was loaded.".into(), n => format!("{n} tests were loaded.") }); }
+    let keeps = records::on(); Ok(state(|s| json!({ "keeps": keeps, "said": said, "mean": s.mean, "peak": s.peak, "on": s.on, "at": s.list.get(s.at), "list": s.list, "phase": s.phase, "part": s.since.map_or(0.0, |t| (t.elapsed().as_secs_f64() / match s.phase { "down" => DOWN, "up" => UP, _ => 2.0 }).min(1.0)), "now": s.now, "curve": s.curve, "results": s.results, "middle": middle(&s.results), "last": s.last, "provider": s.provider })))
 }
 /// What the line most likely can do: the middle of all that answered.
 fn middle(r: &serde_json::Map<String, Value>) -> Value {
@@ -45,11 +54,12 @@ fn run(turn: u32, list: &[String]) {
     let on = move || TURN.load(Relaxed) == turn;
     std::thread::spawn(move || { let p = provider(); if on() { state(|s| if p.is_some() { s.provider = p; }); } });
     for (i, place) in list.iter().enumerate() {
-        if !on() { return; } state(|s| if on() { (s.at, s.phase, s.since, s.now) = (i, "ping", Some(Instant::now()), 0.0); });
+        if !on() { return; } state(|s| if on() { (s.at, s.phase, s.since, s.now, s.mean, s.peak) = (i, "ping", Some(Instant::now()), 0.0, 0.0, 0.0); });
         let r = find(place).and_then(|p| measure(turn, i, &p)); if !on() { return; }
         state(|s| { s.results.insert(place.clone(), match r { Ok(v) => v, Err(e) => json!({ "error": e.to_string() }) }); });
     }
-    state(|s| if on() { (s.on, s.phase, s.now) = (false, "", 0.0); let m = middle(&s.results); if m["down"].is_number() || m["up"].is_number() { s.last.push(json!({ "ts": now(), "down": m["down"], "up": m["up"], "ping": m["ping"], "jitter": m["jitter"], "loss": m["loss"], "ping_down": m["ping_down"], "ping_up": m["ping_up"], "of": s.results.iter().filter(|r| r.1["error"].is_null()).map(|r| r.0).collect::<Vec<_>>() })); let n = s.last.len(); if n > 60 { s.last.drain(..n - 60); } keep("speeds", &json!(s.last)); } });
+    let new = state(|s| { if !on() { return None; } (s.on, s.phase, s.now) = (false, "", 0.0); let m = middle(&s.results); (m["down"].is_number() || m["up"].is_number()).then(|| records::of(now(), &m, &s.results)) });
+    if let Some(t) = new { change(|l| l.push(t)); let _ = records::send(); }
 }
 
 /// The addresses of one place.
@@ -88,7 +98,7 @@ struct Flood { mean: f64, peak: f64, steady: f64, used: u64, ping: Option<f64> }
 fn middle_of(mut l: Vec<f64>) -> Option<f64> { l.sort_by(f64::total_cmp); l.get(l.len() / 2).copied() }
 /// Many connections at once until the time is over. Meanwhile small requests go to `ping`: a full line makes them wait.
 fn flood(turn: u32, nth: usize, many: usize, secs: f64, phase: &'static str, ping: &str, one: impl Fn(usize, &dyn Fn(usize) -> Res<()>) -> Res<()> + Sync) -> Res<Flood> {
-    let (bytes, from, why) = (AtomicU64::new(0), Instant::now(), Mutex::new(String::new())); state(|s| if TURN.load(Relaxed) == turn { (s.phase, s.since, s.now) = (phase, Some(from), 0.0); });
+    let (bytes, from, why) = (AtomicU64::new(0), Instant::now(), Mutex::new(String::new())); state(|s| if TURN.load(Relaxed) == turn { (s.phase, s.since, s.now, s.mean, s.peak) = (phase, Some(from), 0.0, 0.0, 0.0); });
     let on = || TURN.load(Relaxed) == turn && from.elapsed().as_secs_f64() < secs && bytes.load(Relaxed) < MOST; let mut marks: Vec<(f64, u64)> = vec![(0.0, 0)];
     let mut windows = vec![]; let waits = std::thread::scope(|s| {
         let on = &on; let waits = s.spawn(move || { std::thread::sleep(Duration::from_millis(1200)); fetch::round_trips(ping, 200, || { std::thread::sleep(Duration::from_millis(180)); on() }).unwrap_or_default() });
@@ -98,7 +108,7 @@ fn flood(turn: u32, nth: usize, many: usize, secs: f64, phase: &'static str, pin
         while on() {
             std::thread::sleep(Duration::from_secs_f64(1.0 / FINE)); let (t, b) = (from.elapsed().as_secs_f64(), bytes.load(Relaxed)); marks.push((t, b));
             // The last second, so the line does not tremble.
-            let old = marks[marks.len().saturating_sub(FINE as usize + 1)]; let v = (b - old.1) as f64 * 8.0 / (t - old.0).max(0.05); if t > WARM + 0.5 { windows.push(v); } state(|s| if TURN.load(Relaxed) == turn { s.now = v; s.curve.push(json!([nth, (phase == "up") as u8, v.round()])); });
+            let old = marks[marks.len().saturating_sub(FINE as usize + 1)]; let v = (b - old.1) as f64 * 8.0 / (t - old.0).max(0.05); if t > WARM + 0.5 { windows.push(v); } let from = marks.iter().copied().rfind(|m| m.0 <= WARM.min(t / 3.0)).unwrap_or(marks[0]); let mean = (b - from.1) as f64 * 8.0 / (t - from.0).max(0.1); state(|s| if TURN.load(Relaxed) == turn { (s.now, s.mean, s.peak) = (v, mean, windows.iter().copied().fold(mean, f64::max)); s.curve.push(json!([nth, (phase == "up") as u8, v.round()])); });
             if t > 5.0 && b == 0 { break; }
         }
         waits.join().unwrap_or_default()
@@ -117,7 +127,9 @@ fn measure(turn: u32, nth: usize, p: &Place) -> Res<Value> {
     // Pings show what gets lost: a request of the web is sent again without a word.
     let (back, sent) = at.map_or((vec![], 0), |a| line::pings(a.0, 40, Duration::from_millis(25), on)); let loss = (!back.is_empty()).then(|| 1.0 - back.len() as f64 / sent as f64);
     let mut l = fetch::round_trips(&p.ping, 12, on)?; if back.len() > 9 { l = back; } let shake = if l.len() > 1 { l.windows(2).map(|w| (w[0] - w[1]).abs()).sum::<f64>() / (l.len() - 1) as f64 } else { 0.0 }; l.sort_by(f64::total_cmp); let ping = l.get(l.len() / 2).copied();
+    tell(turn, nth, json!({ "server": p.name, "ping": ping, "jitter": shake, "low": l.first(), "high": l.last(), "loss": loss, "dns": at.map(|a| a.1).filter(|t| *t > 0.0), "connect": connect, "ready": ready }));
     let down = flood(turn, nth, 6, DOWN, "down", &p.ping, |i, tell| fetch::get(&p.down[i % p.down.len()], |b, _| tell(b.len())))?;
+    tell(turn, nth, json!({ "down": down.mean, "peak_down": down.peak, "steady": down.steady, "ping_down": down.ping, "used": down.used }));
     // A place that takes nothing still told how fast the other way is.
     let up = flood(turn, nth, 4, UP, "up", &p.ping, |i, tell| { let u = &p.up[i % p.up.len()]; fetch::send(&u.0, u.1, tell) }).ok();
     Ok(json!({ "server": p.name, "ping": ping, "jitter": shake, "low": l.first(), "high": l.last(), "loss": loss, "dns": at.map(|a| a.1).filter(|t| *t > 0.0), "connect": connect, "ready": ready, "down": down.mean, "up": up.as_ref().map(|u| u.mean), "peak_down": down.peak, "peak_up": up.as_ref().map(|u| u.peak), "steady": down.steady, "ping_down": down.ping, "ping_up": up.as_ref().and_then(|u| u.ping), "used": down.used + up.as_ref().map_or(0, |u| u.used) }))

@@ -29,6 +29,8 @@ pub fn told() -> Option<Value> {
     if goes(&s, "id") && sealed::renewed() { s["id"] = number()?; s["since"] = json!(now()); s["record"] = Value::Null; keep("guest", &s); }
     Some(all(&s))
 }
+/// The numbers of this computer, when they may go along.
+pub fn id() -> Option<Value> { let s = state(); (agreed(&s) && goes(&s, "id")).then(|| all(&s)["id"].clone()) }
 fn number() -> Option<Value> { Some(json!(fetch::random::<16>()?.iter().map(|b| format!("{b:02x}")).collect::<String>())) }
 fn all(s: &Value) -> Value {
     let mut id = numbers().clone(); id["install"] = s["id"].clone(); id["since"] = s["since"].clone();

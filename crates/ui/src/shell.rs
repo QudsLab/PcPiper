@@ -132,6 +132,8 @@ impl Cx {
     }
     /// Nothing is known about it yet: the answer is still on its way.
     pub fn waits(&self, to: &str, what: &str) -> bool { !self.answered.contains(&format!("{to} {what}")) }
+    /// An answer is on its way.
+    pub fn runs(&self, to: &str, what: &str) -> bool { self.flight.contains(&format!("{to} {what}")) }
     /// The next time it is asked at once.
     pub fn stale(&mut self, to: &str, what: &str) { self.asked.remove(&format!("{to} {what}")); }
     pub fn save(&mut self, key: &str, v: &Value) { self.ask("", key, Request::Set { key: key.into(), value: v.to_string() }); }
@@ -163,7 +165,7 @@ impl Shell {
         Shell { cx, ui: Ui::new(w), page: 0, over: Over::No, asks: None, side: 0, at: 0.5, order: order(), pinned: (0..9).filter(|p| there(*p)).collect(), mini: ["speed", "line", "cpu", "ram", "gpu", "vram", "heat", "disks"].map(String::from).into(), mini_graph: json!({ "kind": "bars", "pair": "", "span": 60, "tall": 30 }), find_at: 0, held_row: None,
             events: vec![], seen: None, wall: WallState::default(), started: false, ground: Default::default(), making: None, shown: Look::read(&Value::Null), whole_at: 0.0, offers: None, part: 0, own_side: 0, hexes: HashMap::new(), sure: (0, 0.0), resized: None, picking: false, full: false, apps: Default::default(), log: Default::default(), system: Default::default(), map: Default::default(), firewall: Default::default(), vpn: Default::default(), disk: crate::disk::Disk::new(), tools: Default::default(), speed: Default::default(), lacks: None, sheet: None, why: None, packets: Default::default(), ai: Default::default(), account: Default::default(), general: Default::default(), update: Default::default(), report: Default::default(), tips: Default::default(), hello_said: false, behind: None, without: false, late: HashSet::new(), taken: 288.0, looks_tall: 0.0 }
     }
-    pub fn start(&mut self) { for k in ["look", "nav5", "bar", "mini", "minigraph", "seen", "kinds", "background", "startup", "mapView", "mapPaint", "home", "zone", "speedAt", "reports", "hello", "saving", "keepDays", "sampleSecs", "sampleDays", "wanted", "asks"] { self.cx.ask("shell", k, Request::Setting { key: k.into() }); } self.cx.job("shell", "here", Job::Here); self.cx.job("shell", "known", Job::Disk(json!("Programs"))); }
+    pub fn start(&mut self) { for k in ["look", "nav5", "bar", "mini", "minigraph", "seen", "kinds", "background", "startup", "mapView", "mapPaint", "home", "zone", "speedAt", "speedUnit", "reports", "hello", "saving", "keepDays", "sampleSecs", "sampleDays", "wanted", "asks"] { self.cx.ask("shell", k, Request::Setting { key: k.into() }); } self.cx.job("shell", "here", Job::Here); self.cx.job("shell", "known", Job::Disk(json!("Programs"))); }
     pub fn page(&self) -> usize { self.page }
     /// Something was still on its way when it was drawn last. For tests.
     pub fn loads(&self) -> bool { self.ui.loading.1 == self.cx.now }
@@ -175,7 +177,7 @@ impl Shell {
     /// The window is closed while the small one stays: what a drive holds takes much memory, so it goes. It comes back from its file.
     pub fn closed(&mut self) { if self.page == DISK { self.disk.leave(&mut self.cx); } }
     /// For pictures: what lies over a page, or its other half.
-    pub fn show(&mut self, what: &str) { match what { "traffic" => self.turn(TRAFFIC), "settings" => self.turn(SETTINGS), "kept" => { self.turn(PACKETS); self.packets.show(None); } "late" => self.packets.show(Some(600.0)), "signup" => { self.account.begin(&mut self.cx); self.over = Over::Account; } "update" => self.over = Over::Update, "looks" => self.over = Over::Look, "report" => self.over = Over::Report, "lines" => { self.map.setting("mapView", "lines"); self.turn(MAP); } "hidden" => { self.map.setting("mapView", "map"); self.turn(MAP); self.cx.set_home(Some(String::new())); } "app" => { self.turn(2); let a = self.cx.shot.as_ref().and_then(|s| s.procs.iter().max_by(|a, b| a.rx.total_cmp(&b.rx)).map(|p| p.app.clone())); self.cx.open = a; } _ => {} } }
+    pub fn show(&mut self, what: &str) { if let Some(p) = what.strip_prefix("page").and_then(|n| n.parse().ok()) { return self.turn(p); } match what { "fields" => { self.turn(2); self.apps.fields(0); } "traffic" => self.turn(TRAFFIC), "settings" => self.turn(SETTINGS), "kept" => { self.turn(PACKETS); self.packets.show(None); } "late" => self.packets.show(Some(600.0)), "signup" => { self.account.begin(&mut self.cx); self.over = Over::Account; } "update" => self.over = Over::Update, "looks" => self.over = Over::Look, "report" => self.over = Over::Report, "lines" => { self.map.setting("mapView", "lines"); self.turn(MAP); } "hidden" => { self.map.setting("mapView", "map"); self.turn(MAP); self.cx.set_home(Some(String::new())); } "app" => { self.turn(2); let a = self.cx.shot.as_ref().and_then(|s| s.procs.iter().max_by(|a, b| a.rx.total_cmp(&b.rx)).map(|p| p.app.clone())); self.cx.open = a; } _ => {} } }
     pub fn turn(&mut self, page: usize) { if !there(page) { return; } if page != self.page { if self.page == DISK { self.disk.leave(&mut self.cx); } self.page = page; } self.sheet = None; self.why = None; self.over = Over::No; self.cx.menu = None; }
     /// From the graph to the line in the log that tells more.
     pub fn show_event(&mut self, event: i64) { self.turn(LOG); self.log.show(event); self.cx.stale("log", "events"); }
@@ -258,7 +260,7 @@ impl Shell {
             "zone" => { self.cx.zone = v.as_i64(); if let Some(z) = self.cx.zone { set_zone(z); } }
             // Before the two were apart, one answer counted for both.
             "reports" => { self.report.auto = v == true; if !self.hello_said { self.tips.hello = v == true; } } "hello" => if let Some(on) = v.as_bool() { self.hello_said = true; self.tips.hello = on; }, "keepDays" => self.general.keeps = v.as_i64().unwrap_or(0), "sampleSecs" => self.general.secs = v.as_i64().unwrap_or(0), "sampleDays" => { self.general.days = v.as_i64().unwrap_or(2); FINE_DAYS.store(self.general.days.max(1), std::sync::atomic::Ordering::Relaxed); } "saving" => self.cx.saving = v.as_str().unwrap_or("auto").into(),
-            "speedAt" => self.speed.setting(&v),
+            "speedAt" | "speedUnit" => self.speed.setting(key, &v),
             "seen" => self.seen = Some(v.as_i64().unwrap_or(-1)),
             "mapView" | "mapPaint" => self.map.setting(key, v.as_str().unwrap_or("")),
             _ => {}
@@ -424,8 +426,8 @@ impl Shell {
         self.taken = whole.w - x + 8.0;
         // As long as the rights are missing it is offered on every page. Windows asks once, and they stay.
         if cfg!(windows) && away(self.lacks) && cx.shot.is_some() && !cx.counted() {
-            let wait = cx.flight.contains("shell count"); let say = if wait { "Waiting for Windows…" } else { "Give administrator access" }; let short = whole.w < 1150.0; let w = if short { 40.0 } else { Ui::press_width(say, "firewall") }; let at = r(x - w - 12.0, 7.0, w, 32.0); x -= w + 12.0; self.taken += w + 12.0;
-            let hit = if short { let hit = ui.spot(id("rights", 0), at, say, 8.0, if wait { t.raise } else { t.ink }, if wait { t.raise } else { t.body }); if wait { ui.waits(at.x + 20.0, at.mid(), 18.0); } else { ui.sign("firewall", at.x + 12.0, at.y + 8.0, 16.0, t.page); } hit.click && !wait } else { ui.press(id("rights", 0), at, say, "firewall", if wait { How::Off } else { How::Main }) };
+            let wait = cx.flight.contains("shell count"); let say = if wait { "Waiting for Windows…" } else { "Give administrator access" }; let short = whole.w < 1150.0; let w = if short { 40.0 } else { Ui::press_width(say, "shield") }; let at = r(x - w - 12.0, 7.0, w, 32.0); x -= w + 12.0; self.taken += w + 12.0;
+            let hit = if short { let hit = ui.spot(id("rights", 0), at, say, 8.0, if wait { t.raise } else { t.ink }, if wait { t.raise } else { t.body }); if wait { ui.waits(at.x + 20.0, at.mid(), 18.0); } else { ui.sign("shield", at.x + 12.0, at.y + 8.0, 16.0, t.page); } hit.click && !wait } else { ui.press(id("rights", 0), at, say, "shield", if wait { How::Off } else { How::Main }) };
             if hit { cx.count(); } if at.has(ui.mouse) && !wait && self.over == Over::No { ui.tip(&[(if short { "Give administrator access. Windows asks once, after that".into() } else { String::from("Windows asks once. After that") } + "  PcPiper keeps the access.", 0, false), ("Without it, traffic of each app, blocking and packets are missing.".into(), 0, false)]); }
         }
         if cx.paused { let wide = Ui::press_width("Start traffic again", "play"); if ui.press(id("unpause", 0), r(x - wide - 12.0, 7.0, wide, 32.0), "Start traffic again", "play", How::Red) { cx.ask("shell", "open", Request::Pause { on: false }); cx.stale("shell", "wall"); } self.taken += wide + 12.0; }
@@ -509,7 +511,7 @@ impl Shell {
     }
     fn gate(&mut self, room: R) {
         let Some((key, pic)) = self.behind.clone() else { return }; let (ui, cx) = (&mut self.ui, &mut self.cx); let t = ui.t; ui.still_fields(0); ui.layer(room); ui.cover(id("gate", 0), room); let p = ui.kept(id("gate picture", 0), id("", key), |_| pic); ui.rect(room, t.panel, 0, 12.0); ui.picture(room.inset(1.0, 1.0), p, false, 0); ui.rect(room, 0, t.hair2, 12.0);
-        let c = room.centre(500.0f32.min(room.w - 30.0), 272.0); ui.sheet(c); let mut p = c.inset(28.0, 24.0); ui.sign("firewall", p.x, p.y, 26.0, t.ink); p.cut_top(40.0); let h = p.cut_top(30.0); ui.text(h, "This page needs administrator access", 19.0, t.ink, B, AL); p.cut_top(4.0);
+        let c = room.centre(500.0f32.min(room.w - 30.0), 272.0); ui.sheet(c); let mut p = c.inset(28.0, 24.0); ui.sign("shield", p.x, p.y, 26.0, t.ink); p.cut_top(40.0); let h = p.cut_top(30.0); ui.text(h, "This page needs administrator access", 19.0, t.ink, B, AL); p.cut_top(4.0);
         let h = ui.para(r(p.x, p.y, p.w, 0.0), match self.page { 5 => "Windows lets only an administrator block an app.", 6 => "Windows lets only an administrator start a tunnel, and close connections that go around it.", PACKETS => "Windows shows packets only to an administrator.", _ => "Windows tells only an administrator which app sends and receives how much, and which names it asked for." }, 14.0, t.soft); p.cut_top(h + 6.0); ui.word(p.cut_top(22.0), "Windows asks for it once, not at every start.", 14.0, t.soft); p.cut_top(16.0);
         let b = p.cut_top(40.0); if ui.press(id("gate yes", 0), r(b.x, b.y, 220.0, 38.0), "Allow as administrator", "", How::Main) { cx.count(); }
         let say = "Continue without administrator access"; let w = wide(say, 11.0, W) + 2.0; let b = r(p.x, p.y + 12.0, w, 16.0); let hit = ui.hit(id("gate no", 0), b); ui.word(b, say, 11.0, if hit.over { t.soft } else { t.faint }); ui.rect(r(b.x, b.low() - 1.0, w - 2.0, 1.0), t.hair2, 0, 0.0); if hit.click { self.without = true; } ui.close();

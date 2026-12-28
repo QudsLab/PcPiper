@@ -1,19 +1,19 @@
 //! Firewall, with the devices of the own network beside it. Apps stand as tiles, so many of them fit in one look.
-use crate::{kit::*, scene::*, shell::{Answer, Cx, Job}, text::*};
+use crate::{sorts, kit::*, scene::*, shell::{Answer, Cx, Job}, text::*};
 use std::collections::{HashMap, HashSet};
 use whoisthere_model::*;
 
 #[derive(Clone, Debug, Default)]
-pub struct Some1 { pub app: String, pub title: String, pub path: String, pub online: bool, pub idle: bool, pub rank: u8 }
+pub struct Some1 { pub app: String, pub title: String, pub path: String, pub online: bool, pub idle: bool, pub rank: u8, /** Installed, or put here by the person. */ pub known: bool, /** One of `sorts`. */ pub sort: u8 }
 /// Every app that has a program of its own, also those that do not run: browsers, games, the ones that are online, the rest.
 pub fn everyone(cx: &Cx) -> Vec<Some1> {
-    let mut m: HashMap<&str, Some1> = cx.known.iter().map(|k| (k.app.as_str(), Some1 { app: k.app.clone(), title: k.title.clone(), path: k.path.clone(), online: false, idle: true, rank: match k.kind.as_str() { "browser" => 0, "game" => 1, _ => 2 } })).collect();
-    for a in &cx.met { m.entry(&a.app).or_insert_with(|| Some1 { app: a.app.clone(), title: a.title.clone(), path: a.path.clone(), online: false, idle: true, rank: 2 }); }
+    let mut m: HashMap<&str, Some1> = cx.known.iter().map(|k| (k.app.as_str(), Some1 { app: k.app.clone(), title: k.title.clone(), path: k.path.clone(), online: false, idle: true, rank: match k.kind.as_str() { "browser" => 0, "game" => 1, _ => 2 }, known: true, sort: sorts::of(&k.title, &k.path, true, &k.kind) })).collect();
+    for a in &cx.met { m.entry(&a.app).or_insert_with(|| Some1 { app: a.app.clone(), title: a.title.clone(), path: a.path.clone(), online: false, idle: true, rank: 2, known: true, sort: sorts::of(&a.title, &a.path, true, "") }); }
     if let Some(s) = &cx.shot {
-        for p in s.procs.iter().filter(|p| !p.path.is_empty() && !p.app.starts_with("svc:") && p.app != "svchost.exe") { m.entry(&p.app).or_insert_with(|| Some1 { app: p.app.clone(), title: p.title.clone(), path: p.path.clone(), rank: 2, ..Default::default() }).idle = false; }
+        for p in s.procs.iter().filter(|p| !p.path.is_empty() && !p.app.starts_with("svc:") && p.app != "svchost.exe") { m.entry(&p.app).or_insert_with(|| Some1 { app: p.app.clone(), title: p.title.clone(), path: p.path.clone(), rank: 2, sort: sorts::of(&p.title, &p.path, false, ""), ..Default::default() }).idle = false; }
         for c in s.conns.iter().filter(|c| !c.remote.is_empty()) { if let Some(a) = m.get_mut(c.app.as_str()) { a.online = true; } }
     }
-    let mut l: Vec<_> = m.into_values().collect(); l.sort_by_cached_key(|a| (a.rank, !a.online, a.title.to_lowercase(), a.app.clone())); l
+    let mut l: Vec<_> = m.into_values().collect(); sorts::tidy(&mut l); l.sort_by_cached_key(|a| (a.rank, !a.online, a.title.to_lowercase(), a.app.clone())); l
 }
 pub fn fits(a: &Some1, q: &str) -> bool { q.is_empty() || a.title.to_lowercase().contains(q) || a.path.to_lowercase().contains(q) }
 /// The one that was added just now comes first; all others stay.
@@ -26,7 +26,7 @@ pub fn tile(p: R, i: usize, n: usize) -> R { r(p.x, p.y + (i / n) as f32 * (TILE
 pub fn needs(ui: &mut Ui, cx: &mut Cx, p: &mut R, text: &str) { let t = ui.t; let c = p.cut_top(52.0); p.cut_top(12.0); ui.rect(c, t.inner(), t.hair2, 9.0); let mut b = r(c.x + 16.0, c.y, c.w - 26.0, c.h); if ui.press_r(id("needs", text), &mut b, "Allow as administrator", "", How::Main) { cx.count(); } ui.word(b, text, 14.0, t.ink); }
 
 #[derive(Default)]
-pub struct Wall { net: bool, /** A name for a new profile is asked. */ naming: bool, /** The profile goes when it is pressed again. */ sure: Option<String>, state: Option<WallState>, devices: Option<Devices>, /** What was switched and is not told back yet. */ hopes: HashMap<String, bool>, /** Was added just now, so it stands first. Nothing is searched for it: that would hide all the others. */ added: Option<String>, /** What was searched before goes. */ clear: bool }
+pub struct Wall { net: bool, /** A name for a new profile is asked. */ naming: bool, /** The profile goes when it is pressed again. */ sure: Option<String>, state: Option<WallState>, devices: Option<Devices>, /** What was switched and is not told back yet. */ hopes: HashMap<String, bool>, /** Was added just now, so it stands first. Nothing is searched for it: that would hide all the others. */ added: Option<String>, /** What was searched before goes. */ clear: bool, /** Which kind of app is shown. */ tab: Option<usize> }
 impl Wall {
     pub fn show_net(&mut self) { self.net = true; }
     /// Two things that count for all apps, and the profiles.
@@ -68,7 +68,7 @@ impl Wall {
             let top = p.y; let mut p = r(p.x + 18.0, p.y + 4.0, p.w - 38.0, 1e6);
             if !state.ready { needs(ui, cx, &mut p, if state.why.is_empty() { "Blocking does not work here." } else { &state.why }); } else if state.paused { let c = p.cut_top(48.0); p.cut_top(12.0); ui.rect(c, thin(t.bad, 0.12), t.bad, 9.0); ui.word(c.inset(16.0, 0.0), "All traffic is stopped. No app can reach the network.", 14.0, t.ink); }
             self.rules(ui, cx, &mut p, &state);
-            let off: HashSet<&str> = state.apps.iter().map(|a| a.app.as_str()).collect(); let bad: Vec<_> = state.apps.iter().filter(|a| q.is_empty() || a.title.to_lowercase().contains(&q) || a.path.to_lowercase().contains(&q)).collect(); let good: Vec<_> = everyone(cx).into_iter().filter(|a| !off.contains(a.app.as_str()) && fits(a, &q)).collect(); let good = front(good, self.added.as_deref()); let n = cols(p.w);
+            let off: HashSet<&str> = state.apps.iter().map(|a| a.app.as_str()).collect(); let bad: Vec<_> = state.apps.iter().filter(|a| q.is_empty() || a.title.to_lowercase().contains(&q) || a.path.to_lowercase().contains(&q)).collect(); let good: Vec<_> = everyone(cx).into_iter().filter(|a| !off.contains(a.app.as_str()) && fits(a, &q)).collect(); let n = cols(p.w);
             let h = p.cut_top(34.0); ui.title(h, "Blocked", &state.apps.len().to_string());
             if bad.is_empty() { let h = ui.para(r(p.x, p.y + 2.0, p.w, 0.0), if q.is_empty() { "No app is blocked. Switch one off below and nothing gets in or out of it." } else { "No blocked app has this name." }, 14.0, t.soft); p.cut_top(h + 12.0); }
             else {
@@ -78,7 +78,7 @@ impl Wall {
                 }
                 p.cut_top(bad.len().div_ceil(n) as f32 * (TILE + 10.0) + 6.0);
             }
-            let h = p.cut_top(34.0); ui.title(h, "Allowed", &good.len().to_string()); if good.is_empty() { ui.none(p, "No app has this name. “Add an app” takes any program from your drives."); p.cut_top(50.0); }
+            let h = p.cut_top(34.0); ui.title(h, "Allowed", &good.len().to_string()); let mut now = self.tab.unwrap_or(sorts::ALL); let tab = if q.is_empty() { let mut c = p.cut_top(40.0); p.cut_top(4.0); sorts::tabs(ui, "wall kinds", &mut c, &good, 0, &mut now) } else { sorts::ALL }; self.tab = Some(now); let good: Vec<_> = good.into_iter().filter(|a| sorts::fits(a, tab, false) || self.added.as_deref() == Some(&a.app)).collect(); let good = front(good, self.added.as_deref()); if good.is_empty() { ui.none(p, "No app has this name. “Add an app” takes any program from your drives."); p.cut_top(50.0); }
             for (i, a) in good.iter().enumerate() { let c = tile(p, i, n); if ui.seen(c) { let on = self.hopes.get(&a.app).copied().unwrap_or(true); self.one(ui, cx, c, &a.app, &a.title, &a.path, if self.added.as_deref() == Some(&a.app) { "Added just now" } else if a.online { "Connected now" } else if a.idle { "Not running" } else { "Not connected" }, if a.online { t.rx } else { 0 }, on, state.ready); } }
             p.cut_top(good.len().div_ceil(n) as f32 * (TILE + 10.0) + 8.0); p.y - top
         });

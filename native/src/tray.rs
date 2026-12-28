@@ -26,17 +26,30 @@ pub fn left() { if !SEEN.big.load(Relaxed) && !SEEN.small.load(Relaxed) && !STAY
 
 /// null: whether it stays. {"stays": true} changes it.
 pub fn answer(q: &Value) -> Result<Value, String> {
-    if let Some(on) = q["stays"].as_bool() { starts(on)?; keep("tray", &json!(on)); STAYS.store(on, Relaxed); }
-    Ok(json!({ "stays": STAYS.load(Relaxed) }))
+    if let Some(on) = q["stays"].as_bool() { entry(on, wants())?; if on { allow(); } keep("tray", &json!(on)); STAYS.store(on, Relaxed); }
+    // The switch "Start with Windows" was turned.
+    if let Some(on) = q["startup"].as_bool() { entry(STAYS.load(Relaxed), on)?; if on { allow(); } }
+    Ok(json!({ "stays": STAYS.load(Relaxed), "denied": denied() }))
 }
-/// Whether Windows starts it with the person. Only the installed program has a place that stays the same.
-fn starts(on: bool) -> Result<(), String> {
-    if cfg!(debug_assertions) || on && !setup::installed() { return Ok(()); }
-    let me = std::env::current_exe().map_err(|e| e.to_string())?; let v = wide(&format!("\"{}\" tray", me.display()));
-    let r = unsafe { if on { RegSetKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("PcPiper").as_ptr(), REG_SZ, v.as_ptr().cast(), v.len() as u32 * 2) } else { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("PcPiper").as_ptr()) } };
-    if r == 0 || !on && r == ERROR_FILE_NOT_FOUND { Ok(()) } else { Err(std::io::Error::from_raw_os_error(r as i32).to_string()) }
+fn wants() -> bool { setting("background") != false && setting("startup") != false }
+/// What Windows starts with the person, as it stands under "Startup apps" in its settings: the picture beside the clock,
+/// or only a look whether the part without a window runs. Only the installed program has a place that stays the same.
+pub fn entry(stays: bool, startup: bool) -> Result<(), String> {
+    if cfg!(debug_assertions) { return Ok(()); } let word = word(stays, startup);
+    let r = match word { Some(w) => { let v = wide(&format!("\"{}\" {w}", setup::exe().display())); unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("PcPiper").as_ptr(), REG_SZ, v.as_ptr().cast(), v.len() as u32 * 2) } } None => unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(RUN).as_ptr(), wide("PcPiper").as_ptr()) } };
+    if r == 0 || word.is_none() && r == ERROR_FILE_NOT_FOUND { Ok(()) } else { Err(std::io::Error::from_raw_os_error(r as i32).to_string()) }
 }
-pub fn forget() { let _ = starts(false); }
+fn word(stays: bool, startup: bool) -> Option<&'static str> { if stays { Some("tray") } else if startup { Some("start") } else { None } }
+/// The person turned it off under "Startup apps" of Windows, which keeps that apart from the entry.
+const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+pub fn denied() -> bool { let (mut b, mut n) = ([0u8; 64], 64u32); !cfg!(debug_assertions) && unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(APPROVED).as_ptr(), wide("PcPiper").as_ptr(), RRF_RT_REG_BINARY, std::ptr::null_mut(), b.as_mut_ptr().cast(), &mut n) } == 0 && b[0] & 1 == 1 }
+pub fn allow() { if !cfg!(debug_assertions) { unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(APPROVED).as_ptr(), wide("PcPiper").as_ptr()); } } }
+pub fn forget() { let _ = entry(false, false); allow(); }
+/// The window opens: the entry is as it was chosen, also after an update from a version that had none.
+pub fn mend() { if setup::installed() { let _ = entry(setting("tray") == true, wants()); } }
+
+#[test]
+fn one_entry_for_both() { assert_eq!([word(true, true), word(true, false), word(false, true), word(false, false)], [Some("tray"), Some("tray"), Some("start"), None]); }
 
 pub fn prepare(small: slint::Weak<SmallWindow>) -> Result<(), slint::PlatformError> {
     std::thread::spawn(|| STAYS.store(setting("tray") == true, Relaxed)); let _ = SMALL.set(small); let w = TrayWindow::new()?; let _ = POP.set(w.as_weak());

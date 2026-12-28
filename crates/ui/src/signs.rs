@@ -11,6 +11,8 @@ pub fn sign(name: &str) -> &'static [u8] {
         "browser" => include_bytes!("../icons/browser.svg"),
         "lock" => include_bytes!("../icons/lock.svg"),
         "screens" => include_bytes!("../icons/screen.svg"),
+        "back" => include_bytes!("../icons/back.svg"),
+        "shield" => include_bytes!("../icons/shield.svg"),
         "settings" => include_bytes!("../icons/gear.svg"),
         "sound" => include_bytes!("../icons/sound.svg"),
         "in" => include_bytes!("../icons/in.svg"),

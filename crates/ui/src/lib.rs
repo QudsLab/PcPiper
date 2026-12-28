@@ -20,6 +20,7 @@ pub mod scene;
 pub mod shell;
 pub mod signs;
 pub mod small;
+pub mod sorts;
 pub mod speed;
 pub mod system;
 pub mod text;

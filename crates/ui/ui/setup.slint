@@ -43,7 +43,7 @@ export component SetupWindow inherits Window {
     in property <image> logo; out property <length> mark: 94px;
     in property <bool> history-tick; in-out property <bool> history-on;
     callback act; callback shut; callback drag;
-    title: root.heading; no-frame: true; width: 480px; height: root.ready ? 360px : root.first ? 524px : root.desk ? 350px : 300px; background: Look.panel; default-font-family: Look.words;
+    title: root.heading; no-frame: true; width: 480px; height: root.ready ? 360px : root.first ? 524px : root.desk ? 382px : 300px; background: Look.panel; default-font-family: Look.words;
     TouchArea { moved => { if (self.pressed) { root.drag(); } } }
     IconButton { x: parent.width - 38px; y: 14px; icon: @image-url("../icons/close.svg"); label: "Close"; clicked => { root.shut(); } }
     Image { x: 12px; y: 4px; width: root.mark; height: root.mark; source: root.logo; }
@@ -55,9 +55,10 @@ export component SetupWindow inherits Window {
     }
     if root.history-tick && !root.done: Tick { x: 28px; y: 186px; width: parent.width - 56px; text: "Also delete the history, settings and VPN profiles"; on <=> root.history-on; }
     if root.desk && !root.done: Tick { x: 28px; y: 186px; width: parent.width - 56px; text: "Put a shortcut on the desktop"; on <=> root.desktop-on; }
-    if root.desk && !root.done: Word { x: 28px; y: 224px; height: 20px; text: "Help make it better. Never your files, apps or visited sites:"; font-size: 12.5px; }
-    if root.desk && !root.done: Small { x: 28px; y: 248px; text: "Error reports"; on <=> root.reports-on; }
-    if root.desk && !root.done: Small { x: 162px; y: 248px; text: "Daily hello: version and system"; on <=> root.hello-on; }
+    if root.desk && !root.done: Tick { x: 28px; y: 218px; width: parent.width - 56px; text: "Start together with Windows, without a window"; on <=> root.startup-on; }
+    if root.desk && !root.done: Word { x: 28px; y: 256px; height: 20px; text: "Help make it better. Never your files, apps or visited sites:"; font-size: 12.5px; }
+    if root.desk && !root.done: Small { x: 28px; y: 280px; text: "Error reports"; on <=> root.reports-on; }
+    if root.desk && !root.done: Small { x: 162px; y: 280px; text: "Daily hello: version and system"; on <=> root.hello-on; }
     if root.ready: Rectangle { x: 28px; y: 196px; width: parent.width - 56px; height: 84px; border-radius: 10px; border-width: 1px; border-color: #3cc27e.with-alpha(45%); background: #3cc27e.with-alpha(13%);
         Path { x: 18px; y: 22px; width: 16px; height: 13px; viewbox-width: 10; viewbox-height: 8; stroke: #3cc27e; stroke-width: 2px; commands: "M1 4 L4 7 L9 1"; }
         Text { x: 48px; y: 14px; height: 24px; width: parent.width - 62px; text: root.counts; font-size: 14px; font-weight: 540; color: Look.ink; vertical-alignment: center; }

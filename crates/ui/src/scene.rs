@@ -96,6 +96,9 @@ pub struct Ui {
     cache: HashMap<u64, Kept>, serial: u64, turn: u64, areas_was: Vec<R>,
     shown: Vec<Shown>, top: Rc<VecModel<Layer>>, inputs: Rc<VecModel<Input>>, areas: Rc<VecModel<Area>>,
 }
+/// Where the bar of a list goes up and down, and how long it is. A little away from the ends, where a card is round.
+fn rail(at: R, inside: f32) -> (R, f32) { let h = (at.h - 12.0).max(1.0); (r(at.right() - 13.0, at.y + 6.0, 13.0, h), (h * at.h / inside.max(1.0)).max(32.0).min(h)) }
+
 impl Ui {
     pub fn new(w: &BigWindow) -> Ui {
         let u = Ui { t: Tones::of("ash", "sky", ""), scale: 1.0, size: (0.0, 0.0), clock: 0.0, loading: (0.0, -9.0), mouse: (-1.0, -1.0), from: (0.0, 0.0), esc: false, enter: false, keys: String::new(), soon: 9.0, graph: Kind::Line, small: Kind::Bars, kinds: Default::default(), rekind: false, talls: HashMap::new(), glide: HashMap::new(), layers: vec![], stack: vec![], hits: vec![], old: vec![], spots: vec![], scrolls: vec![], opened: vec![], offs: HashMap::new(), began: 0, hot: 0, held: 0, veiled: false, own: Default::default(), roams: (true, 0.0, false), roam_at: None, moves: true, front: true, clicked: 0, twice: 0, right: 0, focus: 0, inside: false, ring: false, grabbed: 0.0,
@@ -198,8 +201,10 @@ impl Ui {
     pub fn scroll(&mut self, id: Id, at: R, inside: f32, f: impl FnOnce(&mut Ui, R)) { let p = self.open_list(id, at, inside); f(self, p); self.shut_list(); }
     /// The two ends of `scroll`, for what does not fit into one function. The bar stands at the right edge of `at`.
     pub fn open_list(&mut self, id: Id, at: R, inside: f32) -> R {
-        let most = (inside - at.h).max(0.0); let tall = (at.h * at.h / inside.max(1.0)).max(28.0); let grip = id ^ 0x5c;
-        if self.held == grip { let d = (self.mouse.1 - self.from.1) / (at.h - tall).max(1.0) * most; let v = (self.grabbed + d).clamp(0.0, most); self.offs.insert(id, v); }
+        let most = (inside - at.h).max(0.0); let (track, tall) = rail(at, inside); let grip = id ^ 0x5c;
+        // Pressed beside the bar: it comes to the pointer, and can be drawn on from there.
+        if self.began == grip { let off = self.offs.get(&id).copied().unwrap_or(0.0); let y = track.y + (track.h - tall) * off / most.max(1.0); let to = if (y..=y + tall).contains(&self.from.1) { off } else { ((self.from.1 - tall / 2.0 - track.y) / (track.h - tall).max(1.0) * most).clamp(0.0, most) }; self.grabbed = to; self.offs.insert(id, to); }
+        if self.held == grip { let d = (self.mouse.1 - self.from.1) / (track.h - tall).max(1.0) * most; let v = (self.grabbed + d).clamp(0.0, most); self.offs.insert(id, v); }
         let off = { let o = self.offs.entry(id).or_default(); *o = o.clamp(0.0, most); *o };
         if self.held != grip { self.grabbed = if self.hot == grip { off } else { self.grabbed }; }
         self.layer(at); self.opened.push((self.scrolls.len(), inside, at)); self.scrolls.push((id, at, most));
@@ -208,9 +213,9 @@ impl Ui {
     pub fn shut_list(&mut self) {
         let Some((i, inside, at)) = self.opened.pop() else { return }; let (id, _, most) = self.scrolls[i];
         if most > 1.0 {
-            let off = self.offs.get(&id).copied().unwrap_or(0.0); let tall = (at.h * at.h / inside.max(1.0)).max(28.0); let y = at.y + (at.h - tall) * off / most; let c = self.t.soft;
-            let t = self.hit_as(id ^ 0x5c, r(at.right() - 9.0, at.y, 9.0, at.h), 0); let on = t.over || t.held; let w = if on { 4.0 } else { 2.0 };
-            self.rect(r(at.right() - 2.0 - w, y, w, tall), thin(c, if on { 0.8 } else { 0.35 }), 0, w / 2.0);
+            let off = self.offs.get(&id).copied().unwrap_or(0.0); let (track, tall) = rail(at, inside); let y = track.y + (track.h - tall) * off / most; let c = self.t.soft;
+            let t = self.hit_as(id ^ 0x5c, track, 0); let on = t.over || t.held; let w = if on { 6.0 } else { 3.0 };
+            self.rect(r(at.right() - 3.0 - w, y, w, tall), thin(c, if on { 0.8 } else { 0.4 }), 0, w / 2.0);
         }
         self.close();
     }

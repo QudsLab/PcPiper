@@ -23,6 +23,8 @@ const MAX_POINTS: i64 = 360;
 pub const WAVE: i64 = 40;
 /// A program that talks to thousands of others (file sharing) would fill the disk.
 const SERVERS_PER_APP: usize = 200;
+/// Lines of the log that are told one by one.
+const MOST_TALKS: usize = 2000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sum { pub cpu: f64, pub ram: f64, pub gpu: f64, pub read: f64, pub write: f64, pub rx: f64, pub tx: f64 }
@@ -168,7 +170,7 @@ impl Store {
                 for (l, (rx, sent)) in list {
                     if add.execute(params![step, ts, id, l.remote, l.ip, l.port, l.udp, now, rx, sent])? > 0 { continue; }
                     if n < SERVERS_PER_APP { new.execute(params![step, ts, id, l.remote, l.ip, l.port, l.udp, now, rx, sent])?; n += 1; }
-                    else { new.execute(params![step, ts, id, "others", "", 0, l.udp, now, rx, sent])?; }
+                    else { new.execute(params![step, ts, id, "others", crate::geo::of(&l.ip), 0, l.udp, now, rx, sent])?; }
                 }
             }
         }
@@ -325,10 +327,20 @@ impl Store {
         // Minutes for a short look, hours for a long one: adding up a week of minutes would take too long.
         let step = if to - from <= 6 * HOUR && from >= now - KEEP_TALK_FINE { FINE } else { HOUR };
         let out = self.db.prepare_cached("SELECT p.key, p.title, p.path, remote, ip, port, udp, MIN(first), MAX(last), SUM(rx), SUM(tx) FROM talk t JOIN app p ON p.id = t.app WHERE step = ?1 AND ts >= ?2 AND ts <= ?3 AND (?4 IS NULL OR p.key = ?4)
-            GROUP BY t.app, remote, ip, port, udp ORDER BY SUM(rx) + SUM(tx) DESC, MAX(last) DESC LIMIT 2000")?
+            GROUP BY t.app, remote, ip, port, udp ORDER BY SUM(rx) + SUM(tx) DESC, MAX(last) DESC")?
             .query_map(params![step, from / step * step, to, app], |r| Ok(Talk { app: r.get(0)?, title: r.get(1)?, path: r.get(2)?, remote: r.get(3)?, ip: r.get(4)?, country: String::new(), port: r.get(5)?, udp: r.get(6)?, first: r.get(7)?, last: r.get(8)?, rx: r.get(9)?, tx: r.get(10)? }))?.collect::<Result<_, _>>()?;
-        Ok(out)
+        Ok(few(out, MOST_TALKS))
     }
+}
+/// The busiest ones one by one, and all others together for each app and country. So no country is missing, however little went there.
+fn few(mut l: Vec<Talk>, most: usize) -> Vec<Talk> {
+    let rest = if l.len() > most { l.split_off(most) } else { return l };
+    // Some of the first ones may be such a sum already.
+    let mut at: HashMap<(String, String, u16, bool), usize> = l.iter().enumerate().filter(|(_, t)| t.remote == "others").map(|(i, t)| ((t.app.clone(), t.ip.clone(), t.port, t.udp), i)).collect();
+    for mut t in rest {
+        t.ip = crate::geo::of(&t.ip).into(); t.remote = "others".into();
+        match at.get(&(t.app.clone(), t.ip.clone(), t.port, t.udp)) { Some(i) => { let o = &mut l[*i]; (o.first, o.last, o.rx, o.tx) = (o.first.min(t.first), o.last.max(t.last), o.rx + t.rx, o.tx + t.tx); } None => { at.insert((t.app.clone(), t.ip.clone(), t.port, t.udp), l.len()); l.push(t); } }
+    } l
 }
 
 fn id(db: &Connection, ids: &mut HashMap<String, i64>, key: &str, who: &HashMap<String, AppId>) -> Res<i64> {
@@ -385,6 +397,14 @@ mod tests {
         s.write_talk(7300, &many, &who).unwrap();
         let e = s.talks(7300, 7200, 7300, Some("b")).unwrap();
         assert_eq!((e.len(), e.iter().map(|e| e.rx).sum::<f64>()), (SERVERS_PER_APP + 1, 500.0));
+    }
+    #[test]
+    fn no_country_gets_lost() {
+        let (mut s, who) = (store(), HashMap::new()); let line = |i: usize, ip: &str| Line { app: "a".into(), remote: format!("h{i}"), ip: ip.into(), port: 443, udp: false };
+        let mut many: Lines = (0..300).map(|i| (line(i, "8.8.8.8"), (100.0, 0.0))).collect(); many.insert(line(900, "193.0.6.139"), (1.0, 0.0)); many.insert(line(901, "202.4.96.1"), (0.0, 0.0));
+        s.write_talk(7300, &many, &who).unwrap(); let lands = |l: &[Talk]| l.iter().map(|t| crate::geo::of(&t.ip).to_string()).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>();
+        let l = s.talks(7300, 7200, 7300, None).unwrap(); assert_eq!(lands(&l), ["BD", "NL", "US"]);
+        let f = few(l, 10); assert_eq!((lands(&f), f.iter().map(|t| t.rx).sum::<f64>(), f.len()), (vec!["BD".to_string(), "NL".into(), "US".into()], 30001.0, 10 + 3)); // the rest of the US by its port, and one line for each other country
     }
     #[test]
     fn remembers_apps_events_and_settings() {

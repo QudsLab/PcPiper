@@ -5,6 +5,7 @@
 Windows only tells administrators how much each app sends and receives, and only lets them block apps or start a tunnel. So the installer asks for these rights once, and makes a task named PcPiper in the Task Scheduler of Windows. The task starts the same program without a window when you sign in, with these rights. The window you see runs without them and asks the other part, so Windows has no reason to ask again.
 
 - "Run in the background" in the settings: off, the part without a window ends a few seconds after you close the window.
+- "Start with Windows" also puts PcPiper into the list "Startup apps" of Windows. Turned off there, it is off here too. If the task is missing, PcPiper asks for administrator access once and makes it again.
 - "Start with Windows": off, it ends at once when Windows starts it, and works again when you open PcPiper.
 - The program lies in `C:\Program Files\PcPiper`, where only administrators can change it. The task can only be changed by administrators too. Other programs may read numbers from the part with the rights, but only PcPiper itself may change blocks, tunnels or settings through it.
 - Tunnels, Tor and proxies end when you close the window. Blocks, stopped traffic and "Keep packets" go on in the background.
@@ -79,6 +80,10 @@ Only when you press Start. PcPiper measures at each place you chose: the delay w
 | Fast | `fast.com` and `api.fast.com` | servers of Netflix (`nflxvideo.net`) |
 
 These places see your address, as with any page you open. PcPiper is not made or approved by them.
+
+The average leaves out the first moments, the peak is the best second. Both are kept with each test on this computer, under "Past tests".
+
+"Keep my tests on the server too" is off until you tick it there. Then each finished test goes to our server: the time, average and peak of both ways, ping, jitter, lost packets, and at which of the three places it was measured. It works without an account: a key made for this, encrypted on this computer, shows which tests are yours. "Load from the server" fetches them again. With an account, or as a guest, they can be found again on a newly installed computer too. The website does not have its part yet; until then PcPiper says so and sends the tests later.
 
 ## Health and speed of a disk
 
@@ -168,9 +173,10 @@ These can go to `https://pcpiper.qudslab.com`:
 | Mistakes of PcPiper, `/api/error` | Only while "Error reports" is ticked, and only when there is a new one, at most three times a day | The same without your words |
 | That it runs, `/api/alive` | Only while "Daily hello" is ticked, once a day | Version, system, kind of processor, and how many mistakes there were since yesterday |
 | You as a guest, along with it | Only after you chose a name and pressed Continue, and while "Daily hello" is ticked | See below |
+| Your speed tests, `/api/v1/speed` | Only while "Keep my tests on the server too" is ticked, or when you press "Load from the server" | See [Speed test](#speed-test) |
 | Remote monitoring, `/api/v1/remote` | Planned, and off. Only after you signed in and turned it on | See [Remote monitoring](#remote-monitoring-planned) |
 
-Every word is signed, so nobody else can write in your name and the server can turn away programs that only pretend to be PcPiper. Reports, mistakes and the daily word without a name are signed with a key that is made for that one word and thrown away. Only a guest who agreed has a key that stays, encrypted on this computer.
+Every word is signed, so nobody else can write in your name and the server can turn away programs that only pretend to be PcPiper. Reports, mistakes and the daily word without a name are signed with a key that is made for that one word and thrown away. Only a guest who agreed, and who keeps speed tests on the server, has a key that stays, encrypted on this computer.
 
 Reports and mistakes have no name or number that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. The installer for Windows shows both ticks, set, and they can be taken off there. Later they are in the settings under "Help make PcPiper better". The packages for Linux and macOS, an installation without a window (`--silent`) and one that was updated from inside leave them off until somebody sets them. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
 

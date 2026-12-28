@@ -31,6 +31,9 @@ pub fn country(ip: IpAddr) -> &'static str {
     };
     match which { Some(i) if i > 0 => { let o = (i as usize - 1) * 2; std::str::from_utf8(&t.names[o..o + 2]).unwrap_or("") } _ => "" }
 }
+/// The country of an address as it stands in the log. Many small servers of one country are one line there, with the country in its place.
+pub fn of(ip: &str) -> &str { if is_land(ip) { ip } else { ip.parse().map_or("", country) } }
+pub fn is_land(ip: &str) -> bool { matches!(ip.len(), 2 | 3) && ip.bytes().all(|b| b.is_ascii_uppercase()) }
 /// The last of `n` sorted entries that fits.
 fn last(n: usize, fits: impl Fn(usize) -> bool) -> Option<usize> {
     let (mut lo, mut hi) = (0, n);
@@ -45,6 +48,6 @@ mod tests {
     fn knows_countries() {
         let c = |s: &str| country(s.parse().unwrap());
         assert_eq!((c("192.168.1.1"), c("fe80::1"), c("127.0.0.1"), c("0.0.0.0")), ("LAN", "LAN", "LAN", ""));
-        assert_eq!((c("8.8.8.8"), c("193.0.6.139"), c("2001:4860:4860::8888"), c("202.4.96.1")), ("US", "NL", "US", "BD"));
+        assert_eq!((c("8.8.8.8"), c("193.0.6.139"), c("2001:4860:4860::8888"), c("202.4.96.1")), ("US", "NL", "US", "BD")); assert_eq!((of("8.8.8.8"), of("BR"), of("LAN"), of(""), of("::"), is_land("::1")), ("US", "BR", "LAN", "", "", false));
     }
 }

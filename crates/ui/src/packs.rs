@@ -73,7 +73,7 @@ fn open(ui: &mut Ui, cx: &mut Cx, to: &'static str, c: R, names: &Names, k: &Pac
             if let Some(c) = low { ui.line(c.x, c.y - 7.0, c.w); dump(ui, id(to, "bytes low"), c, &all, mark); }
         }
         1 => dump(ui, id(to, "bytes"), p, &all, mark),
-        _ => { let l = said.unwrap_or(&[]); if v.wait { ui.loads(p, "Reading the conversation"); return did; } if l.is_empty() { ui.none(p, "Nothing in it can be read: it is encrypted, or it was not kept from the beginning."); } ui.flow(id(to, "said"), p, |ui, p| { let mut y = p.y; for s in l { ui.sign(if s.out { "up" } else { "in" }, p.x, y + 4.0, 12.0, if s.out { t.tx } else { t.rx }); for line in s.text.lines().take(60) { let h = ui.para(r(p.x + 22.0, y, p.w - 40.0, 0.0), &line.chars().take(400).collect::<String>(), 12.5, if s.out { t.ink } else { t.body }); y += h; } y += 8.0; } y - p.y }); }
+        _ => { let l = said.unwrap_or(&[]); if v.wait { ui.loads(p, "Reading the conversation"); return did; } if l.is_empty() { ui.none(p, match tell::seal(k.port, k.udp, &k.data) { tell::SEALED => "It is encrypted, so only the two ends can read what they say.", tell::EMPTY => "Nothing that can be read was kept of it.", _ => "It is not text, and not in a language that PcPiper knows." }); } ui.flow(id(to, "said"), p, |ui, p| { let mut y = p.y; for s in l { ui.sign(if s.out { "up" } else { "in" }, p.x, y + 4.0, 12.0, if s.out { t.tx } else { t.rx }); for line in s.text.lines().take(60) { let h = ui.para(r(p.x + 22.0, y, p.w - 40.0, 0.0), &line.chars().take(400).collect::<String>(), 12.5, if s.out { t.ink } else { t.body }); y += h; } y += 8.0; } y - p.y }); }
     } did
 }
 

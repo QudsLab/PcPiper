@@ -26,7 +26,7 @@ fn at(home: &Path, q: &Value) -> Result<Value, String> {
         let w = want(&q["whole"])?; let one = record::find(&dir, &w, sniff::read).list.pop(); let mut said: Vec<Value> = vec![]; let mut room = 60_000usize;
         // The same two ends, half an hour around it, as far as it can be read.
         let all = record::find(&dir, &Want { from: w.from - 1800.0, to: w.to + 1800.0, most: 400, ..w }, sniff::read);
-        for p in all.list { let t = readable(&p.data); if t.is_empty() { continue; } room = room.saturating_sub(t.len()); if room == 0 { break; } match said.last_mut() { Some(l) if l["out"] == p.out => { let s = format!("{}{t}", l["text"].as_str().unwrap_or("")); l["text"] = json!(s); } _ => said.push(json!({ "out": p.out, "text": t })) } }
+        for p in all.list { let t = readable(&p.data); if t.is_empty() { let s = meant(&p); if !s.is_empty() && said.last().is_none_or(|l| l["text"] != s || l["out"] != p.out) { said.push(json!({ "out": p.out, "text": s, "told": true })); } continue; } room = room.saturating_sub(t.len()); if room == 0 { break; } match said.last_mut() { Some(l) if l["out"] == p.out && l["told"] != true => { let s = format!("{}{t}", l["text"].as_str().unwrap_or("")); l["text"] = json!(s); } _ => said.push(json!({ "out": p.out, "text": t })) } }
         return Ok(json!({ "packet": one, "said": said }));
     }
     if q["pcap"].is_object() {
@@ -37,6 +37,8 @@ fn at(home: &Path, q: &Value) -> Result<Value, String> {
 }
 /// The file of another program. It never goes to our own packets: taking one in empties the folder first.
 fn take(home: &Path, from: &Path) -> Result<Value, String> { let (n, other) = record::open(from, &opened(home), sniff::foreign).map_err(|e| e.to_string())?; Ok(json!({ "name": from.file_name().unwrap_or_default().to_string_lossy(), "n": n, "other": other })) }
+/// What a packet says that is no text, but in a language that is known: a question for a name and its answer, the time, file sharing.
+fn meant(p: &whoisthere_core::model::Packet) -> &str { use whoisthere_core::model::packets as t; if t::seal(p.port, p.udp, &p.data) == t::READABLE { &p.says } else { "" } }
 /// Text, when most of it is text.
 fn readable(d: &[u8]) -> String { if d.len() < 4 { return String::new(); } let good = d.iter().filter(|b| matches!(b, 9 | 10 | 13 | 32..=126)).count(); if good * 10 < d.len() * 9 { return String::new(); } String::from_utf8_lossy(d).chars().filter(|c| *c == '\n' || !c.is_control()).collect() }
 #[test]
@@ -51,3 +53,5 @@ fn a_file_is_found_where_the_page_looks_and_own_packets_stay() {
 }
 #[test]
 fn only_text_is_text() { assert_eq!(readable(b"GET / HTTP/1.1\r\nHost: a\r\n"), "GET / HTTP/1.1\nHost: a\n"); assert_eq!(readable(&[22, 3, 1, 2, 0, 1, 0, 1]), ""); }
+#[test]
+fn a_question_for_a_name_is_told() { let p = |port: u16, udp: bool, data: &[u8]| whoisthere_core::model::Packet { port, udp, says: "Asks where a.example is".into(), data: data.to_vec(), ..Default::default() }; assert_eq!((meant(&p(53, true, &[0, 7, 1, 0, 0, 1])), meant(&p(443, false, &[23, 3, 3, 0, 1]))), ("Asks where a.example is", "")); }

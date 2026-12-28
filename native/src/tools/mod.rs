@@ -3,6 +3,7 @@ use crate::*;
 pub mod bench;
 pub mod evening;
 pub mod packets;
+pub mod records;
 #[cfg_attr(unix, path = "../unix/screens.rs")]
 pub mod screens;
 pub mod speed;

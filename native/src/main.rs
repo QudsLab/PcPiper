@@ -129,7 +129,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // The collector with administrator rights is this program too.
     std::thread::spawn(thrifty); #[cfg(windows)] let _ = helper::MEND.set(setup::mend);
     let only_small = args.get(1).is_some_and(|a| a == "small"); let hidden = args.get(1).is_some_and(|a| a == "tray");
-    if hidden { if !first(setup::WINDOW) { return Ok(()); } tray::HIDDEN.store(true, Relaxed); return start(false); }
+    if hidden { if !first(setup::WINDOW) { return Ok(()); } tray::HIDDEN.store(true, Relaxed); #[cfg(windows)] std::thread::spawn(setup::awake); return start(false); }
     #[cfg(windows)] if !only_small && !updated { if let Some(code) = helper::run() { std::process::exit(code); } }
     #[cfg(target_os = "linux")] let room = || headless::makes_room();
     #[cfg(not(target_os = "linux"))] let room = || false;
@@ -160,7 +160,7 @@ fn start(only_small: bool) -> Result<(), slint::PlatformError> {
     if let Some(dir) = tour::wanted() { let (b, s) = both.clone(); std::thread::spawn(move || tour::go(dir, b, s)); }
     std::thread::spawn(move || work_on(both.0, both.1, wake));
     std::thread::spawn(mcp::resume);
-    if !example() { std::thread::spawn(tools::resume); std::thread::spawn(update::resume); std::thread::spawn(report::resume); std::thread::spawn(remote::resume); std::thread::spawn(setup::wait_to_close); std::thread::spawn(setup::wait_for_links); std::thread::spawn(tray::wait); }
+    if !example() { std::thread::spawn(tools::resume); std::thread::spawn(update::resume); std::thread::spawn(report::resume); std::thread::spawn(remote::resume); std::thread::spawn(setup::wait_to_close); #[cfg(windows)] std::thread::spawn(tray::mend); std::thread::spawn(setup::wait_for_links); std::thread::spawn(tray::wait); }
     slint::run_event_loop_until_quit()?;
     tray::close(); mcp::stop();
     if !example() { tools::close(); tunnels::close(); }

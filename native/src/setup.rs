@@ -33,7 +33,7 @@ fn test_place() -> Option<PathBuf> { if DEV { std::env::var_os("PCPIPER_PLACE").
 fn home() -> PathBuf { test_place().or_else(|| place_of(Place::Programs).map(|p| p.join("PcPiper"))).unwrap_or_default() }
 /// The program that runs is the installed one.
 pub fn installed() -> bool { std::env::current_exe().is_ok_and(|me| same(&me, &exe())) }
-fn exe() -> PathBuf { home().join("PcPiper.exe") }
+pub fn exe() -> PathBuf { home().join("PcPiper.exe") }
 /// Where 0.0.1 was, for one person only and with the history inside.
 fn old_home() -> Option<PathBuf> { if test_place().is_some() { return None; } place_of(Place::Local).map(|p| p.join("Programs").join("PcPiper")) }
 
@@ -83,16 +83,20 @@ pub fn run(args: &[String]) -> Result<Option<i32>, slint::PlatformError> {
     }
     // The part without a window that Windows starts.
     if word == "background" {
-        if !first(HELPER) { return Ok(Some(0)); }
+        // Turned off under "Startup apps" of Windows: then only an open window needs it.
+        if tray::denied() && !runs(WINDOW) || !first(HELPER) { return Ok(Some(0)); }
         guard(process::me().0);
         return Ok(Some(helper::background(&backend::data_dir(), CLOSE_HELPER, || runs(WINDOW)).is_err() as i32));
     }
+    // Windows starts this with the person, and shows it under "Startup apps". It only sees to it that the part above runs.
+    if word == "start" { if there { awake(); } return Ok(Some(0)); }
+    if word == "mend" { return Ok(Some(match args.get(2) { Some(w) if there && is_person(w) => task(&exe(), &home(), w).is_err() as i32, _ => 1 })); }
     let remove = word == "remove"; let named = me.file_stem().is_some_and(|n| n.to_string_lossy().to_lowercase().contains("setup"));
     let install = !there && if DEV { named && (word.is_empty() || word.starts_with("--")) } else { true };
     if !install && !remove { return Ok(None); }
     let old = exe().is_file();
     if has("--silent") {
-        let r = if remove { take_away(has("--history")).map(|_| ()) } else { put((!old).then_some(Wish { background: true, startup: true, desktop: true }), None, false, &[]) };
+        let r = if remove { take_away(has("--history")).map(|_| ()) } else { put((!old).then_some(Wish { background: true, startup: true, desktop: true }), None, false, None, &[]) };
         // Opening it starts the counting too.
         if r.is_ok() && !remove { if has("--open") { open(); } else if test_place().is_none() { let _ = schtasks(&["/run", "/tn", TASK]); } }
         return Ok(Some(match r { Ok(()) => 0, Err(e) => { eprintln!("{e}"); if e == NOT_ALLOWED { REFUSED } else { 1 } } }));
@@ -101,7 +105,7 @@ pub fn run(args: &[String]) -> Result<Option<i32>, slint::PlatformError> {
     select()?;
     let w = SetupWindow::new()?;
     look::dress(&w, "ash", "liquid", "");
-    w.set_place(home().display().to_string().into()); w.set_first(!remove && !old); w.set_desk(!remove && old); let was = |k: &str| if old { Store::open(&backend::data_dir().join("whoisthere.db")).ok().and_then(|s| s.setting(k).ok().flatten()) } else { None }; let (errors, hello) = (was("reports"), was("hello")); w.set_reports_on(errors.as_deref() != Some("false")); w.set_hello_on(hello.or(errors).as_deref() != Some("false"));
+    w.set_place(home().display().to_string().into()); w.set_first(!remove && !old); w.set_desk(!remove && old); let was = |k: &str| if old { Store::open(&backend::data_dir().join("whoisthere.db")).ok().and_then(|s| s.setting(k).ok().flatten()) } else { None }; let (errors, hello) = (was("reports"), was("hello")); w.set_reports_on(errors.as_deref() != Some("false")); w.set_hello_on(hello.or(errors).as_deref() != Some("false")); if old { w.set_startup_on(was("startup").as_deref() != Some("false") && was("background").as_deref() != Some("false") && !tray::denied()); }
     if remove {
         w.set_heading("Remove PcPiper".into()); w.set_about("The program, its task and its shortcuts go away.".into()); w.set_go("Remove".into()); w.set_history_tick(true);
     } else {
@@ -122,9 +126,9 @@ pub fn run(args: &[String]) -> Result<Option<i32>, slint::PlatformError> {
     let weak = w.as_weak();
     w.on_act(move || {
         let Some(w) = weak.upgrade() else { return }; if w.get_busy() { return; } if w.get_ready() { open(); let _ = slint::quit_event_loop(); return; } w.set_busy(true); w.set_trouble("".into());
-        let desk = !remove && w.get_desktop_on(); let wish = (!old).then_some(Wish { background: w.get_background_on(), startup: w.get_background_on() && w.get_startup_on(), desktop: w.get_desktop_on() }); let reports = Some([w.get_reports_on(), w.get_hello_on()]); let (weak, history) = (w.as_weak(), w.get_history_on()); let get: Vec<&str> = [("Tor", w.get_tor_on()), ("Ovpn", w.get_ovpn_on()), ("Wire", w.get_wire_on())].into_iter().filter(|g| g.1 && !old && !remove).map(|g| g.0).collect();
+        let desk = !remove && w.get_desktop_on(); let wish = (!old).then_some(Wish { background: w.get_background_on(), startup: w.get_background_on() && w.get_startup_on(), desktop: w.get_desktop_on() }); let start = (old && !remove).then(|| w.get_startup_on()); let reports = Some([w.get_reports_on(), w.get_hello_on()]); let (weak, history) = (w.as_weak(), w.get_history_on()); let get: Vec<&str> = [("Tor", w.get_tor_on()), ("Ovpn", w.get_ovpn_on()), ("Wire", w.get_wire_on())].into_iter().filter(|g| g.1 && !old && !remove).map(|g| g.0).collect();
         std::thread::spawn(move || {
-            let r = if remove { take_away(history) } else { put(wish, reports, desk, &get).map(|_| counts()) };
+            let r = if remove { take_away(history) } else { put(wish, reports, desk, start, &get).map(|_| counts()) };
             let _ = weak.upgrade_in_event_loop(move |w| { w.set_busy(false); match r {
                 Ok(on) if !remove => { w.set_done(true); w.set_ready(true); w.set_heading(format!("PcPiper {VERSION} is ready").into()); w.set_about("Thank you for trying it.".into()); w.set_counts(if on { "It counts already, in the background." } else { "It counts as soon as you open it." }.into()); w.set_go("Open now".into()); w.set_leave("Later".into()); }
                 Ok(rest) => { w.set_done(true); w.set_leave("Close".into()); w.set_go("".into()); w.set_heading("PcPiper is removed".into()); w.set_about(if rest { "Your history is still in this folder." } else { "Nothing of it is left." }.into()); if rest { w.set_place(backend::data_dir().display().to_string().into()); } }
@@ -208,7 +212,7 @@ fn with_rights(args: &str) -> Result<(), String> {
 }
 
 /// Installs, or with no wish updates: then everything the person chose stays.
-fn put(wish: Option<Wish>, reports: Reports, desk: bool, get: &[&str]) -> Result<(), String> {
+fn put(wish: Option<Wish>, reports: Reports, desk: bool, start: Option<bool>, get: &[&str]) -> Result<(), String> {
     if let Some(w) = wish {
         // A copy from before this installer may be open. Its history comes along.
         close(WINDOW, CLOSE)?; bring()?;
@@ -221,11 +225,26 @@ fn put(wish: Option<Wish>, reports: Reports, desk: bool, get: &[&str]) -> Result
     with_rights(&format!("place {}", process::me().0))?;
     // Everything of it is closed now, so nobody else writes.
     if let Some([errors, hello]) = reports { let data = backend::data_dir(); std::fs::create_dir_all(&data).map_err(say("The folder for the history could not be made"))?; let word = |on: bool| if on { "true" } else { "false" }; Store::open(&data.join("whoisthere.db")).and_then(|s| { s.set("reports", word(errors))?; s.set("hello", word(hello)) }).map_err(|e| e.to_string())?; }
+    begin(start)?;
     let [menu, at] = links(); link(&menu.ok_or("Windows did not say where the Start menu is.")?, &exe(), &home())?;
     // A shortcut that was there leads to the new place; one that was not wanted is not made.
     if let Some(d) = at.filter(|d| desk || wish.is_some_and(|w| w.desktop) || d.is_file()) { link(&d, &exe(), &home())?; }
     if let Some(old) = old_home() { for f in ["PcPiper.exe", "PcPiper.old", "PcPiper.new"] { let _ = std::fs::remove_file(old.join(f)); } let _ = std::fs::remove_dir(old); unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(KEY).as_ptr()); } }
     Ok(())
+}
+/// The entry that starts it with Windows, as the settings want it. Some: the person chose just now, in the window of an update.
+fn begin(start: Option<bool>) -> Result<(), String> {
+    let s = Store::open(&backend::data_dir().join("whoisthere.db")).map_err(|e| e.to_string())?; let on = |k: &str, or: bool| s.setting(k).ok().flatten().map_or(or, |v| v == "true");
+    if let Some(yes) = start { for k in ["startup", "background"] { if yes || k == "startup" { s.set(k, if yes { "true" } else { "false" }).map_err(|e| e.to_string())?; } } if yes && test_place().is_none() { tray::allow(); } }
+    if test_place().is_some() { return Ok(()); } tray::entry(on("tray", false), on("background", true) && on("startup", true)).map_err(|e| format!("Windows did not take the entry for its start: {e}"))
+}
+fn is_person(who: &str) -> bool { who.starts_with("S-1-") && who.chars().all(|c| c.is_ascii_digit() || c == '-' || c == 'S') }
+/// The part without a window runs, or is started now. When its task is gone, Windows asks the person once for each version, and the task is made again.
+pub fn awake() {
+    if tray::denied() || runs(HELPER) || schtasks(&["/run", "/tn", TASK]).is_ok() { return; }
+    let Ok(s) = Store::open(&backend::data_dir().join("whoisthere.db")) else { return }; let off = |k: &str| s.setting(k).ok().flatten().is_some_and(|v| v == "false"); let asked = json!(VERSION).to_string();
+    if off("background") || off("startup") || s.setting("askedRights").ok().flatten().as_ref() == Some(&asked) { return; }
+    let _ = s.set("askedRights", &asked); drop(s); if with_rights(&format!("mend {}", process::me().0)).is_ok() { let _ = schtasks(&["/run", "/tn", TASK]); }
 }
 /// The history of 0.0.1, which was installed for one person and kept it beside itself. It is copied, so nothing is lost.
 fn bring() -> Result<(), String> {
@@ -242,7 +261,7 @@ fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
 
 /// With the rights: the program into its folder, the entry, the task.
 fn place(me: &Path, who: &str) -> Result<(), String> {
-    if !who.starts_with("S-1-") || !who.chars().all(|c| c.is_ascii_digit() || c == '-' || c == 'S') { return Err("Windows did not say who you are.".into()); }
+    if !is_person(who) { return Err("Windows did not say who you are.".into()); }
     let (home, exe) = (home(), exe()); let new = std::fs::read(me).map_err(say("The file could not be read"))?;
     std::fs::create_dir_all(&home).map_err(say("The folder could not be made"))?;
     close(WINDOW, CLOSE)?; close(HELPER, CLOSE_HELPER)?;
@@ -254,8 +273,7 @@ fn place(me: &Path, who: &str) -> Result<(), String> {
 }
 /// Only the installed program has a task. One that was deleted or changed is made again.
 pub fn mend(who: &str) {
-    let ok = who.starts_with("S-1-") && who.chars().all(|c| c.is_ascii_digit() || c == '-' || c == 'S');
-    if ok && test_place().is_none() && std::env::current_exe().is_ok_and(|me| same(&me, &exe())) { let _ = task(&exe(), &home(), who); guard(who.into()); }
+    if is_person(who) && test_place().is_none() && std::env::current_exe().is_ok_and(|me| same(&me, &exe())) { let _ = task(&exe(), &home(), who); guard(who.into()); }
 }
 fn schtasks(args: &[&str]) -> Result<(), String> {
     let o = Command::new(system_folder().join("schtasks.exe")).args(args).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;

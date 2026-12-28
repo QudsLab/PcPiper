@@ -6,6 +6,16 @@
 - You are a guest with a name: your computer's, a random one or your own. Once a day it goes to the server with numbers that stand for this computer, its hardware and the mode you use. Only after you agreed, each part has its own tick, and all of it can be read before.
 - A version with a known problem replaces itself on Windows, without a question and without touching the history or the settings. Every other new version waits for the button "New version" at the top.
 - "Sign up" stands at the top until you have an account.
+- Speed test: average and peak at all three places, Mbit/s or MB/s, and a list of past tests. If you tick it, they are kept on the server too, also without an account. The website does not have its part yet.
+- VPN and firewall: apps are sorted into daily, games, work, system and advanced. An app that is there several times is shown once, its helpers are under advanced.
+- "Smaller apps" on the usage map opens. More places have a menu for the right button.
+- Scroll bars can be drawn with the mouse, and stay inside their card.
+- New signs for settings, firewall, VPN and disk.
+- PcPiper stands in the "Startup apps" of Windows, and repairs its start with Windows by itself after asking for administrator access.
+- Fixed: the first click after opening the window, or after typing, was lost on the page Traffic.
+- Fixed: long times showed only the countries of the busiest connections. All of them are there now.
+- Fixed: the conversation of a readable packet, such as a question for a name, said there was nothing to read.
+- Fixed: the bars of the speed test jumped back to zero when download changed to upload.
 - Fixed: when another time or choice of kept packets was opened, the page looked stuck. It says now that it is reading.
 - Suggestions: a small card says when PcPiper could be set better for your computer, also from what helped on others. Nothing changes until you press its button.
 - Packets and samples can stay for up to a year. You choose the room for packets, whether only their beginnings are kept, and how often a sample is saved.

@@ -64,7 +64,7 @@ impl Pen {
 pub fn wave(v: &[[f64; 2]], size: (f32, f32), scale: f32, kind: Kind, c: Colours) -> Image {
     let (pw, ph) = (((size.0 * scale).round() as u32).max(1), ((size.1 * scale).round() as u32).max(1));
     let mut m = Pixmap::new(pw, ph).expect("a size above zero");
-    if kind == Kind::Dots { grid(&mut m, v, scale, c); return image(&m); }
+    if kind == Kind::Dots { grid(&mut m, v, scale, c, 1.0); return image(&m); }
     let (w, by) = (pw as f32 / scale, Transform::from_scale(scale, scale));
     let base = (ph as f32 - 1.0) / scale; // one pixel for the ground
     if let Some(r) = Rect::from_xywh(0.0, base, w, 1.0 / scale) { m.fill_rect(r, &paint(c.line, 255), by, None); }
@@ -100,10 +100,12 @@ pub fn wave(v: &[[f64; 2]], size: (f32, f32), scale: f32, kind: Kind, c: Colours
 pub(crate) fn flat(m: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, rgb: u32, alpha: u8) { crate::graph::flat(m, [x, y, w, h].map(|v| v.round() as i32), rgb, alpha); }
 pub(crate) fn image(m: &Pixmap) -> Image { Image::from_rgba8_premultiplied(SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(m.data(), m.width(), m.height())) }
 /// Every place has its dot, and those of the traffic are lit: received at the bottom, sent on top of it.
-fn grid(m: &mut Pixmap, v: &[[f64; 2]], scale: f32, c: Colours) {
+/// The same dots, but the scale is told, so what is there already stays as high as it is while more comes.
+pub fn dots(v: &[[f64; 2]], size: (f32, f32), scale: f32, most: f64, c: Colours) -> Image { let mut m = Pixmap::new(((size.0 * scale).round() as u32).max(1), ((size.1 * scale).round() as u32).max(1)).expect("a size above zero"); grid(&mut m, v, scale, c, most); image(&m) }
+fn grid(m: &mut Pixmap, v: &[[f64; 2]], scale: f32, c: Colours, least: f64) {
     let s = (4.0 * scale).round().max(3.0); // whole pixels, so all dots look the same
     let (n, rows) = ((m.width() as f32 / s) as usize, (m.height() as f32 / s) as usize);
-    let (left, most) = ((m.width() as f32 - n as f32 * s) / 2.0, v.iter().map(|p| p[0] + p[1]).fold(1.0, f64::max));
+    let (left, most) = ((m.width() as f32 - n as f32 * s) / 2.0, v.iter().map(|p| p[0] + p[1]).fold(least, f64::max));
     let lit = |q: f64| if q > 0.0 { ((q / most * rows as f64).round() as usize).max(1) } else { 0 };
     let mut dots = [PathBuilder::new(), PathBuilder::new(), PathBuilder::new()];
     for k in 0..n {
