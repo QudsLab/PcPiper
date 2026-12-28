@@ -234,6 +234,10 @@ pub struct AppUse {
     pub tx: f64,
 }
 
+/// What is known about an address: whose it is, and all of it as the server told it (JSON).
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Whose { pub ip: String, pub at: i64, pub owner: String, pub data: String }
+
 /// One line of the network log: an app and a server it talked to, with the bytes of the period.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Talk {
@@ -244,6 +248,8 @@ pub struct Talk {
     pub remote: String,
     pub ip: String,
     pub country: String,
+    /// Whose address it is, when the server told us once.
+    #[serde(default)] pub owner: String,
     pub port: u16,
     pub udp: bool,
     pub first: i64,
@@ -414,6 +420,9 @@ pub enum Request {
     Parts { from: i64, to: i64 },
     /// Everything known about one address that an app talks to.
     Why { app: String, ip: String },
+    /// What is kept about these addresses. Nobody is asked.
+    Whose { ips: Vec<String> },
+    KeepWhose { list: Vec<Whose> },
     /// The packets themselves, of one app or address or of all. They are only read while somebody asks.
     Packets { on: bool, after: u64, app: Option<String>, ip: Option<String> },
     /// Writes packets to the disk, or stops it. Nothing in it: only tells how it stands.
@@ -447,6 +456,7 @@ pub enum Reply {
     Times(Vec<AppTime>),
     Parts(Vec<PartsAt>),
     Why(Why),
+    Whose(Vec<Whose>),
     Packets(Packets),
     Record(Recording),
     Health(Vec<Health>),

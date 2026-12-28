@@ -45,7 +45,7 @@ https://github.com/user-attachments/assets/5d8c70d8-f28b-4205-9623-648063b78d18
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/small.svg" width="22" height="22" alt=""></a> | **About 16 MB** of memory in the background |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/program.svg" width="22" height="22" alt=""></a> | **One small program,** no browser inside |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/record.svg" width="22" height="22" alt=""></a> | **Your history stays with you,** as long as you want |
-| <a href="https://pcpiper.qudslab.com"><img src="docs/icons/lock.svg" width="22" height="22" alt=""></a> | **No account needed.** Your files, apps and visited sites are never sent |
+| <a href="https://pcpiper.qudslab.com"><img src="docs/icons/lock.svg" width="22" height="22" alt=""></a> | **No account needed.** Your files are never sent |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/ai.svg" width="22" height="22" alt=""></a> | **AI tools can ask it,** over MCP, when you turn that on |
 
 What it writes down stays on your computer; [what can be sent, and when](docs/how-it-works.md#reports), is behind ticks of your own.

@@ -23,7 +23,7 @@ impl Diary {
     #[allow(clippy::too_many_arguments)]
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, to: &'static str, p: R, q: &str, one: bool, only: bool, list: Option<(Id, R)>) -> f32 {
         let t = ui.t; let counted = cx.counted(); let long = self.span > 86400; self.shown = self.shown.max(300);
-        let mut all: Vec<(i64, Line)> = if only { vec![] } else { self.talks.iter().filter(|t| q.is_empty() || [t.title.as_str(), &t.remote, &t.ip, name_of(&t.country), &port(t.port, t.udp)].iter().any(|x| x.to_lowercase().contains(q))).map(|t| (t.last, Line::Talk(t))).collect() };
+        let mut all: Vec<(i64, Line)> = if only { vec![] } else { self.talks.iter().filter(|t| q.is_empty() || [t.title.as_str(), &t.remote, &t.ip, &t.owner, name_of(&t.country), &port(t.port, t.udp)].iter().any(|x| x.to_lowercase().contains(q))).map(|t| (t.last, Line::Talk(t))).collect() };
         all.extend(self.events.iter().filter(|e| q.is_empty() || sentence(e).to_lowercase().contains(q)).map(|e| (e.ts, Line::Event(e)))); all.sort_by_key(|a| -a.0);
         if all.is_empty() && cx.waits(to, "talks") { ui.loads(r(p.x, p.y, p.w, 240.0), "Reading the history"); return 240.0; }
         if all.is_empty() { ui.none(p, if !q.is_empty() { "Nothing fits this search." } else if only { "Nothing special in this time. An app that goes online for the first time, a changed program and an opened port will stand here." } else { "Nothing in this time." }); return 90.0; }
@@ -49,7 +49,7 @@ impl Diary {
                 }
                 Line::Talk(a) => {
                     let hit = ui.spot(id("log line", &k), row, &a.remote, 8.0, 0, thin(t.ink, 0.05)); if !one { cx.icon(ui, &a.path, x, mid, 22.0); ui.word(r(x + 32.0, c.y, who - 38.0, 40.0), &a.title, 14.0, t.ink); x += who; }
-                    let name = if a.remote == "others" { "Other servers" } else { &a.remote }; let end = right - 2.0 * amount - kind - land - 24.0; ui.word(r(x, c.y, end - x - 14.0, 40.0), name, 14.0, if one { t.ink } else { t.body }); ui.place(&a.country, end, mid, 22.0); ui.word(r(end + 30.0, c.y, land - 32.0, 40.0), name_of(&a.country), 13.0, t.soft); ui.word(r(end + land + 4.0, c.y, kind, 40.0), &port(a.port, a.udp), 13.0, t.soft);
+                    let name = if a.remote == "others" { "Other servers" } else { &a.remote }; let end = right - 2.0 * amount - kind - land - 24.0; ui.word(r(x, c.y, end - x - 14.0, 40.0), name, 14.0, if one { t.ink } else { t.body }); let from = x + wide(name, 14.0, W) + 12.0; if !a.owner.is_empty() && end - from > 80.0 { ui.word(r(from, c.y, end - from - 14.0, 40.0), &a.owner, 12.5, t.faint); } ui.place(&a.country, end, mid, 22.0); ui.word(r(end + 30.0, c.y, land - 32.0, 40.0), name_of(&a.country), 13.0, t.soft); ui.word(r(end + land + 4.0, c.y, kind, 40.0), &port(a.port, a.udp), 13.0, t.soft);
                     let none = !counted && a.rx + a.tx == 0.0; if none { ui.num(r(right - 2.0 * amount, c.y, 2.0 * amount, 40.0), "Not counted", 13.0, t.faint); } else { ui.num(r(right - 2.0 * amount, c.y, amount - 4.0, 40.0), &bytes(a.rx), 13.0, t.rx); ui.num(r(right - amount, c.y, amount, 40.0), &bytes(a.tx), 13.0, t.tx); }
                     if on {
                         let f = |v: i64| if long { day(v as f64) } else { second(v as f64) }; let mut facts = vec![]; if !a.ip.is_empty() { facts.push(format!("Address {}", a.ip)); } if a.port > 0 { facts.push(format!("Port {}", a.port)); } facts.push(format!("First {}", f(a.first))); facts.push(format!("Last {}", f(a.last))); let facts = facts.join("   ");

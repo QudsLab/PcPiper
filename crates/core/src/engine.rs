@@ -134,7 +134,7 @@ impl Engine {
             Request::Apps { from, to } => match self.recent_apps(from, to) { Some(l) => Reply::Apps(l), None => done(store().apps(now(), from, to).map(Reply::Apps)) },
             Request::Talks { from, to, app } => {
                 let mut l = if from >= now() - LIVE_SECS { self.recent(from, to, app.as_deref()) } else { match store().talks(now(), from, to, app.as_deref()) { Ok(l) => self.with_last_minute(l, from, to, app.as_deref()), Err(e) => return Reply::Error(e.to_string()) } };
-                for t in &mut l { t.country = geo::of(&t.ip).into(); if geo::is_land(&t.ip) { t.ip.clear(); } }
+                for t in &mut l { t.country = geo::of(&t.ip).into(); if geo::is_land(&t.ip) { t.ip.clear(); } } let _ = store().owners(&mut l);
                 Reply::Talks(l)
             }
             Request::About { app } => done(store().about(&app).map(Reply::About)),
@@ -178,6 +178,8 @@ impl Engine {
                 }
                 Ok(Reply::Why(w))
             })()),
+            Request::Whose { ips } => done(store().whose(&ips).map(Reply::Whose)),
+            Request::KeepWhose { list } => done(store().keep_whose(&list).map(|_| Reply::Done)),
             Request::Packets { on, after, app, ip } => {
                 let mut s = lock(&self.shared.sniff);
                 if !on { *s = None; return Reply::Packets(Packets::default()); }

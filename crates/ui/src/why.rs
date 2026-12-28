@@ -3,10 +3,22 @@ use crate::{kit::*, packs::Packs, scene::*, shell::{Answer, Cx, Job}, text::*};
 use serde_json::Value;
 use whoisthere_model::*;
 
-pub struct Because { talk: Talk, why: Option<Why>, bad: String, closer: Option<Value>, asked: Option<(u32, i64)>, owner: Option<Result<Value, String>>, list: Packs }
+pub struct Because { talk: Talk, why: Option<Why>, bad: String, closer: Option<Value>, asked: Option<(u32, i64)>, owner: Option<Result<Value, String>>, sought: bool, list: Packs }
 fn says(v: &Value, k: &str) -> Option<String> { v[k].as_str().filter(|s| !s.is_empty()).map(String::from) }
+/// Everything the server told about an address, two facts in a row. Gives back how high it is.
+fn known(ui: &mut Ui, q: R, v: &Value, land: &str, at: i64) -> f32 {
+    let t = ui.t; let mut c = q; let words = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|s| s.as_str()).map(String::from).collect::<Vec<_>>();
+    ui.text(c.cut_top(28.0), &says(v, "owner").or(says(v, "network")).unwrap_or("The owner is not known".into()), 17.0, ui.t.ink, B, AL); let mut l: Vec<(&str, String)> = vec![];
+    let net = [v["asn"].as_u64().map(|n| format!("AS{n}")), says(v, "network")].into_iter().flatten().collect::<Vec<_>>().join(", "); if !net.is_empty() { l.push(("Network", net)); }
+    let mut place: Vec<String> = [says(v, "city"), says(v, "region"), Some(name_of(&says(v, "country").unwrap_or(land.into()).to_uppercase()).to_string())].into_iter().flatten().filter(|s| !s.is_empty()).collect(); place.dedup(); if !place.is_empty() { l.push(("Place", place.join(", "))); }
+    if let Some(k) = says(v, "kind").and_then(|k| Some(match k.as_str() { "hosting" => "Hosting, a rented server", "isp" => "Internet provider", "mobile" => "Mobile network", "business" => "Company", "education" => "School or university", "government" => "Government", _ => return None })) { l.push(("Kind", k.into())); }
+    let flags = words("flags").iter().filter_map(|f| Some(match f.as_str() { "vpn" => "VPN", "proxy" => "Proxy", "tor" => "Tor", "anycast" => "Answers from many places", "abuse" => "Reported for abuse", _ => return None })).collect::<Vec<_>>(); if !flags.is_empty() { l.push(("Known as", flags.join(", "))); }
+    if let Some((a, b)) = says(v, "from").zip(says(v, "to")) { l.push(("Range", format!("{a} – {b}"))); } if let Some(a) = says(v, "abuse") { l.push(("Report abuse to", a)); }
+    c.cut_top(6.0); for two in l.chunks(2) { let row = c.cut_top(46.0); for (i, (n, s)) in two.iter().enumerate() { let b = row.col(i, 2, 16.0); ui.word(r(b.x, b.y, b.w, 18.0), n, 12.0, t.soft); ui.word(r(b.x, b.y + 19.0, b.w, 20.0), s, 13.5, if *n == "Known as" && s.contains("abuse") { t.bad } else { t.ink }); } }
+    let from = words("sources"); if at > 0 { ui.word(c.cut_top(20.0), &format!("Looked up {}{}", day(at as f64), if from.is_empty() { String::new() } else { format!(", from {}", from.join(", ")) }), 12.0, t.faint); } c.y - q.y
+}
 impl Because {
-    pub fn new(talk: Talk) -> Because { Because { talk, why: None, bad: String::new(), closer: None, asked: None, owner: None, list: Packs::default() } }
+    pub fn new(talk: Talk) -> Because { Because { talk, why: None, bad: String::new(), closer: None, asked: None, owner: None, sought: false, list: Packs::default() } }
     pub fn got(&mut self, what: &str, a: Answer) {
         match (what, a) { ("why", Answer::Reply(Reply::Why(w))) => self.why = Some(w), ("why", Answer::Bad(e)) => self.bad = e, ("closer", Answer::Json(v)) => self.closer = Some(v), ("owner", Answer::Json(v)) => self.owner = Some(Ok(v)), ("owner", Answer::Bad(e)) => self.owner = Some(Err(e)), ("packets", a) => self.list.got(a), _ => {} }
     }
@@ -28,9 +40,12 @@ impl Because {
             let c = q.cut_top(28.0); ui.title(c, "Whose address is it", ""); let c = q.cut_top(26.0); ui.place(&k.country, c.x, c.mid(), 24.0); ui.word(r(c.x + 34.0, c.y, c.w - 34.0, c.h), name_of(&k.country), 14.0, t.ink);
             if k.country.len() == 2 {
                 let h = ui.para(r(q.x, q.y + 2.0, q.w, 0.0), "The country is where the computer with this address stands. Large services rent computers all over the world and answer from one that is near or free, so it says little about who you talk to.", 13.0, t.soft); q.cut_top(h + 10.0);
-                match &self.owner {
-                    Some(Ok(v)) => { let who = says(v, "who").or(says(v, "name")).unwrap_or("Not told".into()); let range = says(v, "from").zip(says(v, "to")).map_or(String::new(), |(a, b)| format!("{a} – {b}")); let c = q.cut_top(46.0); ui.word(r(c.x, c.y, c.w, 22.0), &format!("Registered to {who}{}", says(v, "country").map_or(String::new(), |c| format!(", {}", name_of(&c.to_uppercase())))), 14.0, t.ink); ui.text(r(c.x, c.y + 22.0, c.w, 18.0), &format!("{}  {range}", says(v, "name").unwrap_or_default()), 12.0, t.soft, N, AL); q.cut_top(8.0); }
-                    o => { let c = q.cut_top(44.0); let words = "Ask who owns it"; let wide = Ui::press_width(words, ""); if ui.press(id("owner", 0), r(c.x, c.y + 4.0, wide, 32.0), words, "", How::Plain) { cx.job("why", "owner", Job::Owner(k.ip.clone())); } ui.word(r(c.x + wide + 12.0, c.y + 4.0, c.w - wide - 12.0, 32.0), &match o { Some(Err(e)) => e.clone(), _ => "Sends only this address to the public register, rdap.org.".into() }, 12.5, t.soft); }
+                // The server is asked by itself when that is ticked, otherwise for this one address when the button is pressed.
+                if !self.sought { self.sought = true; cx.job("why", "owner", Job::Owner(k.ip.clone(), false)); }
+                match self.owner.clone() {
+                    Some(Ok(v)) if v["data"].is_object() => { let h = known(ui, q, &v["data"], &k.country, v["at"].as_i64().unwrap_or(0)); q.cut_top(h + 12.0); }
+                    None => { let c = q.cut_top(44.0); ui.word(c, "Looking it up", 13.0, t.soft); }
+                    o => { let c = q.cut_top(44.0); let asked = matches!(&o, Some(Ok(v)) if v["asked"] == true); let words = if asked || matches!(&o, Some(Err(_))) { "Ask again" } else { "Look up this address" }; let wide = Ui::press_width(words, ""); if ui.press(id("owner", 0), r(c.x, c.y + 4.0, wide, 32.0), words, "", How::Plain) { self.owner = None; cx.job("why", "owner", Job::Owner(k.ip.clone(), true)); } ui.word(r(c.x + wide + 12.0, c.y + 4.0, c.w - wide - 12.0, 32.0), &match &o { Some(Err(e)) => e.clone(), _ if asked => "The server is still looking. Try again in a few minutes.".into(), _ => "Our server gets only this address. The settings can do it for all.".into() }, 12.5, t.soft); }
                 }
             }
             // What runs, and what started it.

@@ -65,7 +65,7 @@ export component SetupWindow inherits Window {
             Part { text: "Daily security update"; why: "Looks for a fix once a day. Sends version and system"; on <=> root.hello-on; }
         }
     }
-    if (root.desk || root.first) && !root.done: Word { x: 42px; y: root.first ? 398px : 366px; height: 22px; text: "Your files, apps and visited sites are never sent."; font-size: 13px; }
+    if (root.desk || root.first) && !root.done: Word { x: 42px; y: root.first ? 398px : 366px; height: 22px; text: "Your files are never sent."; font-size: 13px; }
     if root.ready: Rectangle { x: 42px; y: 224px; width: parent.width - 84px; height: 112px; border-radius: 12px; border-width: 1px; border-color: #3cc27e.with-alpha(45%); background: #3cc27e.with-alpha(13%);
         Path { x: 26px; y: 28px; width: 22px; height: 18px; viewbox-width: 10; viewbox-height: 8; stroke: #3cc27e; stroke-width: 2.4px; commands: "M1 4 L4 7 L9 1"; }
         Text { x: 68px; y: 20px; height: 32px; width: parent.width - 88px; text: root.counts; font-size: 18px; font-weight: 540; color: Look.ink; vertical-alignment: center; }

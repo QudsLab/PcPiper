@@ -15,7 +15,7 @@ fn queue() -> &'static (Mutex<VecDeque<Todo>>, Condvar) {
 }
 pub fn it(w: slint::Weak<BigWindow>, tag: Tag, job: Job) {
     // These can take long, so they get a thread of their own.
-    if matches!(job, Job::Ways(_) | Job::Disk(_) | Job::Count | Job::File(_) | Job::Program | Job::End(..) | Job::Closer(..) | Job::Owner(_) | Job::Csv(..) | Job::Tool(_)) { std::thread::spawn(move || one((w, tag, job))); return; }
+    if matches!(job, Job::Ways(_) | Job::Disk(_) | Job::Count | Job::File(_) | Job::Program | Job::End(..) | Job::Closer(..) | Job::Owner(..) | Job::Csv(..) | Job::Tool(_)) { std::thread::spawn(move || one((w, tag, job))); return; }
     let (m, c) = queue(); {
         // Pictures of programs come by the hundred when a page opens, so they wait behind what the pages ask.
         let mut l = m.lock().unwrap_or_else(|e| e.into_inner()); if matches!(job, Job::Icon(_)) { l.push_back((w, tag, job)); } else { let i = l.iter().position(|t| matches!(t.2, Job::Icon(_))).unwrap_or(l.len()); l.insert(i, (w, tag, job)); }
@@ -44,24 +44,13 @@ fn answer(job: Job) -> Answer {
         Job::Here => Answer::Json(json!({ "computer": perf::computer(), "country": backend::home_country(), "data": backend::data_dir() })),
         Job::Tool(v) => value(tools::answer(&v)),
         Job::Ai(v) => value(mcp::answer(&v)),
-        Job::Owner(ip) => value(owner(&ip)),
+        Job::Owner(ip, press) => value(whose::one(&ip, press)),
         Job::Csv(name, text) => value(csv(&name, &text)),
         Job::File(ends) => value(choose(&ends)),
         Job::Program => value(program()),
         Job::Copy(text) => plain(copy(&text)),
         Job::Show(path) => plain(show(std::path::Path::new(&path))),
     }
-}
-/// Who has this address, from the public register of its part of the world. Only when the person asks for it.
-fn owner(ip: &str) -> Result<Value, String> {
-    let a: std::net::IpAddr = ip.parse().map_err(|_| "This is not an address.".to_string())?;
-    let mut t = vec![];
-    whoisthere_core::win::fetch::get(&format!("https://rdap.org/ip/{a}"), |b, _| { t.extend_from_slice(b); if t.len() > 1 << 20 { return Err("The answer is too long.".into()); } Ok(()) }).map_err(|e| e.to_string())?;
-    let v: Value = serde_json::from_slice(&t).map_err(|_| "The register gave no usable answer.".to_string())?;
-    // The name of the company stands in a card inside of a list of cards.
-    let card = |e: &Value| e["vcardArray"][1].as_array().and_then(|l| l.iter().find(|x| x[0] == "fn")).and_then(|x| x[3].as_str()).map(String::from);
-    let who = v["entities"].as_array().and_then(|l| l.iter().find(|e| e["roles"].as_array().is_some_and(|r| r.iter().any(|r| r == "registrant"))).or(l.first())).and_then(card);
-    Ok(json!({ "who": who.unwrap_or_default(), "name": v["name"].as_str().unwrap_or(""), "from": v["startAddress"].as_str().unwrap_or(""), "to": v["endAddress"].as_str().unwrap_or(""), "country": v["country"].as_str().unwrap_or("") }))
 }
 /// Puts a table where the person says. Null: they changed their mind.
 fn csv(name: &str, table: &str) -> Result<Value, String> {

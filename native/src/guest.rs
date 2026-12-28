@@ -45,8 +45,15 @@ fn round(v: f64) -> f64 { (v * 10.0).round() / 10.0 + 0.0 }
 /// What the server answers: its record of this computer, and what helped on others like it.
 pub fn heard(a: &Value) {
     if let Some(r) = a["record"].as_str().filter(|r| !r.is_empty() && r.len() <= 2048 && r.bytes().all(|b| b.is_ascii_graphic())) { let mut s = state(); if agreed(&s) && s["record"] != r { s["record"] = json!(r); keep("guest", &s); } }
-    advice::heard(&a["advice"]);
+    advice::heard(&a["advice"]); wanted(a);
 }
+/// The server asks which computer this is. It hears it only from a person with a name who ticked that, and once a day at most.
+pub fn wanted(a: &Value) {
+    if !a["ask"].as_array().is_some_and(|l| l.iter().any(|x| x == "device")) || setting("facts") != true { return; }
+    let day = json!(now() / 86400); if setting("factsAt") == day { return; } let Some(v) = facts() else { return }; keep("factsAt", &day);
+    if let Ok(a) = sealed::post("/api/v1/device/facts", "", &v, v["id"].is_object()) { heard(&a); }
+}
+fn facts() -> Option<Value> { let mut v = told()?; for k in ["mode", "use"] { v.as_object_mut()?.remove(k); } v["v"] = json!(1); v["device"] = json!(perf::computer()); v["system"] = json!(report::system()); v["version"] = json!(env!("CARGO_PKG_VERSION")); v["chip"] = json!(std::env::consts::ARCH); Some(v) }
 
 /// The name of the person, as the system has it. It is only written into the field; it goes nowhere before "Continue".
 #[cfg(windows)]
@@ -64,8 +71,10 @@ fn person() -> String {
     let mut full = String::new(); let (mut u, mut b, mut r): (libc::passwd, _, _) = (unsafe { std::mem::zeroed() }, vec![0 as libc::c_char; 16384], std::ptr::null_mut());
     if unsafe { libc::getpwuid_r(libc::getuid(), &mut u, b.as_mut_ptr(), b.len(), &mut r) } == 0 && !r.is_null() { full = neat(text(u.pw_gecos).split(',').next().unwrap_or("")); if full.is_empty() { full = neat(&text(u.pw_name)); } } full
 }
-/// The window opens with this question until it is answered once. The daily word is ticked there, unless somebody took the tick off before.
-fn asked(s: &Value) -> bool { agreed(s) || s["met"] == true }
+/// Three more with ticks of their own: whose addresses are, counting this computer, and telling the server which one it is.
+const MORE: [&str; 3] = ["whose", "counted", "facts"];
+/// The window opens with this question until it is answered once, also for whoever gave a name before addresses were looked up. The daily word is ticked there, unless somebody took the tick off before.
+fn asked(s: &Value) -> bool { (agreed(s) || s["met"] == true) && setting("whose").is_boolean() }
 
 /// null for the state, {"name": …} agrees, "random" gives a name to choose, "forget" ends it, "show" is what is sent, {"show": parts} what would be, {"parts": …} changes what goes along.
 pub fn answer(q: &Value) -> Result<Value, String> {
@@ -77,13 +86,14 @@ pub fn answer(q: &Value) -> Result<Value, String> {
         let n = neat(n); if n.is_empty() { return Err("Write a name, or take a random one.".into()); }
         if s["id"].as_str().is_none() { s["id"] = number().ok_or("The system gave no random number.")?; s["since"] = json!(now()); }
         let hello = q["hello"].as_bool().or((!agreed(&s)).then_some(true));
+        for k in MORE { if q[k].is_boolean() || !setting(k).is_boolean() { keep(k, &json!(q[k] == true)); } }
         s["name"] = json!(n); s["agreed"] = json!(true); s["met"] = json!(true); keep("guest", &s); if let Some(on) = hello { keep("hello", &json!(on)); } report::again(); report::SOON.store(true, Relaxed);
     }
     // The numbers go, and the record with them. Whoever agrees again later begins anew.
     if q == "forget" { s = json!({ "met": true, "parts": s["parts"] }); keep("guest", &s); sealed::forget(); }
     // Nobody sits in front of the tour, which opens every page by itself.
     let ask = !asked(&s) && std::env::args().nth(1).as_deref() != Some("tour"); let never = setting("hello").is_null() && setting("reports").is_null(); let you = person();
-    Ok(json!({ "agreed": agreed(&s), "name": s["name"], "you": if you.is_empty() { perf::computer() } else { you }, "ask": ask, "hello": never || report::hello(), "parts": PARTS.map(|p| goes(&s, p)) }))
+    Ok(json!({ "agreed": agreed(&s), "name": s["name"], "you": if you.is_empty() { perf::computer() } else { you }, "ask": ask, "hello": never || report::hello(), "parts": PARTS.map(|p| goes(&s, p)), "more": MORE.map(setting) }))
 }
 
 #[cfg(test)]

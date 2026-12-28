@@ -60,6 +60,8 @@ fn coarser(l: &[Point], secs: f64) -> Option<Vec<Point>> {
 pub struct Store { db: Connection, ids: HashMap<String, i64> }
 /// So many rows of parts are enough for a chart.
 const FINE_PARTS: i64 = 400;
+/// What was told about an address is asked anew after a month; after this long without that it is forgotten.
+const KEEP_WHOSE: i64 = 90 * 86400;
 impl Store {
     pub fn open(file: &Path) -> Res<Store> { Store::with(Connection::open(file)?) }
     fn with(db: Connection) -> Res<Store> {
@@ -75,6 +77,7 @@ impl Store {
             CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT NOT NULL, app INTEGER NOT NULL, detail TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS blocked(app INTEGER PRIMARY KEY, since INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, last INTEGER, remote TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS device(mac TEXT PRIMARY KEY, ip TEXT NOT NULL, name TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS address(ip TEXT PRIMARY KEY, at INTEGER NOT NULL, owner TEXT NOT NULL, data TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS secret(key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;")?;
         Ok(Store { db, ids: HashMap::new() })
@@ -255,6 +258,21 @@ impl Store {
         self.db.execute("INSERT INTO setting VALUES('born', ?1) ON CONFLICT DO NOTHING", [crate::now().to_string()])?;
         Ok(self.setting("born")?.and_then(|v| v.parse().ok()).unwrap_or(0))
     }
+    /// What the server told about addresses, so it is not asked for the same one again.
+    pub fn keep_whose(&mut self, l: &[Whose]) -> Res<()> {
+        let t = self.db.transaction()?;
+        for w in l.iter().take(200).filter(|w| w.ip.parse::<std::net::IpAddr>().is_ok() && w.owner.len() <= 400 && w.data.len() <= 8192) { t.prepare_cached("INSERT OR REPLACE INTO address(ip, at, owner, data) VALUES(?1, ?2, ?3, ?4)")?.execute(params![w.ip, w.at, w.owner, w.data])?; }
+        Ok(t.commit()?)
+    }
+    pub fn whose(&self, ips: &[String]) -> Res<Vec<Whose>> {
+        use rusqlite::OptionalExtension; let mut q = self.db.prepare_cached("SELECT ip, at, owner, data FROM address WHERE ip = ?1")?; let mut o = vec![];
+        for ip in ips { if let Some(w) = q.query_row([ip], |r| Ok(Whose { ip: r.get(0)?, at: r.get(1)?, owner: r.get(2)?, data: r.get(3)? })).optional()? { o.push(w); } } Ok(o)
+    }
+    /// Writes the owner beside each address of the log.
+    pub fn owners(&self, l: &mut [Talk]) -> Res<()> {
+        use rusqlite::OptionalExtension; let mut q = self.db.prepare_cached("SELECT owner FROM address WHERE ip = ?1")?;
+        for t in l.iter_mut().filter(|t| !t.ip.is_empty()) { t.owner = q.query_row([&t.ip], |r| r.get(0)).optional()?.unwrap_or_default(); } Ok(())
+    }
     pub fn setting(&self, key: &str) -> Res<Option<String>> {
         use rusqlite::OptionalExtension;
         Ok(self.db.query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get(0)).optional()?)
@@ -275,6 +293,7 @@ impl Store {
     fn keeps(&self) -> Option<i64> { self.setting("keepDays").ok().flatten()?.parse::<i64>().ok().filter(|d| *d > 0).map(|d| d.clamp(7, 36500) * 86400) }
     pub fn forget_old(&self, now: i64) -> Res<()> {
         let long = self.keeps().map_or(i64::MIN / 4, |k| now - k);
+        self.db.execute("DELETE FROM address WHERE at < ?1", [now - KEEP_WHOSE])?;
         self.db.execute("DELETE FROM app_time WHERE ts < ?1", [long])?;
         self.db.execute("DELETE FROM part WHERE ts < ?1 OR ts < ?2 AND ts / 60 % 10 != 0", [long, now - 2 * 86400])?;
         for t in ["host_use", "app_use"] { for (step, keep) in [(FINE, now - KEEP_FINE), (COARSE, long)] { self.db.execute(&format!("DELETE FROM {t} WHERE step = ?1 AND ts < ?2"), params![step, keep])?; } }
@@ -328,7 +347,7 @@ impl Store {
         let step = if to - from <= 6 * HOUR && from >= now - KEEP_TALK_FINE { FINE } else { HOUR };
         let out = self.db.prepare_cached("SELECT p.key, p.title, p.path, remote, ip, port, udp, MIN(first), MAX(last), SUM(rx), SUM(tx) FROM talk t JOIN app p ON p.id = t.app WHERE step = ?1 AND ts >= ?2 AND ts <= ?3 AND (?4 IS NULL OR p.key = ?4)
             GROUP BY t.app, remote, ip, port, udp ORDER BY SUM(rx) + SUM(tx) DESC, MAX(last) DESC")?
-            .query_map(params![step, from / step * step, to, app], |r| Ok(Talk { app: r.get(0)?, title: r.get(1)?, path: r.get(2)?, remote: r.get(3)?, ip: r.get(4)?, country: String::new(), port: r.get(5)?, udp: r.get(6)?, first: r.get(7)?, last: r.get(8)?, rx: r.get(9)?, tx: r.get(10)? }))?.collect::<Result<_, _>>()?;
+            .query_map(params![step, from / step * step, to, app], |r| Ok(Talk { app: r.get(0)?, title: r.get(1)?, path: r.get(2)?, remote: r.get(3)?, ip: r.get(4)?, country: String::new(), owner: String::new(), port: r.get(5)?, udp: r.get(6)?, first: r.get(7)?, last: r.get(8)?, rx: r.get(9)?, tx: r.get(10)? }))?.collect::<Result<_, _>>()?;
         Ok(few(out, MOST_TALKS))
     }
 }
@@ -364,6 +383,13 @@ mod tests {
         let s = store(); let one = |a: &str, t: &str| Named { app: a.into(), title: t.into(), path: format!(r"C:\{a}.exe") };
         s.add_app(&one("a", "A"), true).unwrap(); s.add_app(&one("b", "B"), false).unwrap(); s.add_app(&one("a", "A new"), true).unwrap();
         assert_eq!(s.programs().unwrap().iter().map(|n| n.title.as_str()).collect::<Vec<_>>(), ["A new"]);
+    }
+    #[test]
+    fn an_address_is_kept_and_forgotten() {
+        let mut s = store(); let one = |ip: &str, at: i64| Whose { ip: ip.into(), at, owner: "Example".into(), data: "{}".into() };
+        s.keep_whose(&[one("8.8.8.8", 10), one("not one", 10), one("1.1.1.1", KEEP_WHOSE)]).unwrap(); s.keep_whose(&[one("8.8.8.8", 20)]).unwrap();
+        let ask = |s: &Store| s.whose(&["8.8.8.8".into(), "1.1.1.1".into(), "not one".into()]).unwrap().iter().map(|w| w.at).collect::<Vec<_>>(); assert_eq!(ask(&s), [20, KEEP_WHOSE]);
+        let mut l = [Talk { ip: "8.8.8.8".into(), ..Default::default() }, Talk::default()]; s.owners(&mut l).unwrap(); assert_eq!((l[0].owner.as_str(), l[1].owner.as_str()), ("Example", "")); s.forget_old(KEEP_WHOSE + 30).unwrap(); assert_eq!(ask(&s), [KEEP_WHOSE]);
     }
     #[test]
     fn halves_of_a_minute_add_up() {
