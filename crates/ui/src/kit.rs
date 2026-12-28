@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap};
 use tiny_skia::*;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum How { Plain, Main, /** It lets something go on that stands still. */ Red, Off }
+pub enum How { Plain, Main, /** It lets something go on that stands still. */ Red, /** Yes, and it helps. */ Good, Off }
 
 thread_local! { static ART: RefCell<HashMap<String, Option<Image>>> = Default::default(); }
 /// Flags, logos and pictures of files: one line that says where each is, then all of them.
@@ -116,7 +116,7 @@ impl Ui {
     pub fn press_width(text: &str, sign: &str) -> f32 { (wide(text, 14.0, B) + if sign.is_empty() { 28.0 } else if text.is_empty() { 32.0 } else { 50.0 }).ceil() }
     pub fn press(&mut self, key: Id, at: R, text: &str, sign: &str, how: How) -> bool {
         let t = self.t;
-        let (fill, over, ink) = match how { How::Plain => (0, t.raise, t.ink), How::Main => (t.ink, t.body, t.page), How::Red => (0xffc42b3a, 0xffd5394a, 0xffffffff), How::Off => (0, 0, t.faint) };
+        let (fill, over, ink) = match how { How::Plain => (0, t.raise, t.ink), How::Main => (t.ink, t.body, t.page), How::Red => (0xffc42b3a, 0xffd5394a, 0xffffffff), How::Good => (0xff17854a, 0xff1b9655, 0xffffffff), How::Off => (0, 0, t.faint) };
         if matches!(how, How::Plain | How::Off) { self.rect(at, 0, t.hair2, 8.0); }
         let hit = if how == How::Off { Touch::default() } else { self.spot(key, at, if text.is_empty() { sign } else { text }, 8.0, fill, over) };
         let w = wide(text, 14.0, B); let mut x = at.x + (at.w - w - if sign.is_empty() { 0.0 } else if text.is_empty() { 14.0 } else { 22.0 }) / 2.0;
@@ -137,7 +137,7 @@ impl Ui {
         let mut to = 3.0; for o in options.iter().take(chosen) { to += (wide(o, 13.0, W) + 22.0).ceil() + 1.0; } let mark = id(key, "mark");
         if let Some(o) = options.get(chosen) {
             let goal = (to, (wide(o, 13.0, W) + 22.0).ceil()); let (gx, gw, was) = self.glide.get(&mark).copied().unwrap_or((goal.0, goal.1, self.clock)); let f = 1.0 - (-(self.clock - was).clamp(0.0, 0.05) as f32 * 20.0).exp();
-            let now = (gx + (goal.0 - gx) * f, gw + (goal.1 - gw) * f); let there = (now.0 - goal.0).abs() + (now.1 - goal.1).abs() < 0.6; let now = if there { goal } else { self.again(0.012); now }; self.glide.insert(mark, (now.0, now.1, self.clock)); self.rect(r(x + now.0, y + 3.0, now.1, 28.0), t.rx, 0, 6.0);
+            let now = (gx + (goal.0 - gx) * f, gw + (goal.1 - gw) * f); let there = (now.0 - goal.0).abs() + (now.1 - goal.1).abs() < 0.6; let now = if there || !self.moves { goal } else { self.again(0.012); now }; self.glide.insert(mark, (now.0, now.1, self.clock)); self.rect(r(x + now.0, y + 3.0, now.1, 28.0), t.rx, 0, 6.0);
         }
         let mut x = x + 3.0;
         for (i, o) in options.iter().enumerate() {

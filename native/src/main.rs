@@ -19,6 +19,7 @@ mod does;
 #[cfg(debug_assertions)]
 mod demo;
 mod little;
+mod report;
 mod mcp;
 #[cfg_attr(windows, path = "windows/desk.rs")]
 #[cfg_attr(unix, path = "unix/desk.rs")]
@@ -71,8 +72,10 @@ pub struct Seen { pub big: AtomicBool, pub small: AtomicBool, /** The Traffic pa
 pub static SEEN: Seen = Seen { big: AtomicBool::new(false), small: AtomicBool::new(false), traffic: AtomicBool::new(true) };
 pub static WISH: Mutex<Wish> = Mutex::new(Wish { range: 300.0, part: (0.0, 1.0), chosen: None });
 
+/// The pages live from this one. After a mistake it begins again instead of leaving them empty.
+fn work_on(big: slint::Weak<BigWindow>, small: slint::Weak<SmallWindow>, wake: mpsc::Receiver<()>) { while report::safely(|| work(big.clone(), small.clone(), &wake)).is_none() { std::thread::sleep(Duration::from_secs(1)); } }
 /// Everything that takes time happens here, so the windows never wait.
-fn work(big: slint::Weak<BigWindow>, small: slint::Weak<SmallWindow>, wake: mpsc::Receiver<()>) {
+fn work(big: slint::Weak<BigWindow>, small: slint::Weak<SmallWindow>, wake: &mpsc::Receiver<()>) {
     let mut points: Vec<Point> = vec![];
     let (mut b, mut s) = (big::Work::new(big), little::Work::new(small));
     loop {
@@ -107,6 +110,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if args.get(1).is_some_and(|a| a == "mcp") { mcp::bridge(); return Ok(()); }
     // The website opened it with an address of its own. The window that is open takes it.
     if let Some(l) = args.get(1).filter(|a| a.starts_with(setup::LINK)) { setup::hand_over(l); if !first(setup::WINDOW) { show_other(); return Ok(()); } return start(false); }
+    report::watch(match args.get(1).map(String::as_str) { Some("background" | "collect") => "background", Some("place" | "unplace" | "remove") => "setup", _ => "window" });
     if tour::wanted().is_some() { return if first(setup::WINDOW) { start(false) } else { eprintln!("PcPiper runs already."); Ok(()) }; }
     // The installer and what removes the program are this program too.
     if let Some(code) = setup::run(&args)? { std::process::exit(code); }
@@ -134,6 +138,7 @@ fn start(only_small: bool) -> Result<(), slint::PlatformError> {
     select()?;
     let (tell, wake) = mpsc::channel::<()>();
     if !example() { tools::dress(); }
+    let _ = pcpiper_ui::shell::WEAK.set(pcpiper_ui::shell::is_weak(whoisthere_core::win::perf::memory().1, std::thread::available_parallelism().map_or(8, |n| n.get())));
     let (big, small) = (BigWindow::new()?, SmallWindow::new()?);
     if example() { big.set_name("PcPiper, example".into()); }
     let both = (big.as_weak(), small.as_weak());
@@ -142,9 +147,9 @@ fn start(only_small: bool) -> Result<(), slint::PlatformError> {
     tray::prepare(both.1.clone())?;
     if only_small { little::open(&small); } else if !tray::HIDDEN.load(Relaxed) { big::open(&big); }
     if let Some(dir) = tour::wanted() { let (b, s) = both.clone(); std::thread::spawn(move || tour::go(dir, b, s)); }
-    std::thread::spawn(move || work(both.0, both.1, wake));
+    std::thread::spawn(move || work_on(both.0, both.1, wake));
     std::thread::spawn(mcp::resume);
-    if !example() { std::thread::spawn(tools::resume); std::thread::spawn(update::resume); std::thread::spawn(setup::wait_to_close); std::thread::spawn(setup::wait_for_links); std::thread::spawn(tray::wait); }
+    if !example() { std::thread::spawn(tools::resume); std::thread::spawn(update::resume); std::thread::spawn(report::resume); std::thread::spawn(setup::wait_to_close); std::thread::spawn(setup::wait_for_links); std::thread::spawn(tray::wait); }
     slint::run_event_loop_until_quit()?;
     tray::close(); mcp::stop();
     if !example() { tools::close(); tunnels::close(); }

@@ -46,7 +46,7 @@ impl Gate {
         g
     }
     /// What is blocked now also stays blocked without this program.
-    fn last(&mut self, store: &Store) { let l: Vec<String> = store.blocked().unwrap_or_default().into_iter().map(|a| a.path).collect(); if let Ok(w) = &mut self.wall { if let Err(e) = w.last(&l) { eprintln!("The lasting rules were not written: {e:?}"); } } }
+    fn last(&mut self, store: &Store) { let l: Vec<String> = store.blocked().unwrap_or_default().into_iter().map(|a| a.path).collect(); if let Ok(w) = &mut self.wall { if let Err(e) = w.last(&l) { crate::note(&format!("The lasting rules were not written: {e:?}")); } } }
     fn block(&mut self, app: &str, path: &str) {
         let Ok(w) = &mut self.wall else { return };
         self.errors.remove(app);
@@ -104,7 +104,13 @@ impl Engine {
         let s = Arc::downgrade(&shared);
         std::thread::Builder::new().name("devices".into()).spawn(move || watch_devices(s))?;
         let s = shared.clone();
-        let thread = std::thread::Builder::new().name("measure".into()).spawn(move || { let (known, born) = { let db = lock(&s.store); (db.known().unwrap_or_default(), db.born().unwrap_or(0)) }; Watch::new(known, born + LEARN_SECS).run(&s) })?;
+        let thread = std::thread::Builder::new().name("measure".into()).spawn(move || { let (known, born) = { let db = lock(&s.store); (db.known().unwrap_or_default(), db.born().unwrap_or(0)) }; 
+            // A mistake in one look must not end the counting. It begins again, after a rest that grows.
+            let mut rest = 1;
+            loop {
+                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Watch::new(known.clone(), born + LEARN_SECS).run(&s))).is_ok() || s.stop.load(Relaxed) { return; }
+                crate::note("The counting broke off and begins again."); std::thread::sleep(Duration::from_secs(rest)); rest = (rest * 2).min(300);
+            } })?;
         Ok(Engine { shared, thread: Mutex::new(Some(thread)) })
     }
     pub fn answer(&self, q: Request) -> Reply {
@@ -381,7 +387,7 @@ fn note_devices(s: &Weak<Shared>, asked: &mut HashMap<String, Instant>) -> Optio
         let name = if new { asked.insert(n.mac.clone(), Instant::now()); lan::name(n.ip) } else { String::new() };
         let s = s.upgrade().filter(|s| !s.stop.load(Relaxed))?;
         let r = lock(&s.store).device(&n.mac, &n.ip.to_string(), &name, now());
-        if let Err(e) = r { eprintln!("The device was not written: {e}"); }
+        if let Err(e) = r { crate::note(&format!("The device was not written: {e}")); }
     }
     Some(())
 }
@@ -728,7 +734,7 @@ impl Watch {
             *e = (e.0 + 1, trace::name_of(&t.ip).unwrap_or_else(|| t.ip.to_string()));
         }
         for (key, (n, remote)) in tries {
-            if let Err(e) = lock(&s.store).tried(&key, now(), n, &remote) { eprintln!("The attempt was not written: {e}"); }
+            if let Err(e) = lock(&s.store).tried(&key, now(), n, &remote) { crate::note(&format!("The attempt was not written: {e}")); }
             if g.said.get(&key).is_some_and(|t| now() - t < SAY_BLOCKED) { continue; }
             g.said.insert(key.clone(), now());
             if let Some(a) = self.who.get(&key) { self.news.push((EventKind::Blocked, a.clone(), remote)); }
@@ -740,7 +746,7 @@ impl Watch {
             let mut db = lock(store);
             for (kind, a, detail) in std::mem::take(&mut self.news) {
                 let r = self.known.get(&a.key).map_or(Ok(()), |k| db.remember(&a, k)).and_then(|_| if detail == "-" || (s.ts < self.quiet_until && kind != EventKind::Blocked) { Ok(()) } else { db.event(s.ts, &kind, &a, &detail) });
-                if let Err(e) = r { eprintln!("The event was not written: {e}"); }
+                if let Err(e) = r { crate::note(&format!("The event was not written: {e}")); }
             }
         }
         if self.windows.iter().any(|(step, w)| w.secs > 0.0 && w.start != s.ts / step * step) || s.ts - self.wrote_lines >= 60 { self.write_down(store, false); }
@@ -774,7 +780,7 @@ impl Watch {
     /// Puts the finished periods in the history, or everything at the end.
     fn write_down(&mut self, store: &Mutex<Store>, all: bool) {
         let (t, mut s) = (now(), lock(store));
-        let told = |r: Res<()>| if let Err(e) = r { eprintln!("The history was not written: {e}"); };
+        let told = |r: Res<()>| if let Err(e) = r { crate::note(&format!("The history was not written: {e}")); };
         for (step, w) in &mut self.windows {
             if w.secs > 0.0 && (all || w.start != t / *step * *step) { told(s.write_use(*step, &std::mem::take(w), &self.who)); }
         }
@@ -808,14 +814,14 @@ fn guard(s: &Shared, snap: &Snapshot, guards: &[Guard]) {
     let mut g = lock(&s.gate);
     let Ok(w) = &mut g.wall else { return };
     if guards.is_empty() && w.guarded() == 0 { return; }
-    if let Err(wall::Refused::Other(e)) = w.guard(&held(snap, guards)) { eprintln!("An app could not be held back: {e}"); }
+    if let Err(wall::Refused::Other(e)) = w.guard(&held(snap, guards)) { crate::note(&format!("An app could not be held back: {e}")); }
 }
 /// Blocks new apps, if that is wanted. Their first packets are out by then: they are only noticed because of them.
 fn hold(s: &Shared, new: &[AppId]) {
     if lock(&s.store).setting("ask").ok().flatten().as_deref() != Some("true") { return; }
     for a in new {
         { let mut g = lock(&s.gate); if g.wall.is_err() { return; } g.block(&a.key, &a.path); }
-        if let Err(e) = lock(&s.store).block(&a.key, true) { eprintln!("The block was not written: {e}"); }
+        if let Err(e) = lock(&s.store).block(&a.key, true) { crate::note(&format!("The block was not written: {e}")); }
     }
 }
 fn ended() -> AppId { AppId { key: "?".into(), title: "Ended before it was seen".into(), ..Default::default() } }

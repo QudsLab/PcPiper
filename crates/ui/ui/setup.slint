@@ -26,14 +26,14 @@ export component SetupWindow inherits Window {
     in property <string> heading; in property <string> about; in property <string> place; in property <string> trouble;
     in property <string> go; in property <bool> done; in property <bool> busy; in property <string> leave: "Cancel";
     /// Installed for the first time: these are asked.
-    in property <bool> first; /** The shortcut is asked for with an update too. */ in property <bool> desk; in-out property <bool> background-on: true; in-out property <bool> startup-on: true; in-out property <bool> desktop-on: true;
+    in property <bool> first; /** The shortcut is asked for with an update too. */ in property <bool> desk; in-out property <bool> background-on: true; in-out property <bool> startup-on: true; in-out property <bool> desktop-on: true; in-out property <bool> reports-on: true; /** It is there now: open it at once, or later. */ in property <bool> ready; in property <string> counts;
     /// Programs of others for a VPN, fetched when PcPiper opens.
     in-out property <bool> tor-on; in-out property <bool> ovpn-on; in-out property <bool> wire-on;
     /// The mushroom, and how large it is.
     in property <image> logo; out property <length> mark: 94px;
     in property <bool> history-tick; in-out property <bool> history-on;
     callback act; callback shut; callback drag;
-    title: root.heading; no-frame: true; width: 480px; height: root.first ? 470px : 300px; background: Look.panel; default-font-family: Look.words;
+    title: root.heading; no-frame: true; width: 480px; height: root.ready ? 360px : root.first ? 502px : root.desk ? 332px : 300px; background: Look.panel; default-font-family: Look.words;
     TouchArea { moved => { if (self.pressed) { root.drag(); } } }
     IconButton { x: parent.width - 38px; y: 14px; icon: @image-url("../icons/close.svg"); label: "Close"; clicked => { root.shut(); } }
     Image { x: 12px; y: 4px; width: root.mark; height: root.mark; source: root.logo; }
@@ -45,13 +45,20 @@ export component SetupWindow inherits Window {
     }
     if root.history-tick && !root.done: Tick { x: 28px; y: 186px; width: parent.width - 56px; text: "Also delete the history, settings and VPN profiles"; on <=> root.history-on; }
     if root.desk && !root.done: Tick { x: 28px; y: 186px; width: parent.width - 56px; text: "Put a shortcut on the desktop"; on <=> root.desktop-on; }
-    if root.first: Rectangle { x: 28px; y: 196px; width: parent.width - 56px; height: 200px;
+    if root.desk && !root.done: Tick { x: 28px; y: 218px; width: parent.width - 56px; text: "Send errors and one daily sign of life, nothing personal"; on <=> root.reports-on; }
+    if root.ready: Rectangle { x: 28px; y: 196px; width: parent.width - 56px; height: 84px; border-radius: 10px; border-width: 1px; border-color: #3cc27e.with-alpha(45%); background: #3cc27e.with-alpha(13%);
+        Path { x: 18px; y: 22px; width: 16px; height: 13px; viewbox-width: 10; viewbox-height: 8; stroke: #3cc27e; stroke-width: 2px; commands: "M1 4 L4 7 L9 1"; }
+        Text { x: 48px; y: 14px; height: 24px; width: parent.width - 62px; text: root.counts; font-size: 14px; font-weight: 540; color: Look.ink; vertical-alignment: center; }
+        Word { x: 48px; y: 42px; height: 24px; width: parent.width - 62px; text: "Open it now, or later from the Start menu."; font-size: 13px; }
+    }
+    if root.first && !root.done: Rectangle { x: 28px; y: 196px; width: parent.width - 56px; height: 232px;
         Word { x: 0px; y: 0px; height: 22px; text: "May PcPiper do this on your computer?"; font-size: 13px; }
         Tick { y: 28px; width: parent.width; text: "Run in the background, so nothing is missed"; on <=> root.background-on; }
         Tick { y: 60px; width: parent.width; text: "Start together with Windows"; on <=> root.startup-on; enabled: root.background-on; }
         Tick { y: 92px; width: parent.width; text: "Put a shortcut on the desktop"; on <=> root.desktop-on; }
-        Word { x: 0px; y: 132px; height: 22px; text: "Need a VPN? This is fetched from its maker too:"; font-size: 13px; }
-        HorizontalLayout { x: 0px; y: 160px; height: 34px; spacing: 8px; Extra { text: "Tor"; size: "23 MB"; on <=> root.tor-on; } Extra { text: "OpenVPN"; size: "6 MB"; on <=> root.ovpn-on; } Extra { text: "WireGuard"; size: "19 MB"; on <=> root.wire-on; } }
+        Tick { y: 124px; width: parent.width; text: "Send errors and one daily sign of life, nothing personal"; on <=> root.reports-on; }
+        Word { x: 0px; y: 164px; height: 22px; text: "Need a VPN? This is fetched from its maker too:"; font-size: 13px; }
+        HorizontalLayout { x: 0px; y: 192px; height: 34px; spacing: 8px; Extra { text: "Tor"; size: "23 MB"; on <=> root.tor-on; } Extra { text: "OpenVPN"; size: "6 MB"; on <=> root.ovpn-on; } Extra { text: "WireGuard"; size: "19 MB"; on <=> root.wire-on; } }
     }
     if root.trouble != "" || root.busy: Text { x: 28px; y: parent.height - 56px; width: 220px; height: 34px; text: root.busy ? "Waiting for Windows…" : root.trouble; font-size: 13px; color: root.busy ? Look.soft : Look.bad; wrap: word-wrap; vertical-alignment: center; }
     HorizontalLayout { x: 28px; y: parent.height - 56px; width: parent.width - 56px; height: 34px; spacing: 10px; alignment: end;

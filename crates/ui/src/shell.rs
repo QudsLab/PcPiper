@@ -15,10 +15,10 @@ const PATIENCE: Duration = Duration::from_secs(6);
 pub const fn there(page: usize) -> bool { cfg!(windows) || !(matches!(page, 5 | 6 | 9) || page == PACKETS && !cfg!(target_os = "linux")) }
 fn order() -> Vec<usize> { ORDER.into_iter().filter(|p| there(*p)).collect() }
 const ORDER: [usize; 12] = [0, 1, 2, 3, 8, 4, 5, 6, 7, 9, 10, 11];
-pub const RANGES: [(i64, &str); 5] = [(300, "5 min"), (10800, "3 hours"), (86400, "24 hours"), (604800, "Week"), (2592000, "Month")];
-pub fn ranges() -> [&'static str; 5] { RANGES.map(|r| r.1) }
+pub const RANGES: [(i64, &str); 6] = [(300, "5 min"), (10800, "3 hours"), (86400, "24 hours"), (604800, "Week"), (2592000, "Month"), (31536000, "Year")];
+pub fn ranges() -> [&'static str; 6] { RANGES.map(|r| r.1) }
 /// How often something of this length is asked for again.
-pub fn often(secs: i64) -> f64 { if secs <= 600 { 1.0 } else if secs <= 10800 { 10.0 } else { 30.0 } }
+pub fn often(secs: i64) -> f64 { if secs <= 600 { 1.0 } else if secs <= 10800 { 10.0 } else if secs <= 2592000 { 30.0 } else { 300.0 } }
 
 /// Work for the system under us. It is done elsewhere and the answer comes back with the same words.
 #[derive(Clone, Debug)]
@@ -45,6 +45,8 @@ impl Look {
     /// As it was before anybody changed it. Dark stays dark, and the pictures stay where they are.
     pub fn reset(&self) -> Look { Look { is_dark: self.is_dark, ..Look::read(&Value::Null) } }
     pub fn theme(&self) -> &str { if self.is_dark { &self.dark } else { &self.light } }
+    /// The same for a computer with little to spare: no pattern behind the glass, and nothing moves on its own.
+    pub fn light(&self) -> Look { let mut l = Look { moves: false, ..self.clone() }; if !l.ground().starts_with(crate::texture::PLAIN) { l.set_ground(crate::texture::PLAIN.into()); } l }
     fn json(&self) -> Value { json!({ "dark": self.dark, "light": self.light, "isDark": self.is_dark, "pair": self.pair, "line": self.line, "thick": self.thick, "ground": self.grounds[0], "groundLight": self.grounds[1], "glass": self.glass, "own": self.own, "small": kind_name(self.small), "graph": kind_name(self.graph), "moves": self.moves }) }
 }
 fn kind_name(k: Kind) -> &'static str { match k { Kind::Bars => "bars", Kind::Dots => "dots", Kind::Line => "line" } }
@@ -95,11 +97,17 @@ impl Past {
 }
 
 enum Bubble { Say, App(String), Stranger(String), /** The own network. */ Net }
+/// Few cores or little memory: here PcPiper saves on its own. The program finds out when it starts.
+pub static WEAK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+pub fn is_weak(memory: u64, threads: usize) -> bool { memory < 9 << 30 || threads <= 4 }
+#[test]
+fn small_computers_save() { const G: u64 = 1 << 30; assert!(is_weak(8 * G, 16) && is_weak(32 * G, 4) && !is_weak(16 * G, 8)); let l = Look::read(&Value::Null).light(); assert!(!l.moves && l.ground() == crate::texture::PLAIN); }
+
 struct Toast { text: String, small: String, path: String, until: f64, kind: Bubble }
 /// What every page may use and change.
 pub struct Cx {
     pub shot: Option<Snapshot>, pub past: Past, pub look: Look, pub here: (String, String, String), pub now: f64,
-    pub jobs: Vec<(Tag, Job)>, pub wins: Vec<Win>, pub open: Option<String>, /** Asked why this was. */ pub why: Option<Talk>, pub go: Option<usize>, /** To the usage map: of the processor, memory, graphics, its memory, disk or network. */ pub fields: Option<usize>, /** What the right button offers now. */ pub menu: Option<menu::Menu>, /** Apps that may not use the network. */ pub blocked: HashSet<String>, /** The own place on the map. None: as Windows says, empty: hidden. */ pub home: Option<String>, /** The clock that was chosen, in seconds, and that of Windows. */ pub zone: Option<i64>, zone_of: i64, pub paused: bool, /** Installed programs. */ pub known: Vec<Known>, /** Those that were seen on the network or added by hand. */ pub met: Vec<Named>,
+    pub jobs: Vec<(Tag, Job)>, pub wins: Vec<Win>, pub open: Option<String>, /** Asked why this was. */ pub why: Option<Talk>, pub go: Option<usize>, /** To the usage map: of the processor, memory, graphics, its memory, disk or network. */ pub fields: Option<usize>, /** What the right button offers now. */ pub menu: Option<menu::Menu>, /** Apps that may not use the network. */ pub blocked: HashSet<String>, /** The own place on the map. None: as Windows says, empty: hidden. */ pub home: Option<String>, /** The clock that was chosen, in seconds, and that of Windows. */ pub zone: Option<i64>, zone_of: i64, pub paused: bool, /** Performance mode: "auto", "on" or "off". */ pub saving: String, /** Installed programs. */ pub known: Vec<Known>, /** Those that were seen on the network or added by hand. */ pub met: Vec<Named>,
     flight: HashSet<String>, /** What was answered at least once. */ answered: HashSet<String>, asked: HashMap<String, f64>, icons: HashMap<String, Option<Image>>, toasts: Vec<Toast>,
 }
 #[derive(serde::Deserialize, Clone, Debug)]
@@ -108,6 +116,8 @@ impl Cx {
     pub fn home(&self) -> &str { self.home.as_deref().unwrap_or(&self.here.1) }
     pub fn set_home(&mut self, to: Option<String>) { self.save("home", &json!(to)); self.home = to; }
     pub fn set_zone(&mut self, to: Option<i64>) { self.save("zone", &json!(to)); self.zone = to; set_zone(to.unwrap_or(self.zone_of)); }
+    /// Whether it saves now: less to see, and less work for the computer.
+    pub fn light(&self) -> bool { match self.saving.as_str() { "on" => true, "off" => false, _ => WEAK.get().copied().unwrap_or(false) } }
     pub fn counted(&self) -> bool { self.shot.as_ref().is_some_and(|s| s.traffic == Traffic::On) }
     pub fn say(&mut self, text: impl Into<String>) { let text = text.into(); self.toasts.retain(|t| t.text != text); self.toasts.push(Toast { text, small: String::new(), path: String::new(), until: self.now + 7.0, kind: Bubble::Say }); }
     pub fn job(&mut self, to: &'static str, what: impl Into<String>, job: Job) { let what = what.into(); self.flight.insert(format!("{to} {what}")); self.jobs.push((Tag { to, what }, job)); }
@@ -138,20 +148,20 @@ impl Cx {
 /// Theme, words on it, size of a point, name, glass, and for which size of the window.
 type Ground = (u32, u32, i32, String, String, (i32, i32));
 #[derive(PartialEq, Clone, Copy)]
-enum Over { No, Look, More, Find, Update }
+enum Over { No, Look, More, Find, Update, Report }
 pub struct Shell { /** What was chosen so far, while it is asked what PcPiper is for. */ asks: Option<Vec<usize>>,
     pub cx: Cx, ui: Ui, page: usize, over: Over, side: usize, at: f32, order: Vec<usize>, pinned: Vec<usize>, mini: Vec<String>, mini_graph: Value, find_at: usize, held_row: Option<usize>,
     events: Vec<Event>, seen: Option<i64>, wall: WallState, started: bool, /** A picture is chosen just now. */ picking: bool, /** What the ground was made of. */ ground: Ground, /** The next one, which is being made. */ making: Option<(Ground, std::sync::mpsc::Receiver<crate::texture::Made>)>, /** The look that is on the screen: another one waits until its ground is ready. */ shown: Look, /** When all of it has to be drawn again, not only the logo. */ whole_at: f64, /** Which grounds are offered: patterns, pictures or colours. */ offers: Option<usize>, /** Which graph gets colours, and which of the two. */ part: usize, own_side: usize, /** What was typed as a colour. */ hexes: HashMap<&'static str, String>, /** Asked once more until then: to reset the look, to delete a picture. */ sure: (i64, f64), /** The window has had another size since then: a picture of one's own is fitted when it rests. */ resized: Option<((i32, i32), f64)>, full: bool,
-    apps: apps::Apps, log: log::Log, system: system::System, map: map::Map, firewall: wall::Wall, vpn: vpn::Vpn, disk: disk::Disk, tools: tools::Tools, speed: crate::speed::Speed, /** Since when the numbers come without the rights. */ lacks: Option<Instant>, sheet: Option<detail::Detail>, why: Option<why::Because>, packets: packs::Packets, ai: pages::Ai, account: pages::Account, general: pages::General, update: pages::Update, /** The page behind the question for administrator rights: page, size, theme, picture. */ behind: Option<((usize, i32, i32, u32), Image)>, /** Goes on without them until the window is closed. */ without: bool, /** Asked for an app that is not open any more. */ late: HashSet<String>, /** What stands at the right end of the top. */ taken: f32, /** How high the looks were, at the width they had. */ looks_tall: f32,
+    apps: apps::Apps, log: log::Log, system: system::System, map: map::Map, firewall: wall::Wall, vpn: vpn::Vpn, disk: disk::Disk, tools: tools::Tools, speed: crate::speed::Speed, /** Since when the numbers come without the rights. */ lacks: Option<Instant>, sheet: Option<detail::Detail>, why: Option<why::Because>, packets: packs::Packets, ai: pages::Ai, account: pages::Account, general: pages::General, update: pages::Update, report: crate::report::Report, /** The page behind the question for administrator rights: page, size, theme, picture. */ behind: Option<((usize, i32, i32, u32), Image)>, /** Goes on without them until the window is closed. */ without: bool, /** Asked for an app that is not open any more. */ late: HashSet<String>, /** What stands at the right end of the top. */ taken: f32, /** How high the looks were, at the width they had. */ looks_tall: f32,
 }
 impl Shell {
     pub fn new(w: &BigWindow, zone: i64) -> Shell {
         set_zone(zone);
-        let cx = Cx { shot: None, past: Past::default(), look: Look::read(&Value::Null), here: Default::default(), now: 0.0, jobs: vec![], wins: vec![], open: None, why: None, go: None, fields: None, menu: None, blocked: HashSet::new(), home: None, zone: None, zone_of: zone, paused: false, known: vec![], met: vec![], flight: HashSet::new(), answered: HashSet::new(), asked: HashMap::new(), icons: HashMap::new(), toasts: vec![] };
+        let cx = Cx { shot: None, past: Past::default(), look: Look::read(&Value::Null), here: Default::default(), now: 0.0, jobs: vec![], wins: vec![], open: None, why: None, go: None, fields: None, menu: None, blocked: HashSet::new(), home: None, zone: None, zone_of: zone, paused: false, saving: "auto".into(), known: vec![], met: vec![], flight: HashSet::new(), answered: HashSet::new(), asked: HashMap::new(), icons: HashMap::new(), toasts: vec![] };
         Shell { cx, ui: Ui::new(w), page: 0, over: Over::No, asks: None, side: 0, at: 0.5, order: order(), pinned: (0..9).filter(|p| there(*p)).collect(), mini: ["speed", "line", "cpu", "ram", "gpu", "vram", "heat", "disks"].map(String::from).into(), mini_graph: json!({ "kind": "bars", "pair": "", "span": 60, "tall": 30 }), find_at: 0, held_row: None,
-            events: vec![], seen: None, wall: WallState::default(), started: false, ground: Default::default(), making: None, shown: Look::read(&Value::Null), whole_at: 0.0, offers: None, part: 0, own_side: 0, hexes: HashMap::new(), sure: (0, 0.0), resized: None, picking: false, full: false, apps: Default::default(), log: Default::default(), system: Default::default(), map: Default::default(), firewall: Default::default(), vpn: Default::default(), disk: crate::disk::Disk::new(), tools: Default::default(), speed: Default::default(), lacks: None, sheet: None, why: None, packets: Default::default(), ai: Default::default(), account: Default::default(), general: Default::default(), update: Default::default(), behind: None, without: false, late: HashSet::new(), taken: 288.0, looks_tall: 0.0 }
+            events: vec![], seen: None, wall: WallState::default(), started: false, ground: Default::default(), making: None, shown: Look::read(&Value::Null), whole_at: 0.0, offers: None, part: 0, own_side: 0, hexes: HashMap::new(), sure: (0, 0.0), resized: None, picking: false, full: false, apps: Default::default(), log: Default::default(), system: Default::default(), map: Default::default(), firewall: Default::default(), vpn: Default::default(), disk: crate::disk::Disk::new(), tools: Default::default(), speed: Default::default(), lacks: None, sheet: None, why: None, packets: Default::default(), ai: Default::default(), account: Default::default(), general: Default::default(), update: Default::default(), report: Default::default(), behind: None, without: false, late: HashSet::new(), taken: 288.0, looks_tall: 0.0 }
     }
-    pub fn start(&mut self) { for k in ["look", "nav5", "bar", "mini", "minigraph", "seen", "kinds", "background", "startup", "mapView", "mapPaint", "home", "zone", "speedAt", "wanted", "asks"] { self.cx.ask("shell", k, Request::Setting { key: k.into() }); } self.cx.job("shell", "here", Job::Here); self.cx.job("shell", "known", Job::Disk(json!("Programs"))); }
+    pub fn start(&mut self) { for k in ["look", "nav5", "bar", "mini", "minigraph", "seen", "kinds", "background", "startup", "mapView", "mapPaint", "home", "zone", "speedAt", "reports", "saving", "keepDays", "wanted", "asks"] { self.cx.ask("shell", k, Request::Setting { key: k.into() }); } self.cx.job("shell", "here", Job::Here); self.cx.job("shell", "known", Job::Disk(json!("Programs"))); }
     pub fn page(&self) -> usize { self.page }
     /// Something was still on its way when it was drawn last. For tests.
     pub fn loads(&self) -> bool { self.ui.loading.1 == self.cx.now }
@@ -203,7 +213,7 @@ impl Shell {
         match tag.to {
             "icon" => { if let Answer::Icon(Some(b)) = a { cx.icons.insert(tag.what, Some(Image::from_rgba8(b))); } }
             "apps" => self.apps.got(what, a), "log" => self.log.got(what, a), "system" => self.system.got(cx, what, a), "map" => self.map.got(what, a), "wall" => self.firewall.got(cx, what, a),
-            "tools" => self.tools.got(cx, what, a), "speed" => self.speed.got(cx, a), "packs" => self.packets.got(cx, what, a), "ai" => self.ai.got(cx, a), "account" => self.account.got(cx, a), "general" => self.general.got(a), "update" => self.update.got(cx, what, a), "vpn" => self.vpn.got(cx, &mut self.ui, what, a), "disk" => self.disk.got(cx, &mut self.ui, what, a), "sheet" => if let Some(s) = &mut self.sheet { s.got(cx, what, a) }, "why" => if let Some(s) = &mut self.why { s.got(what, a) },
+            "tools" => self.tools.got(cx, what, a), "speed" => self.speed.got(cx, a), "packs" => self.packets.got(cx, what, a), "ai" => self.ai.got(cx, a), "account" => self.account.got(cx, a), "general" => self.general.got(a), "update" => self.update.got(cx, what, a), "report" => self.report.got(cx, what, a), "vpn" => self.vpn.got(cx, &mut self.ui, what, a), "disk" => self.disk.got(cx, &mut self.ui, what, a), "sheet" => if let Some(s) = &mut self.sheet { s.got(cx, what, a) }, "why" => if let Some(s) = &mut self.why { s.got(what, a) },
             "shell" => match (what, a) {
                 // A new picture is used at once, as much of it as of the one before.
                 ("ground", Answer::Json(v)) => { self.picking = false; cx.stale("shell", "grounds"); if let Some(n) = v["n"].as_i64() { let g = cx.look.ground(); let much = if g.starts_with(crate::texture::OWN) { g.split(' ').nth(2) } else { None }.unwrap_or("half").to_string(); cx.look.set_ground(format!("{}{n} {much}", crate::texture::OWN)); let l = cx.look.json(); cx.save("look", &l); } }
@@ -242,6 +252,7 @@ impl Shell {
             "background" => self.general.stays[0] = v != json!(false), "startup" => self.general.stays[1] = v != json!(false),
             "home" => self.cx.home = v.as_str().map(String::from),
             "zone" => { self.cx.zone = v.as_i64(); if let Some(z) = self.cx.zone { set_zone(z); } }
+            "reports" => self.report.auto = v == true, "keepDays" => self.general.keeps = v.as_i64().unwrap_or(0), "saving" => self.cx.saving = v.as_str().unwrap_or("auto").into(),
             "speedAt" => self.speed.setting(&v),
             "seen" => self.seen = Some(v.as_i64().unwrap_or(-1)),
             "mapView" | "mapPaint" => self.map.setting(key, v.as_str().unwrap_or("")),
@@ -266,16 +277,19 @@ impl Shell {
     // ---------- drawing
     /// For which size of the window the ground is made. Only a picture of one's own cares.
     fn fitted(&mut self, w: &BigWindow) -> (i32, i32) {
-        use slint::ComponentHandle; if !self.cx.look.ground().starts_with(crate::texture::OWN) { return (0, 0); } let s = w.window().size(); let now = (s.width as i32, s.height as i32); let was = self.ground.5; if was == now || was == (0, 0) { self.resized = None; return now; }
+        use slint::ComponentHandle; if self.cx.light() || !self.cx.look.ground().starts_with(crate::texture::OWN) { return (0, 0); } let s = w.window().size(); let now = (s.width as i32, s.height as i32); let was = self.ground.5; if was == now || was == (0, 0) { self.resized = None; return now; }
         let since = match self.resized { Some((size, at)) if size == now => at, _ => { self.resized = Some((now, self.cx.now)); self.cx.now } }; if self.cx.now - since > 0.2 { self.resized = None; now } else { self.ui.again(0.1); was }
     }
     /// Whether the window is the one in use.
     pub fn front(&mut self, on: bool) { self.ui.front = on; }
     /// The look that is on the screen now.
     pub fn shown(&self) -> &Look { &self.shown }
+    fn worn(&self) -> Look { if self.cx.light() { self.cx.look.light() } else { self.cx.look.clone() } }
+    /// The shortest time between two pictures, when nobody touches anything.
+    pub fn rest(&self) -> f64 { if self.cx.light() { 0.1 } else { 0.004 } }
     /// The ground of the window belongs to its colours. Making it takes a moment, so it is made aside, and until then everything stays as it was.
     fn dress(&mut self, w: &BigWindow) {
-        use slint::ComponentHandle; let l = &self.cx.look; let tones = Tones::of(l.theme(), &l.pair, &l.fx()); let k = w.window().scale_factor(); let known = self.cx.answered.contains("shell look");
+        use slint::ComponentHandle; let l = &self.worn(); let tones = Tones::of(l.theme(), &l.pair, &l.fx()); let k = w.window().scale_factor(); let known = self.cx.answered.contains("shell look");
         // What was chosen is not known in the first moment, so there is only the plain colour.
         let name = if known { l.ground().to_string() } else { crate::texture::PLAIN.into() }; let glass = l.glass.clone(); let want: Ground = (tones.page, tones.ink, (k * 100.0) as i32, name, glass, self.fitted(w));
         if want != self.ground {
@@ -286,7 +300,7 @@ impl Shell {
                 match self.making.as_ref().map(|m| m.1.try_recv()) { Some(Ok(m)) => { self.making = None; self.lay(w, want, m); } Some(Err(std::sync::mpsc::TryRecvError::Empty)) => { self.ui.again(0.012); return; } _ => self.making = None }
             }
         }
-        let l = &self.cx.look; self.shown = l.clone(); self.ui.t = tones; self.ui.own = std::array::from_fn(|i| if l.pair_of(i) == l.pair { look::Colours::default() } else { look::colours(l.theme(), l.pair_of(i), &l.fx()).1 });
+        let l = &self.worn(); self.shown = l.clone(); self.ui.t = tones; self.ui.own = std::array::from_fn(|i| if l.pair_of(i) == l.pair { look::Colours::default() } else { look::colours(l.theme(), l.pair_of(i), &l.fx()).1 });
         (self.ui.graph, self.ui.small, self.ui.moves) = (l.graph, l.small, l.moves);
     }
     fn lay(&mut self, w: &BigWindow, want: Ground, m: crate::texture::Made) {
@@ -306,11 +320,11 @@ impl Shell {
         }
         if std::mem::take(&mut self.ui.rekind) { let v: serde_json::Map<String, Value> = self.ui.kinds.iter().map(|(k, v)| (k.clone(), json!(kind_name(*v)))).collect(); self.cx.save("kinds", &Value::Object(v)); }
         w.set_page(self.page as i32); let next = self.ui.soon.min(making).clamp(0.008, 1.0); self.whole_at = clock + next;
-        Duration::from_secs_f64(self.ui.roam_on(clock).map_or(next, |r| r.min(next)).max(0.004))
+        Duration::from_secs_f64(self.ui.roam_on(clock).map_or(next, |r| r.min(next)).max(self.rest()))
     }
     /// When the first sheet opens, the window still shows the page without it: that picture is what shines through. True: there is a new one.
     fn see_through(&mut self, w: &BigWindow) -> bool {
-        use slint::ComponentHandle; if self.ui.sheets == 0 { self.ui.back = None; return false; } let key = self.ui.back_key(); let had = self.ui.back.as_ref().map(|b| b.key); if had == Some(key) { return false; }
+        use slint::ComponentHandle; if self.ui.sheets == 0 || self.cx.light() { self.ui.back = None; return false; } let key = self.ui.back_key(); let had = self.ui.back.as_ref().map(|b| b.key); if had == Some(key) { return false; }
         // Another size or theme: the page is drawn once without what lies over it. Sheets that belong to a page wait until they are opened again.
         let hidden = had.is_some().then(|| (std::mem::replace(&mut self.over, Over::No), self.sheet.take(), self.why.take())); if let Some((over, sheet, why)) = &hidden { if *over == Over::No && sheet.is_none() && why.is_none() || self.ui.busy() { let (o, s, y) = hidden.unwrap(); (self.over, self.sheet, self.why) = (o, s, y); return false; } self.ui.begin(w, self.cx.now); let areas = self.draw(w); self.ui.end(w, areas); }
         let b = w.window().take_snapshot().ok().map(|b| crate::texture::Back::of(&b, self.ui.scale, key)); if let Some((o, s, y)) = hidden { (self.over, self.sheet, self.why) = (o, s, y); } self.ui.back = b; self.ui.back.is_some()
@@ -350,7 +364,7 @@ impl Shell {
         }
         if finds { self.ui.veil(); }
         if self.over != Over::No { self.ui.still_fields(0); if self.ui.cover(id("out", 0), whole).click || self.ui.esc { self.over = Over::No; } }
-        match self.over { Over::Look => self.look_panel(), Over::More => self.more_panel(nav), Over::Find => self.finder(), Over::Update => self.update_panel(), Over::No => {} }
+        match self.over { Over::Look => self.look_panel(), Over::More => self.more_panel(nav), Over::Find => self.finder(), Over::Update => self.update_panel(), Over::Report => self.report_panel(nav), Over::No => {} }
         if self.cx.menu.is_some() { if let Some(a) = menu::draw(&mut self.ui, &mut self.cx) { self.does(a); } }
         let mut areas = if floats || shut || self.page != TRAFFIC || self.over != Over::No { vec![whole] } else { vec![r(0.0, 0.0, ww, if self.side == 0 { 74.0 } else { 48.0 }), nav] };
         if self.asks.is_some() && !floats && !shut && !page_asks && !self.lacks.is_some() { let c = self.question(nav); areas.push(c); }
@@ -415,9 +429,9 @@ impl Shell {
         let ui = &mut self.ui; let up = self.side > 1;
         let fresh = self.seen.map_or(0, |s| self.events.iter().filter(|e| e.id > s).count());
         let word = |p: usize| wide(ALL[p].1, 14.0, if p == self.page { B } else { W });
-        let full: f32 = bar.iter().map(|p| 46.0 + word(*p)).sum::<f32>() + 80.0; let limits = if self.side == 0 { (138.0, ww - self.taken) } else { (12.0, ww - 12.0) }; let tight = full > limits.1 - limits.0;
-        let width = |p: usize| if up || tight && p != self.page { 37.0 } else { (46.0 + word(p)).ceil() };
-        let long: f32 = if up { bar.len() as f32 * 39.0 + 72.0 } else { bar.iter().map(|p| width(*p) + 2.0).sum::<f32>() + 70.0 };
+        let full: f32 = bar.iter().map(|p| 41.5 + word(*p)).sum::<f32>() + 119.0; let limits = if self.side == 0 { (138.0, ww - self.taken) } else { (12.0, ww - 12.0) }; let tight = full > limits.1 - limits.0;
+        let width = |p: usize| if up || tight && p != self.page { 37.0 } else { (41.5 + word(p)).ceil() };
+        let long: f32 = if up { bar.len() as f32 * 39.0 + 111.0 } else { bar.iter().map(|p| width(*p) + 2.0).sum::<f32>() + 109.0 };
         let at = match self.side {
             0 => { let free = limits.1 - limits.0 - long; r(if free < 0.0 { limits.0 } else { (self.at * ww - long / 2.0).clamp(limits.0, limits.0 + free) }, 12.0, long, 47.0) }
             1 => r((self.at * ww - long / 2.0).clamp(12.0, (ww - long - 12.0).max(12.0)), wh - 59.0, long, 47.0),
@@ -431,13 +445,24 @@ impl Shell {
         for i in bar.iter().copied() {
             let on = i == self.page; let c = if up { let c = p.cut_top(37.0); p.cut_top(2.0); c } else { let c = p.cut_left(width(i)); p.cut_left(2.0); c };
             let hit = ui.spot_on(id("tab", i), c, ALL[i].1, 8.0, if on { t.lit() } else { 0 }, t.chosen, on); let ink = if on || hit.over { t.ink } else { t.soft }; let words = c.w > 40.0;
-            ui.sign(ALL[i].0, c.x + if words { 13.0 } else { 10.0 }, (c.mid() - 8.0).round(), 16.0, if on { t.rx } else { ink }); if words { ui.text(r(c.x + 37.0, c.y, c.w - 38.0, c.h), ALL[i].1, 14.0, ink, if on { B } else { W }, AL); } else if hit.over { tip = Some(ALL[i].1); }
+            ui.sign(ALL[i].0, c.x + if words { 11.0 } else { 10.0 }, (c.mid() - 8.0).round(), 16.0, if on { t.rx } else { ink }); if words { ui.text(r(c.x + 33.0, c.y, c.w - 34.0, c.h), ALL[i].1, 14.0, ink, if on { B } else { W }, AL); } else if hit.over { tip = Some(ALL[i].1); }
             if i == LOG && fresh > 0 && !on { let s = if fresh > 99 { "99+".into() } else { fresh.to_string() }; let w = wide(&s, 10.0, N) + 9.0; let b = r(c.right() - w + 2.0, c.y - 3.0, w, 15.0); ui.rect(b, t.fresh, 0, 7.5); ui.text(b, &s, 10.0, t.page, N, AC); }
             if hit.click { go = Some(i); }
         }
+        self.report.every(&mut self.cx);
+        let c = if up { let c = p.cut_top(37.0); p.cut_top(2.0); c } else { let c = p.cut_left(37.0); p.cut_left(2.0); c }; let hit = ui.spot(id("tab report", 0), c, "Report a problem", 8.0, if self.over == Over::Report { t.chosen } else { 0 }, t.chosen); ui.sign("report", c.x + (c.w - 16.0) / 2.0, (c.mid() - 8.0).round(), 16.0, if hit.over { t.ink } else { t.soft });
+        // Calm: there is something to send, and nobody has to.
+        if self.report.new > 0 { ui.dot(c.right() - 8.0, c.y + 8.0, 7.0, t.good); } if hit.over { tip = Some("Report a problem"); }
+        if hit.click { self.over = if self.over == Over::Report { Over::No } else { self.report.open(); Over::Report }; }
         let c = if up { p.cut_top(37.0) } else { p.cut_left(37.0) }; let hit = ui.spot(id("tab more", 0), c, "More", 8.0, if self.over == Over::More { t.chosen } else { 0 }, t.chosen); ui.sign("more", c.x + (c.w - 16.0) / 2.0, (c.mid() - 8.0).round(), 16.0, if hit.over { t.ink } else { t.soft });
         if hit.over && self.over == Over::No { tip = Some("Order, search and more"); } if let Some(s) = tip { ui.tip(&[(s.into(), 0, false)]); }
         if hit.click { self.over = if self.over == Over::More { Over::No } else { Over::More }; } if let Some(i) = go { self.turn(i); } at
+    }
+    /// Beside the button in the bar.
+    fn report_panel(&mut self, nav: R) {
+        let ui = &mut self.ui; let key = id("report high", 0); let (ww, wh) = ui.size; let h = ui.tall(key, 430.0).min(wh - 16.0); let w = 420.0;
+        let (x, y) = match self.side { 0 => (nav.right() - w, nav.low() + 8.0), 1 => (nav.right() - w, nav.y - h - 8.0), 2 => (nav.right() + 8.0, nav.low() - h), _ => (nav.x - w - 8.0, nav.low() - h) }; let at = r(x.clamp(8.0, ww - w - 8.0), y.clamp(8.0, (wh - h - 8.0).max(8.0)), w, h);
+        ui.layer(at); ui.sheet(at); ui.cover(id("report", 0), at); let (h, end) = self.report.sheet(ui, &mut self.cx, at); ui.set_tall(key, h.ceil()); ui.close(); if end { self.over = Over::No; }
     }
     fn more_panel(&mut self, nav: R) {
         let (ui, cx) = (&mut self.ui, &mut self.cx); let t = ui.t; let (ww, wh) = ui.size; let n = self.order.len() as f32; let each = ((wh - nav.low().min(80.0) - 128.0) / n).min(38.0).floor(); let h = n * each + 112.0;
@@ -454,7 +479,7 @@ impl Shell {
             let b = r(c.right() - 40.0, c.mid() - 15.0, 34.0, 30.0); if ui.spot_on(id("pin", i), b, "Keep it in the bar", 7.0, if is { t.lit() } else { 0 }, t.chosen, is).click { if is { if self.pinned.len() > 1 { self.pinned.retain(|p| *p != i); } } else { self.pinned.push(i); } keep = true; } ui.sign("pin", b.x + 9.0, b.y + 7.0, 16.0, if is { t.ink } else { t.faint });
         }
         let c = p.cut_top(46.0); ui.line(c.x + 8.0, c.y + 3.0, c.w - 16.0); let b = r(c.x, c.y + 8.0, c.w, 38.0); let find = ui.spot(id("search", 0), b, "Search everything", 8.0, 0, t.raise).click; ui.sign("find", b.x + 12.0, b.mid() - 8.0, 16.0, t.soft); ui.word(r(b.x + 42.0, b.y, 200.0, b.h), "Search everything", 14.0, t.ink); ui.num(r(b.right() - 80.0, b.y, 68.0, b.h), "Ctrl K", 12.0, t.soft);
-        let c = p.cut_top(42.0); ui.word(r(c.x + 12.0, c.y + 4.0, c.w - 20.0, 18.0), "PcPiper collects nothing about you.", 12.0, t.faint); ui.word(r(c.x + 12.0, c.y + 21.0, c.w - 20.0, 18.0), "What it writes down stays in its own folder.", 12.0, t.faint);
+        let c = p.cut_top(42.0); ui.word(r(c.x + 12.0, c.y + 4.0, c.w - 20.0, 18.0), "Your history never leaves this computer.", 12.0, t.faint); ui.word(r(c.x + 12.0, c.y + 21.0, c.w - 20.0, 18.0), "It lies in a folder of its own.", 12.0, t.faint);
         ui.close(); if keep { let l = |v: &[usize]| v.iter().map(|p| ALL[*p].0).collect::<Vec<_>>(); cx.save("bar", &json!({ "order": l(&self.order), "pinned": l(&self.pinned) })); }
         if let Some(i) = go { self.turn(i); } if find { self.key("k", true, false); }
     }
@@ -481,8 +506,8 @@ impl Shell {
         for (card, col) in [("general", [0, 0, 0]), ("look", [0, 1, 2]), ("place", [0, 0, 0]), ("account", [0, 0, 0]), ("update", [0, 1, 1]), ("ai", [0, 0, 1]), ("asks", [0, 0, 1])] {
             let c = col[n - 1]; let (x, y) = (p.x + c as f32 * (w + gap), low[c]);
             let h = if card == "look" { let h = self.looks_high() + 8.0; self.ui.panel(r(x, y, w, h)); self.looks(r(x + 4.0, y + 4.0, w - 8.0, h - 8.0), false); h } else {
-                let (ui, cx) = (&mut self.ui, &mut self.cx); let (general, account, ai, update, over) = (&mut self.general, &mut self.account, &mut self.ai, &mut self.update, &mut self.over);
-                pages::card(ui, card, x, y, w, |ui, p| match card { "general" => general.draw(ui, cx, p), "place" => general.place(ui, cx, p), "account" => account.draw(ui, cx, p), "ai" => ai.draw(ui, cx, p), "update" => if update.card(ui, cx, p) { *over = Over::Update; if update.phase().is_empty() { update.go(cx); } }, _ => general.asks(ui, p) })
+                let (ui, cx) = (&mut self.ui, &mut self.cx); let (general, account, ai, update, over) = (&mut self.general, &mut self.account, &mut self.ai, &mut self.update, &mut self.over); let report = &mut self.report;
+                pages::card(ui, card, x, y, w, |ui, p| match card { "general" => general.draw(ui, cx, p, report), "place" => general.place(ui, cx, p), "account" => account.draw(ui, cx, p), "ai" => ai.draw(ui, cx, p), "update" => if update.card(ui, cx, p) { *over = Over::Update; if update.phase().is_empty() { update.go(cx); } }, _ => general.asks(ui, p) })
             };
             low[c] += h + gap;
         }
@@ -517,7 +542,7 @@ impl Shell {
             }
             {
                 use crate::texture::{self, GLASS, GROUNDS, OWN, PLAIN, SHOWS}; let ground = look.ground().to_string(); let now = if ground.starts_with(OWN) { 1 } else if ground.starts_with(PLAIN) { 2 } else { 0 }; let shows = self.offers.unwrap_or(now);
-                let mut c = p.cut_top(44.0); ui.text(r(c.x, c.y, c.w, 36.0), "Background", 14.0, t.ink, B, AL); if let Some(i) = ui.pick_r("grounds", &mut r(c.x, c.y, c.w, 36.0), &["Pattern", "Picture", "Plain"], shows) { self.offers = Some(i); } c.cut_top(0.0);
+                let mut c = p.cut_top(44.0); ui.text(r(c.x, c.y, c.w, 36.0), "Background", 14.0, t.ink, B, AL); if let Some(i) = ui.pick_r("grounds", &mut r(c.x, c.y, c.w, 36.0), &["Pattern", "Picture", "Plain"], shows) { self.offers = Some(i); } if cx.light() { ui.word(r(c.x + 92.0, c.y, 80.0, 36.0), "resting", 12.5, t.soft); if r(c.x, c.y, 170.0, 36.0).has(ui.mouse) { ui.tip(&[("Performance mode shows a plain one. It is in the settings.".into(), 0, false)]); } } c.cut_top(0.0);
                 match shows {
                     0 => { let c = p.cut_top(GROUNDS.len().div_ceil(4) as f32 * 60.0 + 4.0); for (i, (g, name)) in GROUNDS.iter().enumerate() {
                         let b = r(c.x, c.y + (i / 4) as f32 * 60.0, c.w, 56.0).col(i % 4, 4, 8.0); let on = ground == *g; if ui.spot_on(id("ground", i), b, name, 9.0, if on { t.lit() } else { 0 }, t.raise, on).click { look.set_ground((*g).into()); }

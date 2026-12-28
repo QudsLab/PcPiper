@@ -1,6 +1,7 @@
 //! The drawings of `icons`, by name.
 pub fn sign(name: &str) -> &'static [u8] {
     match name {
+        "report" => include_bytes!("../icons/report.svg"),
         "packets" => include_bytes!("../icons/packets.svg"),
         "update" => include_bytes!("../icons/update.svg"),
         "account" => include_bytes!("../icons/account.svg"),

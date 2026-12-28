@@ -15,6 +15,7 @@ pub mod menu;
 pub mod packs;
 mod apart;
 pub mod pages;
+pub mod report;
 pub mod scene;
 pub mod shell;
 pub mod signs;

@@ -3,7 +3,7 @@ use crate::{chart::{self, Kind}, graph::{self, Point, View}, lands::country, loo
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use std::{collections::{HashMap, HashSet}, rc::Rc, time::Duration};
 
-pub const RANGES: [f64; 5] = [300.0, 10800.0, 86400.0, 604800.0, 2592000.0];
+pub const RANGES: [f64; 6] = [300.0, 10800.0, 86400.0, 604800.0, 2592000.0, 31536000.0];
 /// The live graph runs this far behind the clock, so its right end is always known before it is drawn.
 const LAG: f64 = 1.9;
 const WAVE: (f32, f32) = (84.0, 24.0);
@@ -114,7 +114,7 @@ impl Traffic {
     fn strip(&mut self, w: &BigWindow) { let (p, a, b, step) = &self.all; w.set_strip(graph::strip(p, *step, &View { a: *a, b: *b, w: w.get_strip_width(), h: w.get_strip_height(), scale: w.window().scale_factor() }, self.colours)); }
     fn stand(&mut self, w: &BigWindow) { w.set_stopped(self.chosen.map(|(a, b)| format!("{} – {}", moment(a, self.range, self.zone), moment(b, self.range, self.zone))).unwrap_or_default().into()); self.dirty = true; }
     pub fn resume(&mut self, w: &BigWindow) { self.chosen = None; self.stand(w); }
-    pub fn choose_range(&mut self, w: &BigWindow, i: usize) { self.range = RANGES[i.min(4)]; w.set_range(i as i32); self.points.clear(); self.live = i == 0; self.chosen = None; self.put(w, (0.0, 1.0)); self.stand(w); }
+    pub fn choose_range(&mut self, w: &BigWindow, i: usize) { self.range = RANGES[i.min(5)]; w.set_range(i as i32); self.points.clear(); self.live = i == 0; self.chosen = None; self.put(w, (0.0, 1.0)); self.stand(w); }
     /// The part of the time that is looked at.
     fn put(&mut self, w: &BigWindow, (a, b): (f64, f64)) {
         let wide = (b - a).clamp(0.02, 1.0);

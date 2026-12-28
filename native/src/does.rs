@@ -21,7 +21,11 @@ pub fn it(w: slint::Weak<BigWindow>, tag: Tag, job: Job) {
         let mut l = m.lock().unwrap_or_else(|e| e.into_inner()); if matches!(job, Job::Icon(_)) { l.push_back((w, tag, job)); } else { let i = l.iter().position(|t| matches!(t.2, Job::Icon(_))).unwrap_or(l.len()); l.insert(i, (w, tag, job)); }
     } c.notify_one();
 }
-fn one((w, tag, job): Todo) { let a = answer(job); let me = w.clone(); let _ = w.upgrade_in_event_loop(move |_| big::answer(&me, tag, a)); }
+/// A mistake in one answer is written down, and the page hears of it instead of waiting for ever.
+fn one((w, tag, job): Todo) {
+    let from = std::time::Instant::now(); let a = report::safely(|| answer(job)).unwrap_or_else(|| Answer::Bad("Something went wrong inside of PcPiper. The report button in the bar sends it to its developer.".into()));
+    if let Answer::Bad(e) | Answer::Reply(Reply::Error(e)) = &a { report::note("failed", &format!("{}: {e}", tag.to)); } if from.elapsed() > Duration::from_secs(5) && tag.to == "shell" { report::note("slow", &format!("shell {} took {} s", tag.what, from.elapsed().as_secs())); }
+    let me = w.clone(); let _ = w.upgrade_in_event_loop(move |_| big::answer(&me, tag, a)); }
 fn answer(job: Job) -> Answer {
     #[cfg(debug_assertions)]
     if demo::wanted() { if !matches!(job, Job::Ask(Request::Setting { .. })) { demo::slow(); } if let Some(a) = demo::does(&job) { return a; } }

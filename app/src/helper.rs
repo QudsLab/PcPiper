@@ -28,7 +28,7 @@ pub fn run() -> Option<i32> {
         "run" => service_dispatcher::start(NAME, ffi_service_main).map_err(Into::into), // Windows starts it this way
         _ => { println!("{HELP}"); Ok(()) }
     };
-    Some(match r { Ok(()) => 0, Err(e) => { eprintln!("{e}"); 1 } })
+    Some(match r { Ok(()) => 0, Err(e) => { whoisthere_core::note(&format!("{e}")); 1 } })
 }
 
 /// Program Files\WhoIsThere.
@@ -114,7 +114,7 @@ pub fn background(dir: &Path, close: &str, window: impl Fn() -> bool) -> Res<()>
     let on = |k: &str| !matches!(e.answer(whoisthere_core::model::Request::Setting { key: k.into() }), whoisthere_core::model::Reply::Setting(Some(s)) if s == "false");
     let mut seen = window(); let mut gone = 0;
     if seen || on("background") && on("startup") {
-        let s = e.clone(); std::thread::spawn(move || if let Err(e) = ipc::serve(ipc::PIPE, s) { eprintln!("{e}"); std::process::exit(1); });
+        let s = e.clone(); std::thread::spawn(move || if let Err(e) = ipc::serve(ipc::PIPE, s) { whoisthere_core::note(&format!("{e}")); std::process::exit(1); });
         let end = unsafe { CreateEventW(std::ptr::null(), 0, 0, wide(close).as_ptr()) };
         while unsafe { WaitForSingleObject(end, 1000) } == WAIT_TIMEOUT {
             let now = window(); if seen && !now { e.alone(); } seen = now;
@@ -135,7 +135,7 @@ fn collect() -> Res<()> {
     if window.is_null() { return Err("This process does not run.".into()); }
     let e = Arc::new(Engine::start(&dir)?);
     let s = e.clone();
-    std::thread::spawn(move || if let Err(e) = ipc::serve(ipc::PIPE, s) { eprintln!("{e}"); std::process::exit(1); });
+    std::thread::spawn(move || if let Err(e) = ipc::serve(ipc::PIPE, s) { whoisthere_core::note(&format!("{e}")); std::process::exit(1); });
     unsafe { WaitForSingleObject(window, INFINITE); CloseHandle(window); }
     e.stop();
     Ok(())

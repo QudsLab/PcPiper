@@ -34,6 +34,10 @@ pub mod win;
 
 pub type Res<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+/// Whoever wants to hear of mistakes that stop nobody.
+pub static TELL: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+pub fn note(what: &str) { eprintln!("{what}"); if let Some(f) = TELL.get() { f(what); } }
+
 /// Smaller, for the way to the window and for the disk. The quick kind: it takes less time than it saves.
 pub(crate) fn pack(b: &[u8]) -> Vec<u8> { use std::io::Write; let mut o = flate2::write::DeflateEncoder::new(Vec::with_capacity(b.len() / 6), flate2::Compression::fast()); let _ = o.write_all(b); o.finish().unwrap_or_default() }
 /// None: it is damaged, or larger than anything of ours.

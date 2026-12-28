@@ -34,7 +34,7 @@ pub fn clean(text: &str) -> Result<(String, String), String> {
 /// Adds which apps go through the tunnel (`only`) or stay out of it. The part [Peer] is where WireSock looks for it.
 pub fn with_apps(profile: &str, only: bool, apps: &[String]) -> Result<String, String> {
     if apps.is_empty() { return if only { Err("Choose at least one app first.".into()) } else { Ok(profile.into()) }; }
-    if let Some(a) = apps.iter().find(|a| a.contains([',', '\n', '\r', '#'])) { return Err(format!("{a} has a character that WireSock can not read.")); }
+    if let Some(a) = apps.iter().find(|a| a.contains([',', '\n', '\r', '#'])) { return Err(format!("“{a}” has a character that WireSock can not read.")); }
     Ok(profile.replace("[Peer]\n", &format!("[Peer]\n{} = {}\n", if only { "AllowedApps" } else { "DisallowedApps" }, apps.join(", "))))
 }
 

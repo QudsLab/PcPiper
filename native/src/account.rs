@@ -4,7 +4,7 @@ use crate::*;
 use std::time::Instant;
 use whoisthere_core::{free, win::{fetch, locked_for_me}};
 
-fn site() -> String { #[cfg(debug_assertions)] if let Ok(s) = std::env::var("PCPIPER_SITE") { return s; } "https://pcpiper.qudslab.com".into() }
+pub fn site() -> String { #[cfg(debug_assertions)] if let Ok(s) = std::env::var("PCPIPER_SITE") { return s; } "https://pcpiper.qudslab.com".into() }
 #[derive(Default)]
 struct State { read: bool, key: String, name: String, /** What is typed on the website, and where. */ code: String, url: String, waits: bool, turn: u64, error: String, /** Key, name and person of a sign-in that the website began. It counts once the person at this computer says yes. */ offer: Option<(String, String, String)>, /** A link is being checked. */ checks: bool }
 static STATE: Mutex<Option<State>> = Mutex::new(None);

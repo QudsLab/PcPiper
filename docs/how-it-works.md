@@ -135,7 +135,7 @@ PcPiper runs with your own rights. macOS counts the traffic of each app itself, 
 
 ## What is kept
 
-One SQLite file, `whoisthere.db`, in `%LocalAppData%\PcPiper` (Linux `~/.local/share/PcPiper`, macOS `~/Library/Application Support/PcPiper`): two samples a second of the whole computer for 2 days, every minute for 2 days, every ten minutes for 90 days, contacted servers for 90 days. VPN profiles and proxy passwords in it are encrypted for this computer. The last scan of each drive is a file of its own in `%LocalAppData%\PcPiper\disk` (about 16 MB for 3.5 million files). Removing PcPiper in Windows asks whether the history goes too. A picture of your own behind the window is kept as a smaller copy, `ground.jpg`. The program sends nothing about you anywhere.
+One SQLite file, `whoisthere.db`, in `%LocalAppData%\PcPiper` (Linux `~/.local/share/PcPiper`, macOS `~/Library/Application Support/PcPiper`): two samples a second of the whole computer for 2 days, every minute for 2 days, every ten minutes and the contacted servers by the hour for as long as you want: 30 days, 90 days, a year, or always, which is how it begins. A year of a busy computer takes about 260 MB. VPN profiles and proxy passwords in it are encrypted for this computer. The last scan of each drive is a file of its own in `%LocalAppData%\PcPiper\disk` (about 16 MB for 3.5 million files). Removing PcPiper in Windows asks whether the history goes too. A picture of your own behind the window is kept as a smaller copy, `ground.jpg`. The history is never sent anywhere; what can be is under [Reports](#reports).
 
 ## How the numbers are made
 
@@ -153,3 +153,21 @@ One SQLite file, `whoisthere.db`, in `%LocalAppData%\PcPiper` (Linux `~/.local/s
 | Server names | The name Windows looked up. Browsers with their own secure DNS do not ask Windows, so for them the address is shown |
 
 Apps that are idle and use less than 50 MB are not written to the history.
+
+## Reports
+
+PcPiper writes its own mistakes into `problems.log`, beside the history: what broke, in which file and line of the program, and what a person was told when something did not work. The file never grows over 200 KB, and one older one is kept. Before a line is written, these are taken out: the name of the person and of the computer, folders, addresses of any kind, names of servers, e-mail addresses, keys, and everything in quotes, because that is where names of apps and networks stand. So they are not in the file either.
+
+Three things can go to `https://pcpiper.qudslab.com`:
+
+| What | When | With what |
+| --- | --- | --- |
+| A report of your own, `/api/error` | You press the button in the bar and then "Yes, send it" | What you chose and wrote, the version, the system, the kind of processor and how many threads, how much memory, the graphics cards by model, the theme, and the end of `problems.log`, at most 48 KB. "See what is sent" shows all of it |
+| Mistakes of PcPiper, `/api/error` | Only while "Send mistakes to the developers" is on, and only when there is a new one, at most three times a day | The same without your words |
+| That it runs, `/api/alive` | Only while the same switch is on, once a day | Version, system, kind of processor, and how many mistakes there were since yesterday |
+
+There is no number or name in them that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. The installer for Windows asks with the switch on, and it can be taken off there. The packages for Linux and macOS, an installation without a window (`--silent`) and one that was updated from inside leave it off until somebody turns it on. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
+
+## Performance mode
+
+By itself it is on where the computer has less than 9 GB of memory or no more than 4 threads; the settings can turn it on or off anywhere. The background is plain, the glass does not blur what lies behind it, nothing moves on its own, and at rest there are at most ten pictures a second. Measured on the Traffic page of an open window: 3.5 % of one core instead of 11 to 15 %, and 3 to 5 MB less memory. What is counted and kept is the same.

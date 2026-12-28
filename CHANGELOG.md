@@ -2,6 +2,11 @@
 
 ## 0.0.2, not released yet
 
+- A button in the bar tells the developers what went wrong. It shows all that is sent, and names, folders and addresses are taken out before. If you allow it, PcPiper also sends its own mistakes by itself, and once a day that it runs. The installer asks, and the settings have a switch.
+- A mistake in one part no longer takes the others along: the page says so, and the counting begins again by itself.
+- The history stays as long as you want: 30 days, 90 days, a year, or always. It is no longer deleted after 90 days. Graphs and lists can show a whole year.
+- Performance mode for small computers: a plain background, nothing that moves on its own, and about a quarter of the work for the processor. It turns itself on where it is needed.
+- After the installation PcPiper counts in the background at once, and asks whether you want to open it now or later.
 - PcPiper runs on Linux and macOS, on Intel, AMD and ARM: traffic of each app, map, log, processes, graphics, disks, speed test and history. The firewall, the VPN and the settings of screens are still for Windows only, and packets for Windows and Linux.
 - Windows on ARM has an installer of its own.
 - NPUs, the processors for AI, stand beside the graphics cards. Graphics inside of a processor show the memory they share with the computer.

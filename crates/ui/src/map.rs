@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use tiny_skia::*;
 use whoisthere_model::*;
 
-const PERIODS: [&str; 5] = ["Live", "3 hours", "24 hours", "Week", "Month"];
+const PERIODS: [&str; 6] = ["Live", "3 hours", "24 hours", "Week", "Month", "Year"];
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item { pub key: String, pub title: String, pub path: String, pub rx: f64, pub tx: f64, pub n: usize, pub colour: u32, /** The branch that leads to it. */ pub line: u32, /** Colour, received and sent of each kind of traffic. */ pub parts: Vec<(u32, f64, f64)> }
 /// Adds talks up by something, largest first.

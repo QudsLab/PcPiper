@@ -62,7 +62,7 @@ export component TrafficPage inherits Rectangle {
         Figure { x: 20px; y: 14px; name: "Receiving"; value: root.down; colour: Look.rx; }
         Figure { x: 136px; y: 14px; name: "Sending"; value: root.up; colour: Look.tx; }
         Figure { x: 252px; y: 14px; name: "Total in this time"; value: root.total; }
-        ranges := Pick { x: parent.width - self.width - 20px; y: 16px; options: ["5 min", "3 hours", "24 hours", "Week", "Month"]; chosen: root.range; choose(i) => { root.choose-range(i); } }
+        ranges := Pick { x: parent.width - self.width - 20px; y: 16px; options: ["5 min", "3 hours", "24 hours", "Week", "Month", "Year"]; chosen: root.range; choose(i) => { root.choose-range(i); } }
         if root.stopped != "": HorizontalLayout { x: ranges.x - self.preferred-width - 24px; y: 16px; width: self.preferred-width; height: 34px; spacing: 16px;
             Word { text: root.stopped; font-size: 13px; }
             VerticalLayout { alignment: center; Press { red: true; text: "Resume"; icon: @image-url("../icons/play.svg"); clicked => { root.resume(); } } }

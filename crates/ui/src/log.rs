@@ -77,7 +77,7 @@ impl Log {
     }
     /// Leads to one event, however old it is, and marks it.
     pub fn show(&mut self, event: i64) { self.seek = Some(event); self.clear = true; self.part = 0; self.find(); }
-    fn find(&mut self) { if let Some(e) = self.seek.and_then(|s| self.all.iter().find(|e| e.id == s)) { let old = age(e.ts); if old > RANGES[self.range].0 { self.range = (0..5).find(|i| RANGES[*i].0 >= old).unwrap_or(4); } self.table.seek = self.seek.take(); self.table.opened = Some(format!("e{}", e.id)); } }
+    fn find(&mut self) { if let Some(e) = self.seek.and_then(|s| self.all.iter().find(|e| e.id == s)) { let old = age(e.ts); if old > RANGES[self.range].0 { self.range = (0..RANGES.len()).find(|i| RANGES[*i].0 >= old).unwrap_or(RANGES.len() - 1); } self.table.seek = self.seek.take(); self.table.opened = Some(format!("e{}", e.id)); } }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
         ui.panel(at); let secs = RANGES[self.range].0; let to = cx.now.ceil() as i64; let pace = if secs == 300 { 2.0 } else { often(secs) };
         cx.every("log", "talks", pace, || Job::Ask(Request::Talks { from: to - secs, to, app: None })); cx.every("log", "events", 3.0, || Job::Ask(Request::Events { limit: 500 }));

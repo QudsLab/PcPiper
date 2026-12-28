@@ -92,14 +92,16 @@ impl Update {
 
 /// What is set once and then forgotten.
 #[derive(Default)]
-pub struct General { rec: Recording, /** It goes on beside the clock when its windows are closed. */ tray: bool, /** Counting on without the window, and starting with Windows. */ pub stays: [bool; 2] }
+pub struct General { rec: Recording, /** It goes on beside the clock when its windows are closed. */ tray: bool, /** Counting on without the window, and starting with Windows. */ pub stays: [bool; 2], /** Days of history; 0 is for ever. */ pub keeps: i64, /** Fewer days are wanted, but the older ones would go. */ fewer: Option<i64> }
+/// How long the history stays. The person decides, and nothing goes by itself.
+const KEEPS: [(i64, &str); 4] = [(30, "30 days"), (90, "90 days"), (365, "1 year"), (0, "Always")];
 const FROM: &str = if cfg!(windows) { "From Windows" } else { "From the system" };
 const HOMES: [&str; 3] = [FROM, "Chosen", "Hidden"];
 /// `UTC+06:00`
 pub fn zone_name(z: i64) -> String { format!("UTC{}{:02}:{:02}", if z < 0 { "−" } else { "+" }, z.abs() / 3600, z.abs() / 60 % 60) }
 impl General {
     pub fn got(&mut self, a: Answer) { match a { Answer::Reply(Reply::Record(s)) => self.rec = s, Answer::Json(v) if v["stays"].is_boolean() => self.tray = v["stays"] == true, _ => {} } }
-    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
+    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, report: &mut crate::report::Report) {
         cx.every("general", "record", 3.0, || Job::Ask(Request::Record { on: None, minutes: None, clear: false })); head(ui, p, "settings", "General");
         // The installer has made it possible; without it there is nothing to choose.
         if cfg!(windows) { for (i, (key, name, about)) in [("background", "Run in the background", "It goes on counting when the window is closed."), ("startup", "Start with Windows", "Without a window, as soon as you sign in.")].into_iter().enumerate() {
@@ -107,6 +109,16 @@ impl General {
         } }
         if cfg!(windows) { cx.every("general", "tray", 5.0, || Job::Tool(json!({ "tray": null }))); let on = self.tray; let c = row(ui, p, "Stay beside the clock", "For the light of your screens, also after a new start of Windows.", true, 50.0); if ui.toggle(id("set tray", 0), c.right(), c.mid(), on, true, "Stay beside the clock") { self.tray = !on; cx.job("general", "tray", Job::Tool(json!({ "tray": { "stays": !on } }))); } }
         if cfg!(windows) && !cx.counted() && cx.shot.is_some() { let mut c = row(ui, p, "Administrator access", "Without it Windows does not tell which app sends how much.", true, 90.0); if ui.press_r(id("set admin", 0), &mut c, "Allow", "", How::Main) { cx.count(); } }
+        {
+            const MODES: [(&str, &str); 3] = [("auto", "Automatic"), ("on", "On"), ("off", "Off")]; let names = MODES.map(|m| m.1); let now = MODES.iter().position(|m| m.0 == cx.saving).unwrap_or(0); let about = match (now, cx.light()) { (0, true) => "This computer is small, so it is on.", (0, false) => "Not needed on this computer.", (1, _) => "Plain background, calm logo, less work for the processor.", _ => "Everything is shown, whatever it costs." };
+            let mut c = row(ui, p, "Performance mode", about, true, Ui::pick_width(&names)); if let Some(i) = ui.pick_r("set saving", &mut c, &names, now) { cx.saving = MODES[i].0.into(); cx.save("saving", &json!(MODES[i].0)); }
+        }
+        {
+            let names = KEEPS.map(|k| k.1); let shown = self.fewer.unwrap_or(self.keeps); let now = KEEPS.iter().position(|k| k.0 == shown).unwrap_or(3); let mut c = row(ui, p, "Keep the history", if self.keeps == 0 { "Nothing is deleted by itself." } else { "Older days are deleted." }, true, Ui::pick_width(&names)); let far = |d: i64| if d == 0 { i64::MAX } else { d };
+            if let Some(i) = ui.pick_r("set history", &mut c, &names, now) { let to = KEEPS[i].0; if far(to) < far(self.keeps) { self.fewer = Some(to); } else { self.fewer = None; if to != self.keeps { self.keeps = to; cx.save("keepDays", &json!(to)); } } }
+            if let Some(to) = self.fewer { let mut c = p.cut_top(44.0); ui.word(r(c.x, c.y, c.w - 220.0, 34.0), &format!("Delete everything older than {}?", KEEPS.iter().find(|k| k.0 == to).map_or("", |k| k.1)), 13.0, ui.t.ink); c.h = 34.0; if ui.press_r(id("history yes", 0), &mut c, "Delete", "", How::Red) { self.keeps = to; self.fewer = None; cx.save("keepDays", &json!(to)); } if ui.press_r(id("history no", 0), &mut c, "Cancel", "", How::Plain) { self.fewer = None; } }
+        }
+        { let on = report.auto; let c = row(ui, p, "Send mistakes to the developers", "And once a day that it runs. No personal data goes along.", true, 50.0); if ui.toggle(id("set reports", 0), c.right(), c.mid(), on, true, "Send mistakes to the developers") { report.set_auto(cx, !on); } }
         if crate::shell::there(crate::shell::PACKETS) { let on = self.rec.on; let c = row(ui, p, "Keep packets", "To look into them later. Never more than 2 GB.", true, 50.0); if ui.toggle(id("set keep", 0), c.right(), c.mid(), on, cx.counted() || on, "Keep packets") { self.rec.on = !on; cx.ask("general", "record", Request::Record { on: Some(!on), minutes: None, clear: false }); }
         let mut c = row(ui, p, "Packets stay for", "Then they are deleted.", true, Ui::pick_width(&packs::keeps())); if let Some(i) = ui.pick_r("set minutes", &mut c, &packs::keeps(), packs::keep_at(self.rec.minutes)) { self.rec.minutes = packs::keep_of(i); cx.ask("general", "record", Request::Record { on: None, minutes: Some(packs::keep_of(i)), clear: false }); } }
         let data = cx.here.2.clone(); let mut c = row(ui, p, "Its folder", if data.is_empty() { "Everything it writes down" } else { &data }, true, 100.0); if !data.is_empty() && ui.press_r(id("set folder", 0), &mut c, "Open", "folder", How::Plain) { crate::menu::quiet(cx, Job::Show(data)); }
@@ -126,6 +138,6 @@ impl General {
     }
     pub fn asks(&self, ui: &mut Ui, p: &mut R) {
         let t = ui.t; head(ui, p, "lock", "What PcPiper itself asks the internet");
-        for (a, b) in [("A new version", "Now and then it asks GitHub for the newest one. Nothing about you goes along."), ("Free servers", "Only when you press Find. The log names these connections."), ("Speed test", "Only when you press Start: Cloudflare, Speedtest and Fast see your address."), ("Whose address is it", "Only when you press it: the public register of addresses."), ("Tor and other parts", "Only after you agreed to the download, from their makers."), ("Statistics", "None. It reports nothing to anybody.")] { let c = p.cut_top(46.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 5.0, c.w, 18.0), a, 13.0, t.ink); ui.word(r(c.x, c.y + 23.0, c.w, 18.0), b, 12.5, t.soft); }
+        for (a, b) in [("A new version", "Now and then it asks GitHub for the newest one. Nothing about you goes along."), ("Free servers", "Only when you press Find. The log names these connections."), ("Speed test", "Only when you press Start: Cloudflare, Speedtest and Fast see your address."), ("Whose address is it", "Only when you press it: the public register of addresses."), ("Tor and other parts", "Only after you agreed to the download, from their makers."), ("Its own mistakes", "Only if you allow it: what broke, the version and the system. Once a day also that it runs.")] { let c = p.cut_top(46.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 5.0, c.w, 18.0), a, 13.0, t.ink); ui.word(r(c.x, c.y + 23.0, c.w, 18.0), b, 12.5, t.soft); }
     }
 }

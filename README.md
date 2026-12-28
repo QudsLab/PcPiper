@@ -24,7 +24,8 @@ Resource monitor and network map for Windows, Linux and macOS. On Windows also a
 
 - **Small.** One program file and nothing beside it. Everything it keeps is in one folder of your own.
 - **Light.** Measured on Windows: its own window without a browser inside: about 16 MB of memory in the background, 35 to 40 MB more for a new window at rest, and up to 119 MB for the window after a scan of a whole drive with every page opened. [How that was measured](docs/how-it-works.md#memory).
-- **PcPiper collects nothing about you.** No account needed, no telemetry, no crash reports. What it writes down stays in its own folder.
+- **Your history stays with you.** No account needed. What PcPiper writes down stays in its own folder.
+- **Mistakes are sent only if you allow it.** The installer asks, and the settings have a switch. Then PcPiper sends its own errors, at most three times a day, and once a day that it runs, with its version and the system. No names, folders, addresses or apps, and no number that would know you again. The button in the bar sends a report of your own and shows every word of it before. [What exactly](docs/how-it-works.md#reports).
 - **Free software,** under the GPL.
 
 > PcPiper is young, and its Linux and macOS versions are new in 0.0.2. They have [fewer pages](#on-linux-and-macos) than Windows. Please tell us where something does not work.
@@ -57,7 +58,7 @@ The real program with example data. The small window stays on top of others:
 | Source code | Open, GPL-3.0 | Closed | Closed |
 | Processor, memory, graphics, disk | Yes | Yes | Yes |
 | Live traffic graph with a history | Yes | Yes, 24 hours when free | No history of servers |
-| How long the history goes back | 90 days | 24 hours, unlimited with Premium | App history only |
+| How long the history goes back | As long as you want | 24 hours, unlimited with Premium | App history only |
 | World map of connections | Yes | Premium | No |
 | Block an app | Yes | Premium | No |
 | Ask before a new app goes online | Yes | Premium | No |
@@ -79,7 +80,7 @@ The same program with the same look. What a system does not let it do yet has no
 
 | | Windows | Linux | macOS |
 | --- | --- | --- | --- |
-| Traffic of each app, map, log, history of 90 days | Yes | Yes, [TCP best](docs/how-it-works.md#on-linux) | Yes |
+| Traffic of each app, map, log, history | Yes | Yes, [TCP best](docs/how-it-works.md#on-linux) | Yes |
 | Processor, memory, disks, processes | Yes | Yes | Yes |
 | Graphics cards | Yes | Yes | Yes |
 | Disk: folders, search, copies, clean up, speed | Yes | Yes | Yes |
@@ -113,7 +114,7 @@ Tried on real hardware so far: an NVIDIA GeForce RTX 5060 Ti on Windows and Linu
 | **Look inside** | Packets of each app over IPv4 and IPv6, live or kept for up to 24 hours; filters, every field and byte, whole conversations, a check for what went wrong, pcap and pcapng files; why an app talks to a server, and who owns its address |
 | **Control** | Block apps, also while PcPiper is closed; firewall profiles; a warning when your router or Wi-Fi may be a fake; stop all traffic with one button, end processes, Tor, WireGuard, OpenVPN, proxies or a VPN you already have for chosen apps, and only for chosen servers |
 | **Look after** | What fills a drive, search, files that are there twice, clean up, disk health and speed; speed test at three places with ping, jitter and lost packets; brightness and colours of each screen, warmer light in the evening, sliders beside the clock |
-| **Keep** | 90 days of history in one SQLite file of your own, tables and drive scans as CSV, packets as pcap |
+| **Keep** | A history as long as you want in one SQLite file of your own, tables and drive scans as CSV, packets as pcap |
 | **Connect** | Local API and MCP for AI tools, off until you turn them on; sign-in on the website, never needed (the website is not open yet) |
 | **Yours** | Twelve themes, chrome lines, own colours for each kind of graph, sixteen backgrounds, a plain colour or your own pictures, movable bar, small window on top, updates by itself |
 

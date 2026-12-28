@@ -34,14 +34,14 @@ pub const AL: u8 = 0; pub const AR: u8 = 1; pub const AC: u8 = 2;
 
 /// The colours of the theme, as 0xAARRGGBB.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Tones { pub page: u32, pub panel: u32, pub bar: u32, pub raise: u32, pub hair: u32, pub hair2: u32, pub ink: u32, pub body: u32, pub soft: u32, pub faint: u32, pub land: u32, pub grid: u32, pub rx: u32, pub tx: u32, pub bad: u32, pub fresh: u32, pub chosen: u32, pub dark: bool, pub fx: look::Fx, /** For kinds of files and of traffic. */ pub kinds: [u32; 7] }
+pub struct Tones { pub page: u32, pub panel: u32, pub bar: u32, pub raise: u32, pub hair: u32, pub hair2: u32, pub ink: u32, pub body: u32, pub soft: u32, pub faint: u32, pub land: u32, pub grid: u32, pub rx: u32, pub tx: u32, pub bad: u32, /** All is well. */ pub good: u32, pub fresh: u32, pub chosen: u32, pub dark: bool, pub fx: look::Fx, /** For kinds of files and of traffic. */ pub kinds: [u32; 7] }
 impl Tones {
     pub fn of(theme: &str, pair: &str, fx: &str) -> Tones {
         let (t, c) = look::colours(theme, pair, fx);
         let dark = look::is_dark(theme);
         let [page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid] = t.map(|v| 0xff00_0000 | v);
         let kinds = if dark { [0xff7d7d7d, 0xff3f93f0, 0xffd9801f, 0xff1fa37a, 0xff9a6cf0, 0xffe0568a, 0xffa88a1a] } else { [0xffaeb5be, 0xff5a9fe6, 0xffe39a55, 0xff4bb291, 0xffa284ea, 0xffe27b9f, 0xffc2a63c] };
-        Tones { page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid, rx: 0xff00_0000 | c.rx, tx: 0xff00_0000 | c.tx, bad: if dark { 0xffe5484d } else { 0xffc42b3a }, fresh: if dark { 0xffe8b04b } else { 0xffa66e00 }, chosen: 0x1a00_0000 | ink & 0xff_ffff, dark, fx: c.fx, kinds }
+        Tones { page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid, rx: 0xff00_0000 | c.rx, tx: 0xff00_0000 | c.tx, bad: if dark { 0xffe5484d } else { 0xffc42b3a }, good: if dark { 0xff3cc27e } else { 0xff17854a }, fresh: if dark { 0xffe8b04b } else { 0xffa66e00 }, chosen: 0x1a00_0000 | ink & 0xff_ffff, dark, fx: c.fx, kinds }
     }
     /// A box on glass: thinner glass, so what lies behind both still shows.
     pub fn inner(&self) -> u32 { thin(self.bar, 0.45) }

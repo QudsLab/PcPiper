@@ -12,7 +12,6 @@ use std::{collections::HashMap, path::Path};
 pub const FINE: i64 = 60;
 pub const COARSE: i64 = 600;
 const KEEP_FINE: i64 = 2 * 86400;
-const KEEP_COARSE: i64 = 90 * 86400;
 /// Every sample, two a second, is kept this long.
 const KEEP_EACH: i64 = 2 * 86400;
 pub const HOUR: i64 = 3600;
@@ -255,12 +254,15 @@ impl Store {
 
     pub fn unset(&self, key: &str) -> Res<()> { self.db.execute("DELETE FROM setting WHERE key = ?1", [key])?; Ok(()) }
 
+    /// How far back the history goes, in seconds. The person decides; without a choice nothing is deleted.
+    fn keeps(&self) -> Option<i64> { self.setting("keepDays").ok().flatten()?.parse::<i64>().ok().filter(|d| *d > 0).map(|d| d.clamp(7, 36500) * 86400) }
     pub fn forget_old(&self, now: i64) -> Res<()> {
-        self.db.execute("DELETE FROM app_time WHERE ts < ?1", [now - KEEP_COARSE])?;
-        self.db.execute("DELETE FROM part WHERE ts < ?1 OR ts < ?2 AND ts / 60 % 10 != 0", [now - KEEP_COARSE, now - 2 * 86400])?;
-        for t in ["host_use", "app_use"] { for (step, keep) in [(FINE, KEEP_FINE), (COARSE, KEEP_COARSE)] { self.db.execute(&format!("DELETE FROM {t} WHERE step = ?1 AND ts < ?2"), params![step, now - keep])?; } }
+        let long = self.keeps().map_or(i64::MIN / 4, |k| now - k);
+        self.db.execute("DELETE FROM app_time WHERE ts < ?1", [long])?;
+        self.db.execute("DELETE FROM part WHERE ts < ?1 OR ts < ?2 AND ts / 60 % 10 != 0", [long, now - 2 * 86400])?;
+        for t in ["host_use", "app_use"] { for (step, keep) in [(FINE, now - KEEP_FINE), (COARSE, long)] { self.db.execute(&format!("DELETE FROM {t} WHERE step = ?1 AND ts < ?2"), params![step, keep])?; } }
         self.db.execute("DELETE FROM each WHERE ts < ?1", [(now - KEEP_EACH) * 1000])?;
-        for (step, keep) in [(FINE, KEEP_TALK_FINE), (HOUR, KEEP_COARSE)] { self.db.execute("DELETE FROM talk WHERE step = ?1 AND ts < ?2", params![step, now - keep])?; }
+        for (step, keep) in [(FINE, now - KEEP_TALK_FINE), (HOUR, long)] { self.db.execute("DELETE FROM talk WHERE step = ?1 AND ts < ?2", params![step, keep])?; }
         Ok(())
     }
 
@@ -422,7 +424,10 @@ mod tests {
         s.write_time(20000, &[("a".to_string(), (1.0, 0.0))].into(), &who).unwrap();
         let t = s.times(7200, 9000).unwrap();
         assert_eq!((t[0].app.as_str(), t[0].front, t[0].back, t[1].back), ("a", 60.0, 10.0, 120.0));
-        s.forget_old(7300 + KEEP_COARSE + 10).unwrap();
+        // Without a choice it stays, however old it is.
+        s.forget_old(7300 + 4000 * 86400).unwrap(); assert_eq!(s.times(0, 90000).unwrap().len(), 2);
+        s.set("keepDays", "0").unwrap(); s.forget_old(7300 + 4000 * 86400).unwrap(); assert_eq!(s.times(0, 90000).unwrap().len(), 2);
+        s.set("keepDays", "90").unwrap(); s.forget_old(7300 + 90 * 86400 + 10).unwrap();
         assert_eq!(s.times(0, 90000).unwrap().len(), 1);
     }
     #[test]

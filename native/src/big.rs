@@ -90,7 +90,7 @@ fn tick(w: slint::Weak<BigWindow>, after: Duration) {
         if b.get_page() == 0 {
             let size = (b.get_graph_width(), b.get_graph_height(), win.scale_factor());
             if GRAPH.replace(size) != size { with(&b, |p, w| p.window_changed(w)); }
-            next = next.min(with(&b, |p, w| p.paint(w, clock())).unwrap_or(Duration::from_millis(50)));
+            let rest = shell(|s| s.rest()).unwrap_or(0.0); next = next.min(with(&b, |p, w| p.paint(w, clock())).unwrap_or(Duration::from_millis(50)).max(Duration::from_secs_f64(rest)));
         }
         #[cfg(debug_assertions)] watch.end();
         tick(w.clone(), next.max(Duration::from_millis(1)));
@@ -167,7 +167,7 @@ impl Work {
         let now = wish.range == RANGES[0];
         // A long time changes slowly.
         let due = |last: &Option<(f64, Instant)>, secs: u64| last.is_none_or(|(r, at)| r != wish.range || at.elapsed() >= Duration::from_secs(secs));
-        let fresh = now || self.asked.is_none_or(|(w, at)| w != wish || at.elapsed() >= Duration::from_secs(if wish.range <= 10800.0 { 10 } else { 30 }));
+        let fresh = now || self.asked.is_none_or(|(w, at)| w != wish || at.elapsed() >= Duration::from_secs(if wish.range <= 10800.0 { 10 } else if wish.range <= 2592000.0 { 30 } else { 300 }));
         let (rx, tx) = (s.host.rx, s.host.tx);
         let mut news = None;
         if fresh {
