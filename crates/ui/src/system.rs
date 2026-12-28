@@ -1,5 +1,5 @@
 //! What the computer does: processor, memory, graphics, disk and network over the time, who it is, and the parts themselves.
-use crate::{band::{self, own, Def, Draw, Face, Time}, kit::*, scene::*, shell::{ranges, together, Answer, Cx, Job, Sum}, text::*};
+use crate::{look, band::{self, own, Def, Draw, Face, Time}, kit::*, scene::*, shell::{ranges, together, Answer, Cx, Job, Sum}, text::*};
 use whoisthere_model::*;
 
 /// Name, and how it is written.
@@ -35,7 +35,9 @@ impl System {
         let (top, left) = match i { 0 => (100.0, Some((avg(h.cpu, |p| p.cpu), "Everything else", "Idle"))), 1 => (h.ram_total as f64, Some((avg(h.ram_used as f64, |p| p.ram), SHARED, "Free"))), 2 => (100.0, Some((avg(h.gpu.unwrap_or(0.0), |p| p.gpu), "Everything else", "Idle"))), 3 => (if cards > 0 { cards } else { h.gpu_ram } as f64, Some((h.gpu_ram as f64, SHARED, "Free"))), _ => (0.0, None) };
         Who { whole: own.max(top).max(1e-9), opened: i == 5 && self.then.is_none() && !cx.counted(), l, show, about, left }
     }
-    fn row(&self, ui: &mut Ui, cx: &mut Cx, at: R, a: &Sum, v: f64, w: &Who, most: f64) {
+    fn row(&self, ui: &mut Ui, cx: &mut Cx, at: R, a: &Sum, v: f64, w: &Who, most: f64) { let was = ui.dye([look::CPU, 2, 3, 3, look::DISK, look::NET][self.what]); self.line(ui, cx, at, a, v, w, most); ui.t = was; }
+    #[allow(clippy::too_many_arguments)]
+    fn line(&self, ui: &mut Ui, cx: &mut Cx, at: R, a: &Sum, v: f64, w: &Who, most: f64) {
         let t = ui.t; let hit = ui.spot(id("who", (&a.app, self.open, at.y as i32 > 0)), at, &a.title, 8.0, 0, t.raise); if hit.click { cx.open = Some(a.app.clone()); } if hit.right { let m = cx.app_items(&a.app, &a.title, &a.path); cx.menu(ui.mouse, m); }
         cx.icon(ui, &a.path, at.x + 10.0, at.mid(), 26.0); let part = !matches!(self.what, 0 | 2); let right = at.right() - 12.0; let num = 86.0; let pc = if part { 52.0 } else { 0.0 };
         ui.num(r(right - pc - num, at.y, num, at.h), &(w.show)(v), 13.0, t.ink); if part { ui.num(r(right - pc, at.y, pc, at.h), &percent(v / w.whole * 100.0), 12.0, t.soft); }
@@ -62,7 +64,7 @@ impl System {
         let span = self.time.secs() as f64; let (a, b) = self.time.view(); let says = match (self.time.pointed(), self.time.sel) { (Some(p), _) => second_or_day(p, span), (_, Some((a, b))) => format!("{} – {}, on average", second_or_day(a, span), second_or_day(b, span)), _ if self.time.stopped() => format!("Stopped at {}. Recording goes on.", second_or_day(b, span)), _ => "Turn the wheel over a chart to look closer".into() }; ui.word(r(bar.x + 4.0, bar.y, bar.w - 10.0, bar.h), &says, 13.0, t.soft);
         // The parts begin where the charts begin, and end with the last one.
         let mut rail = at.cut_left(if at.w > 1500.0 { 230.0 } else { 196.0 }); at.cut_left(GAP); rail.h = rail.h.min(l.len() as f32 * 58.0 + 15.0); self.rail(ui, cx, rail, &s, &l);
-        let c = at.cut_top(46.0); at.cut_top(10.0); ui.panel(c); let mut i = c.inset(9.0, 7.0); let e = format!("{} – {}", second_or_day(a, span), second_or_day(b, span)); let w = i.cut_right(wide(&e, 11.5, N) + 14.0); ui.num(r(w.x, w.y, w.w - 4.0, w.h), &e, 11.5, t.soft); self.time.strip(ui, cx, i, [|p| p.cpu, |p| p.gpu], Some(100.0));
+        let c = at.cut_top(46.0); at.cut_top(10.0); ui.panel(c); let mut i = c.inset(9.0, 7.0); let e = format!("{} – {}", second_or_day(a, span), second_or_day(b, span)); let w = i.cut_right(wide(&e, 11.5, N) + 14.0); ui.num(r(w.x, w.y, w.w - 4.0, w.h), &e, 11.5, t.soft); let was = ui.dye(look::CPU); self.time.strip(ui, cx, i, [|p| p.cpu, |p| p.gpu], Some(100.0)); ui.t = was;
         let chosen = if self.part == Part::All { self.face = r(at.x, at.y, at.w, 0.0); self.all(ui, cx, at, &s) } else {
             let mut out = false; ui.flow(id("system", &format!("{:?}", self.part)), r(at.x, at.y, at.w + 12.0, at.h), |ui, p| { let top = p.y; let mut p = r(p.x, p.y, at.w, 1e6); out = self.one(ui, cx, &mut p, &s); p.y - top }); out
         };
@@ -82,7 +84,7 @@ impl System {
             if ui.spot_on(id("system part", i), c, &name, 9.0, if on { t.lit() } else { 0 }, t.chosen, on).click { self.part = *q; self.open = false; self.what = match q { Part::Cpu | Part::All => 0, Part::Ram => 1, Part::Gpu(_) => 2, Part::Disk(_) => 4, _ => 5 }; }
             ui.sign(q.sign(h), c.x + 12.0, c.mid() - 9.0, 18.0, if on { t.rx } else { t.soft }); let line = if key.is_empty() { 0.0 } else { (c.w * 0.31).round() }; let w = c.w - 48.0 - line;
             ui.text(r(c.x + 41.0, c.y + 8.0, w, 20.0), &name, 13.5, t.ink, if on { B } else { W }, AL); ui.text(r(c.x + 41.0, c.y + 28.0, w + 4.0, 18.0), &value, 12.0, t.soft, if key.is_empty() { W } else { N }, AL);
-            if line > 0.0 { if let Some(l) = cx.past.long.get(&key) { let from = l.len().saturating_sub(60); ui.spark(id("rail line", i), r(c.right() - line - 8.0, c.y + 13.0, line, 29.0), l.iter().skip(from).map(|p| (p.1[0] + if key == "net" { p.1[1] } else { 0.0 }) as f64), top, t.rx); } }
+            if line > 0.0 { if let Some(l) = cx.past.long.get(&key) { let from = l.len().saturating_sub(60); let was = ui.dye(look::part_of(q.sign(h))); let ink = ui.t.rx; ui.spark(id("rail line", i), r(c.right() - line - 8.0, c.y + 13.0, line, 29.0), l.iter().skip(from).map(|p| (p.1[0] + if key == "net" { p.1[1] } else { 0.0 }) as f64), top, ink); ui.t = was; } }
         });
     }
     /// The charts of all parts at once, all with the same time under them.
@@ -105,7 +107,7 @@ impl System {
     }
     /// Each thread is a line, each step to the right a moment. The brighter, the busier.
     fn cores(&mut self, ui: &mut Ui, cx: &Cx, at: R, h: &Host) -> bool {
-        let t = ui.t; ui.panel(at); let mut p = at.inset(11.0, 0.0); let head = p.cut_top(30.0); p.cut_low(9.0); ui.sign("chip", head.x, head.y + 8.0, 15.0, t.soft); ui.word(r(head.x + 23.0, head.y + 5.0, 140.0, 20.0), &format!("{} threads", h.cores.len()), 13.0, t.ink);
+        let was = ui.dye(look::CPU); let t = ui.t; ui.t = was; ui.panel(at); let mut p = at.inset(11.0, 0.0); let head = p.cut_top(30.0); p.cut_low(9.0); ui.sign("chip", head.x, head.y + 8.0, 15.0, t.soft); ui.word(r(head.x + 23.0, head.y + 5.0, 140.0, 20.0), &format!("{} threads", h.cores.len()), 13.0, t.ink);
         let (a, b) = self.time.view(); let point = self.time.pointed(); let l = &cx.past.carpet; let old = &cx.past.old; let far = cx.past.each(); let born = l.front().map_or(f64::MAX, |x| x.0); let now = match point { Some(ts) => l.iter().min_by(|x, y| (x.0 - ts).abs().total_cmp(&(y.0 - ts).abs())).filter(|x| (x.0 - ts).abs() < 3.0).map(|x| &x.1).or(old.iter().filter(|x| (x.ts as f64) <= ts && ts < x.ts as f64 + far * 1.5).next_back().map(|x| &x.cores)), None => l.iter().rev().find(|x| x.0 <= b + 2.0).map(|x| &x.1) }; let most = now.and_then(|x| x.iter().enumerate().max_by_key(|x| x.1)); if let Some((i, v)) = most { ui.num(r(head.x + 150.0, head.y + 5.0, head.w - 150.0, 20.0), &format!("No. {} {v}%", i + 1), 12.5, t.ink); }
         let plot = r(p.x.round(), p.y.round(), p.w.floor(), p.h.floor()); let n = h.cores.len().max(1); let cols = (plot.w / 4.0).floor().max(1.0) as usize; let secs = (b - a) / cols as f64; let last = (b / secs).floor() as i64; let first = last - cols as i64 + 1;
         let mut all = vec![(0u32, 0u32); cols * n]; let from = l.partition_point(|x| x.0 < a - secs - 2.0);
@@ -119,7 +121,7 @@ impl System {
         ui.picture(plot, pic, true, 0); let out = self.time.touch(ui, id("plot", "carpet"), plot, true); if let Some(ts) = point { ui.rect(r(plot.x + ((ts - a) / (b - a)) as f32 * plot.w, plot.y, 1.0, plot.h), t.ink, 0, 0.0); } out
     }
     fn volumes(&self, ui: &mut Ui, at: R, s: &Snapshot) {
-        let t = ui.t; ui.panel(at); let n = s.volumes.len(); if n == 0 { return; } let i = at.inset(14.0, 0.0);
+        let was = ui.dye(look::DISK); let t = ui.t; ui.t = was; ui.panel(at); let n = s.volumes.len(); if n == 0 { return; } let i = at.inset(14.0, 0.0);
         for (k, v) in s.volumes.iter().enumerate() { let c = i.col(k, n, 22.0); let full = v.used as f64 / v.total.max(1) as f64; let name = crate::own_name(&v.name); let long = (wide(name, 14.0, B) + 8.0).max(28.0); ui.text(r(c.x, c.y + 11.0, long.min(c.w), 20.0), name, 14.0, t.ink, B, AL); let free = format!("{} free", bytes((v.total - v.used) as f64)); let w = wide(&free, 12.0, N) + 6.0; if c.w > w + long + 2.0 { ui.num(r(c.right() - w, c.y + 11.0, w, 20.0), &free, 12.0, t.soft); } if c.w > w + long + 52.0 { ui.word(r(c.x + long, c.y + 11.0, c.w - w - long - 6.0, 20.0), if v.label.is_empty() { "Local disk" } else { &v.label }, 13.0, t.soft); } ui.meter(r(c.x, c.y + 39.0, c.w, 6.0), full, if full > 0.9 { t.bad } else { t.rx }); }
     }
     /// One part of the computer closer.
@@ -232,8 +234,8 @@ fn facts(ui: &mut Ui, p: &mut R, l: &[(&str, String)]) { let t = ui.t; let c = p
 fn grid(n: usize, w: f32, least: f32) -> (usize, usize) { let max = (((w + 12.0) / (least + 12.0)) as usize).max(1); let rows = n.div_ceil(max).max(1); (n.div_ceil(rows).max(1), rows) }
 /// Every thread by its number, small.
 fn threads(ui: &mut Ui, cx: &Cx, p: &mut R, h: &Host) {
-    if h.cores.is_empty() { return; } let t = ui.t; let (n, rows) = grid(h.cores.len(), p.w - 24.0, 118.0); let c = p.cut_top(rows as f32 * 40.0 + 14.0); p.cut_top(GAP); ui.panel(c); let at = c.inset(14.0, 8.0);
-    for (i, v) in h.cores.iter().enumerate() { let c = r(at.x, at.y + (i / n) as f32 * 40.0, at.w, 36.0).col(i % n, n, 14.0); ui.text(r(c.x, c.y, 24.0, c.h), &(i + 1).to_string(), 11.5, t.faint, N, AL); ui.spark(id("core", i), r(c.x + 22.0, c.y + 7.0, c.w - 62.0, 22.0), cx.past.cores.iter().map(|l| l.get(i).copied().unwrap_or(0.0)), Some(100.0), t.rx); ui.num(r(c.right() - 40.0, c.y, 40.0, c.h), &format!("{v:.0}%"), 12.0, if *v >= 80.0 { t.tx } else { t.ink }); }
+    if h.cores.is_empty() { return; } let was = ui.dye(look::CPU); let t = ui.t; let (n, rows) = grid(h.cores.len(), p.w - 24.0, 118.0); let c = p.cut_top(rows as f32 * 40.0 + 14.0); p.cut_top(GAP); ui.panel(c); let at = c.inset(14.0, 8.0);
+    for (i, v) in h.cores.iter().enumerate() { let c = r(at.x, at.y + (i / n) as f32 * 40.0, at.w, 36.0).col(i % n, n, 14.0); ui.text(r(c.x, c.y, 24.0, c.h), &(i + 1).to_string(), 11.5, t.faint, N, AL); ui.spark(id("core", i), r(c.x + 22.0, c.y + 7.0, c.w - 62.0, 22.0), cx.past.cores.iter().map(|l| l.get(i).copied().unwrap_or(0.0)), Some(100.0), t.rx); ui.num(r(c.right() - 40.0, c.y, 40.0, c.h), &format!("{v:.0}%"), 12.0, if *v >= 80.0 { t.tx } else { t.ink }); } ui.t = was;
 }
 /// Real disks with their volumes: two letters on one disk share its speed.
 pub fn hardware(s: &Snapshot) -> Vec<(Option<&Drive>, Vec<&Volume>)> {
@@ -242,6 +244,6 @@ pub fn hardware(s: &Snapshot) -> Vec<(Option<&Drive>, Vec<&Volume>)> {
 }
 /// How full the volumes of one disk are.
 fn drives(ui: &mut Ui, p: &mut R, s: &Snapshot, n: u32) {
-    let t = ui.t; let l: Vec<&Volume> = s.volumes.iter().filter(|v| v.disk == Some(n)).collect(); if l.is_empty() { return; } let c = p.cut_top(82.0); p.cut_top(GAP); ui.panel(c); let i = c.inset(16.0, 12.0);
+    let was = ui.dye(look::DISK); let t = ui.t; ui.t = was; let l: Vec<&Volume> = s.volumes.iter().filter(|v| v.disk == Some(n)).collect(); if l.is_empty() { return; } let c = p.cut_top(82.0); p.cut_top(GAP); ui.panel(c); let i = c.inset(16.0, 12.0);
     for (k, v) in l.iter().enumerate() { let q = i.col(k, l.len(), 26.0); let full = v.used as f64 / v.total.max(1) as f64; ui.text(r(q.x, q.y, 30.0, 20.0), &v.name, 14.0, t.ink, B, AL); ui.word(r(q.x + 30.0, q.y, q.w - 90.0, 20.0), if v.label.is_empty() { "Local disk" } else { &v.label }, 13.0, t.soft); ui.num(r(q.right() - 60.0, q.y, 60.0, 20.0), &percent(full * 100.0), 13.0, t.ink); ui.meter(r(q.x, q.y + 27.0, q.w, 6.0), full, if full > 0.9 { t.bad } else { t.rx }); ui.text(r(q.x, q.y + 38.0, q.w, 18.0), &format!("{} free of {}", bytes((v.total - v.used) as f64), bytes(v.total as f64)), 12.0, t.soft, N, AL); }
 }

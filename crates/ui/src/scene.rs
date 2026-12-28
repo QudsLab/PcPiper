@@ -87,10 +87,10 @@ pub struct Ui {
     /// How long lists were the last time.
     talls: HashMap<Id, f32>, /** Where the mark behind a choice is on its way to the chosen one: place, width, when. */ pub glide: HashMap<Id, (f32, f32, f64)>, /** Since when something is on its way, and when that was last shown. */ pub loading: (f64, f64),
     layers: Vec<(R, Vec<Piece>)>, stack: Vec<usize>, hits: Vec<Hit>, old: Vec<Hit>, spots: Vec<Id>, scrolls: Vec<(Id, R, f32)>, opened: Vec<(usize, f32, R)>, offs: HashMap<Id, f32>,
-    began: Id, hot: Id, held: Id, /** The page asks something, and all behind it is soft. */ pub veiled: bool, /** The logo and what shines may move. */ pub moves: bool, clicked: Id, twice: Id, right: Id, focus: Id, inside: bool, ring: bool, grabbed: f32,
+    began: Id, hot: Id, held: Id, /** The page asks something, and all behind it is soft. */ pub veiled: bool, /** The logo and what shines may move. */ pub moves: bool, /** The window is the one in use. */ pub front: bool, /** The colours of each kind of graph. */ pub own: [look::Colours; 6], /** The logo in the bar: it is on its way, since when, it has a reason to, and where it is drawn: layer, piece, place and size. */ pub roams: (bool, f64, bool), pub roam_at: Option<(usize, usize, R)>, clicked: Id, twice: Id, right: Id, focus: Id, inside: bool, ring: bool, grabbed: f32,
     count: usize, fields: Vec<Field>, was: Vec<Field>, texts: HashMap<Id, (String, i32)>, wanted: Id,
     /// What lies behind the sheets, and how many of them there are in this picture.
-    pub back: Option<crate::texture::Back>, pub sheets: usize,
+    pub back: Option<crate::texture::Back>, pub sheets: usize, /** How many grounds there were. */ pub laid: u32,
     /// The largest panel: under it the ground is left out.
     pub hole: R,
     cache: HashMap<u64, Kept>, serial: u64, turn: u64, areas_was: Vec<R>,
@@ -98,8 +98,8 @@ pub struct Ui {
 }
 impl Ui {
     pub fn new(w: &BigWindow) -> Ui {
-        let u = Ui { t: Tones::of("ash", "sky", ""), scale: 1.0, size: (0.0, 0.0), clock: 0.0, loading: (0.0, -9.0), mouse: (-1.0, -1.0), from: (0.0, 0.0), esc: false, enter: false, keys: String::new(), soon: 9.0, graph: Kind::Line, small: Kind::Bars, kinds: Default::default(), rekind: false, talls: HashMap::new(), glide: HashMap::new(), layers: vec![], stack: vec![], hits: vec![], old: vec![], spots: vec![], scrolls: vec![], opened: vec![], offs: HashMap::new(), began: 0, hot: 0, held: 0, veiled: false, moves: true, clicked: 0, twice: 0, right: 0, focus: 0, inside: false, ring: false, grabbed: 0.0,
-            count: 0, fields: vec![], was: vec![], texts: HashMap::new(), wanted: 0, back: None, sheets: 0, hole: R::default(), cache: HashMap::new(), serial: 0, turn: 0, areas_was: vec![], shown: vec![], top: Default::default(), inputs: Default::default(), areas: Default::default() };
+        let u = Ui { t: Tones::of("ash", "sky", ""), scale: 1.0, size: (0.0, 0.0), clock: 0.0, loading: (0.0, -9.0), mouse: (-1.0, -1.0), from: (0.0, 0.0), esc: false, enter: false, keys: String::new(), soon: 9.0, graph: Kind::Line, small: Kind::Bars, kinds: Default::default(), rekind: false, talls: HashMap::new(), glide: HashMap::new(), layers: vec![], stack: vec![], hits: vec![], old: vec![], spots: vec![], scrolls: vec![], opened: vec![], offs: HashMap::new(), began: 0, hot: 0, held: 0, veiled: false, own: Default::default(), roams: (true, 0.0, false), roam_at: None, moves: true, front: true, clicked: 0, twice: 0, right: 0, focus: 0, inside: false, ring: false, grabbed: 0.0,
+            count: 0, fields: vec![], was: vec![], texts: HashMap::new(), wanted: 0, back: None, laid: 0, sheets: 0, hole: R::default(), cache: HashMap::new(), serial: 0, turn: 0, areas_was: vec![], shown: vec![], top: Default::default(), inputs: Default::default(), areas: Default::default() };
         w.set_layers(ModelRc::from(u.top.clone())); w.set_inputs(ModelRc::from(u.inputs.clone())); w.set_areas(ModelRc::from(u.areas.clone()));
         u
     }
@@ -107,7 +107,7 @@ impl Ui {
         self.scale = w.window().scale_factor();
         let s = w.window().size().to_logical(self.scale);
         self.size = (s.width, s.height); self.clock = clock; self.soon = 9.0; self.turn += 1; self.sheets = 0; self.veiled = false; self.hole = R::default();
-        self.layers.clear(); self.hits.clear(); self.spots.clear(); self.scrolls.clear(); self.opened.clear(); self.fields.clear();
+        self.roam_at = None; self.layers.clear(); self.hits.clear(); self.spots.clear(); self.scrolls.clear(); self.opened.clear(); self.fields.clear();
         self.stack.clear(); self.layer(r(0.0, 0.0, s.width, s.height));
     }
     /// Shows what was said since `begin`. True: something was pressed, so it has to be said once more.
@@ -190,6 +190,9 @@ impl Ui {
     pub fn at(&mut self) -> &mut (R, Vec<Piece>) { let i = *self.stack.last().unwrap(); &mut self.layers[i] }
     /// What follows lies over everything before it and is cut off at `at`.
     pub fn layer(&mut self, at: R) { let at = self.even(at); self.layers.push((at, vec![])); self.count = self.layers.len(); self.stack.push(self.layers.len() - 1); }
+    /// What a picture of the page belongs to: size, theme and ground.
+    pub fn back_key(&self) -> (i32, i32, u32) { (self.size.0 as i32, self.size.1 as i32, self.t.page ^ (self.laid & 255) << 24) }
+    pub fn stack_top(&self) -> &usize { self.stack.last().unwrap() }
     pub fn close(&mut self) { if self.stack.len() > 1 { self.stack.pop(); } }
     /// A list that can be longer than its place. `f` gets the rectangle of all of it; what is outside is not made.
     pub fn scroll(&mut self, id: Id, at: R, inside: f32, f: impl FnOnce(&mut Ui, R)) { let p = self.open_list(id, at, inside); f(self, p); self.shut_list(); }
@@ -220,6 +223,10 @@ impl Ui {
     /// How high something was the last time, and how high it is now.
     pub fn tall(&self, id: Id, first: f32) -> f32 { self.talls.get(&id).copied().unwrap_or(first) }
     pub fn set_tall(&mut self, id: Id, h: f32) { if self.talls.get(&id).is_none_or(|o| (o - h).abs() > 0.5) { self.talls.insert(id, h); self.soon = 0.008; } }
+    /// From now on in the colours of one kind of graph. Gives back those from before, to set them again.
+    pub fn dye(&mut self, part: usize) -> Tones { let was = self.t; let c = self.own[part]; if c.rx != 0 { (self.t.rx, self.t.tx, self.t.fx) = (0xff00_0000 | c.rx, 0xff00_0000 | c.tx, c.fx); } was }
+    /// Another picture for something that is already on the screen. Nothing else is looked at.
+    pub fn repaint(&mut self, (layer, piece): (usize, usize), pic: Pic) { if let Some(s) = self.shown.get_mut(layer) { if let Some(p) = s.els.get_mut(piece) { if p.pic.n != pic.n { p.pic = pic; s.model.set_row_data(piece, p.el()); } } } }
     /// When it is drawn again at the latest.
     pub fn again(&mut self, secs: f64) { self.soon = self.soon.min(secs); }
     pub fn scroll_to(&mut self, id: Id, y: f32) { self.offs.insert(id, y.max(0.0)); }

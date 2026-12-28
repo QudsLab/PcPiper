@@ -7,8 +7,7 @@ use whoisthere_core::win::{perf, process};
 type Todo = (slint::Weak<BigWindow>, Tag, Job);
 fn queue() -> &'static (Mutex<VecDeque<Todo>>, Condvar) {
     static Q: OnceLock<(Mutex<VecDeque<Todo>>, Condvar)> = OnceLock::new();
-    // Three are enough: the collector answers one after the other anyway.
-    Q.get_or_init(|| { for _ in 0..3 { std::thread::spawn(|| loop {
+    Q.get_or_init(|| { for _ in 0..4 { std::thread::spawn(|| loop {
         let (m, c) = queue(); let mut g = m.lock().unwrap_or_else(|e| e.into_inner());
         let t = loop { match g.pop_front() { Some(t) => break t, None => g = c.wait(g).unwrap_or_else(|e| e.into_inner()) } };
         drop(g); one(t);
@@ -17,7 +16,10 @@ fn queue() -> &'static (Mutex<VecDeque<Todo>>, Condvar) {
 pub fn it(w: slint::Weak<BigWindow>, tag: Tag, job: Job) {
     // These can take long, so they get a thread of their own.
     if matches!(job, Job::Ways(_) | Job::Disk(_) | Job::Count | Job::File(_) | Job::Program | Job::End(..) | Job::Closer(..) | Job::Owner(_) | Job::Csv(..) | Job::Tool(_)) { std::thread::spawn(move || one((w, tag, job))); return; }
-    let (m, c) = queue(); m.lock().unwrap_or_else(|e| e.into_inner()).push_back((w, tag, job)); c.notify_one();
+    let (m, c) = queue(); {
+        // Pictures of programs come by the hundred when a page opens, so they wait behind what the pages ask.
+        let mut l = m.lock().unwrap_or_else(|e| e.into_inner()); if matches!(job, Job::Icon(_)) { l.push_back((w, tag, job)); } else { let i = l.iter().position(|t| matches!(t.2, Job::Icon(_))).unwrap_or(l.len()); l.insert(i, (w, tag, job)); }
+    } c.notify_one();
 }
 fn one((w, tag, job): Todo) { let a = answer(job); let me = w.clone(); let _ = w.upgrade_in_event_loop(move |_| big::answer(&me, tag, a)); }
 fn answer(job: Job) -> Answer {

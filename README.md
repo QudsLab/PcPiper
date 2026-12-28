@@ -23,7 +23,7 @@ Resource monitor and network map for Windows, Linux and macOS. On Windows also a
 </div>
 
 - **Small.** One program file and nothing beside it. Everything it keeps is in one folder of your own.
-- **Light.** Measured on Windows: its own window without a browser inside: about 20 MB of memory in the background, about 60 MB more while the window is open, and somewhat more while it scans a large drive. [How that was measured](docs/how-it-works.md#memory).
+- **Light.** Measured on Windows: its own window without a browser inside: about 16 MB of memory in the background, 35 to 40 MB more for a new window at rest, and up to 119 MB for the window after a scan of a whole drive with every page opened. [How that was measured](docs/how-it-works.md#memory).
 - **PcPiper collects nothing about you.** No account needed, no telemetry, no crash reports. What it writes down stays in its own folder.
 - **Free software,** under the GPL.
 
@@ -115,7 +115,7 @@ Tried on real hardware so far: an NVIDIA GeForce RTX 5060 Ti on Windows and Linu
 | **Look after** | What fills a drive, search, files that are there twice, clean up, disk health and speed; speed test at three places with ping, jitter and lost packets; brightness and colours of each screen, warmer light in the evening, sliders beside the clock |
 | **Keep** | 90 days of history in one SQLite file of your own, tables and drive scans as CSV, packets as pcap |
 | **Connect** | Local API and MCP for AI tools, off until you turn them on; sign-in on the website, never needed (the website is not open yet) |
-| **Yours** | Twelve themes, chrome lines, sixteen backgrounds or a picture of your own, movable bar, small window on top, updates by itself |
+| **Yours** | Twelve themes, chrome lines, own colours for each kind of graph, sixteen backgrounds, a plain colour or your own pictures, movable bar, small window on top, updates by itself |
 
 ## What it does
 
@@ -165,7 +165,7 @@ Open the file and pull PcPiper into Applications. The program is not signed with
 
 ### Windows
 
-Open the setup file. It asks whether PcPiper may run in the background and start with Windows. Then Windows asks once for administrator access, and PcPiper opens. It does not ask again until an update or its removal.
+Open the setup file. It asks whether PcPiper may run in the background and start with Windows. Then Windows asks once for administrator access, and PcPiper opens. It does not ask again until an update or its removal. If you refused, a button in the title bar stays until PcPiper has the access.
 
 A newer installer updates what is there, and PcPiper can also update itself. Windows removes it under Settings, Apps, Installed apps; you choose whether the history goes too. The history of a 0.0.1 comes along when it was installed.
 
@@ -181,7 +181,7 @@ The installer is then in `output`. That one file is the installer and the whole 
 
 Windows only lets administrators see the bytes of each app, block apps and start tunnels, so one part of PcPiper has these rights and no window. Settings, General turns off its work in the background and its start with Windows. [What it does with these rights](docs/how-it-works.md#administrator-rights).
 
-**Keys:** `Ctrl+1` to `Ctrl+9` open the sections in the bar, `Ctrl+K` finds sections, apps and countries. Drag the bar to any side of the window; a double click on its grip puts it back. The palette in the title bar has twelve themes, seven pairs of colours, eight kinds of chrome for lines, sixteen backgrounds, a picture of your own behind everything, and the look of the small window.
+**Keys:** `Ctrl+1` to `Ctrl+9` open the sections in the bar, `Ctrl+K` finds sections, apps and countries. Drag the bar to any side of the window; a double click on its grip puts it back. The palette in the title bar has twelve themes, seven pairs of colours, eight kinds of chrome for lines, and two colours of your own. Network, processor, memory, graphics, disk and heat can each have others. Behind everything lies one of sixteen patterns, a plain colour or a picture of your own, chosen apart for dark and light; your pictures stay in a list until you delete them. "Reset" puts all of it back. The look of the small window is there too.
 
 ## Help
 

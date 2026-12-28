@@ -1,6 +1,6 @@
 //! Where the numbers come from: a collector with administrator rights when there is one, else this program
 //! itself. Without the rights everything works except the bytes of each app.
-use std::{path::{Path, PathBuf}, sync::Mutex};
+use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}};
 #[cfg(windows)]
 use std::time::{Duration, Instant};
 use whoisthere_core::{engine::Engine, ipc, model::*, Res};
@@ -10,7 +10,7 @@ use whoisthere_core::win::wide;
 use windows_sys::Win32::{Foundation::*, System::{Com::*, Threading::*}, UI::{Shell::*, WindowsAndMessaging::SW_HIDE}};
 
 #[derive(Default)]
-struct Source { helper: Option<ipc::Client>, own: Option<Engine> }
+struct Source { /** Open lines to the helper that nobody uses just now. */ free: Vec<ipc::Client>, own: Option<Arc<Engine>> }
 static SOURCE: Mutex<Option<Source>> = Mutex::new(None);
 
 /// The history belongs to the person, the program to the computer. A build for testing keeps it beside itself.
@@ -47,21 +47,29 @@ pub fn wake() -> bool {
     let until = Instant::now() + Duration::from_secs(6); while ok && Instant::now() < until { if ipc::Client::open(ipc::PIPE).is_some() { return true; } std::thread::sleep(Duration::from_millis(60)); } false
 }
 
+#[cfg(windows)]
+pub static WAKES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Several may ask at the same time: a long question does not hold up the short ones.
 pub fn ask(q: &Request) -> Res<Reply> {
-    let mut g = SOURCE.lock().unwrap_or_else(|e| e.into_inner());
-    let s = g.get_or_insert_default();
-    if s.helper.is_none() {
-        s.helper = ipc::Client::open(ipc::PIPE);
-        if s.helper.is_some() { s.own = None; } // the helper has taken over: do not measure twice
+    // The part in the background may have to be started first. The window is there meanwhile; who asks something waits.
+    #[cfg(windows)] if WAKES.load(std::sync::atomic::Ordering::Relaxed) { static AWAKE: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); AWAKE.get_or_init(wake); }
+    let mut line = lock().get_or_insert_default().free.pop();
+    loop {
+        let used = line.is_some(); let Some(mut c) = line.take().or_else(|| ipc::Client::open(ipc::PIPE)) else { break };
+        let own = lock().as_mut().and_then(|s| s.own.take()); drop(own); // the helper has taken over: do not measure twice
+        match c.ask(q) {
+            Ok(r) => { let mut g = lock(); let l = &mut g.get_or_insert_default().free; if l.len() < 4 { l.push(c); } return Ok(r); }
+            // It ended, and perhaps another one took its place: the other lines are old too.
+            Err(_) if used => lock().get_or_insert_default().free.clear(),
+            Err(_) => break, // go on alone
+        }
     }
-    if let Some(c) = &mut s.helper {
-        match c.ask(q) { Ok(r) => return Ok(r), Err(_) => s.helper = None } // it ended: go on alone
-    }
-    if s.own.is_none() { s.own = Some(Engine::start(&data_dir())?); }
-    Ok(s.own.as_ref().unwrap().answer(q.clone()))
+    let own = { let mut g = lock(); let s = g.get_or_insert_default(); if s.own.is_none() { s.own = Some(Arc::new(Engine::start(&data_dir())?)); } s.own.clone().unwrap() };
+    Ok(own.answer(q.clone()))
 }
+fn lock() -> std::sync::MutexGuard<'static, Option<Source>> { SOURCE.lock().unwrap_or_else(|e| e.into_inner()) }
 /// Writes the last minute down before the program ends.
-pub fn close() { if let Some(e) = SOURCE.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|s| s.own.take()) { e.stop(); } }
+pub fn close() { let own = lock().as_mut().and_then(|s| s.own.take()); if let Some(e) = own { e.stop(); } }
 
 /// Whether the part without a window really sees the bytes of each app. None: there is no such part.
 #[cfg(windows)]

@@ -15,8 +15,10 @@ type Able = Vec<(u8, Vec<u8>)>;
 static ABLE: Mutex<Option<HashMap<String, Able>>> = Mutex::new(None);
 fn able(id: &str, h: HANDLE) -> Able {
     if let Some(a) = ABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(id) { return a.clone(); }
-    let mut a = vec![]; for _ in 0..2 { let mut n = 0; unsafe { if GetCapabilitiesStringLength(h, &mut n) != 0 && n > 0 && n < 65536 { let mut b = vec![0u8; n as usize]; if CapabilitiesRequestAndCapabilitiesReply(h, b.as_mut_ptr(), n) != 0 { a = parse(&String::from_utf8_lossy(&b)); break; } } } }
-    if !a.is_empty() { ABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(id.into(), a.clone()); } a
+    // What a screen can do does not change, but it takes seconds to tell. So it is written down.
+    let mut a: Able = serde_json::from_value(setting("screensAble")[id].clone()).unwrap_or_default(); let known = !a.is_empty();
+    for _ in 0..if known { 0 } else { 2 } { let mut n = 0; unsafe { if GetCapabilitiesStringLength(h, &mut n) != 0 && n > 0 && n < 65536 { let mut b = vec![0u8; n as usize]; if CapabilitiesRequestAndCapabilitiesReply(h, b.as_mut_ptr(), n) != 0 { a = parse(&String::from_utf8_lossy(&b)); break; } } } }
+    if !a.is_empty() { ABLE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(id.into(), a.clone()); if !known { let mut v = setting("screensAble"); if !v.is_object() { v = json!({}); } v[id] = json!(a); keep("screensAble", &v); } } a
 }
 /// `…vcp(02 10 14(05 08 0B) 60(11 12))…`
 fn parse(s: &str) -> Able {
@@ -40,8 +42,10 @@ static SET: Mutex<Option<HashMap<String, ([f64; 2], Box<Ramp>)>>> = Mutex::new(N
 /// How warm the evening makes every screen now, in thousandths. What the person set for one screen counts when that is more.
 static EVENING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 fn evening_now() -> f64 { EVENING.load(Relaxed) as f64 / 1000.0 }
-/// A screen takes one word at a time.
-static TALK: Mutex<()> = Mutex::new(());
+/// A screen takes one word at a time, but several screens can be asked together.
+static TALK: [Mutex<()>; 8] = [const { Mutex::new(()) }; 8];
+/// What each screen said the last time.
+static SAID: Mutex<Option<HashMap<String, Value>>> = Mutex::new(None);
 
 unsafe extern "system" fn found(h: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> i32 {
     let mut i: MONITORINFOEXW = std::mem::zeroed(); i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
@@ -78,7 +82,7 @@ fn all() -> Vec<Screen> {
 
 /// Talks to the screen behind the cable.
 fn wire<T>(h: HMONITOR, f: impl FnOnce(HANDLE) -> T) -> Option<T> {
-    let mut n = 0; let _one = TALK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut n = 0; let _one = TALK[(h as usize >> 1) % TALK.len()].lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
         if GetNumberOfPhysicalMonitorsFromHMONITOR(h, &mut n) == 0 || n == 0 { return None; }
         let mut l = vec![PHYSICAL_MONITOR::default(); n as usize]; if GetPhysicalMonitorsFromHMONITOR(h, n, l.as_mut_ptr()) == 0 { return None; }
@@ -135,9 +139,27 @@ pub fn answer(q: &Value) -> Result<Value, String> {
         } }
         return Ok(Value::Null);
     }
-    // They answer slowly, so all are asked at the same time as far as it goes.
-    Ok(Value::Array(l.iter().map(|s| {
-        let mut v = json!({ "id": s.id, "name": s.name, "x": s.at.left, "y": s.at.top, "w": s.at.right - s.at.left, "h": s.at.bottom - s.at.top, "hz": s.hz, "main": s.main, "inside": s.inside }); let [warm, dim] = soft(&s.id); (v["warm"], v["dim"]) = (json!(warm), json!(dim));
+    // They answer slowly. Those that never did are shown at once by their name, and asked meanwhile.
+    let said = |id: &str| SAID.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().get(id).cloned();
+    if l.iter().all(|s| said(&s.id).is_some()) { return Ok(Value::Array(look(&l))); }
+    static BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if !BUSY.swap(true, Relaxed) { std::thread::spawn(|| { look(&all()); BUSY.store(false, Relaxed); }); }
+    Ok(Value::Array(l.iter().map(|s| said(&s.id).unwrap_or_else(|| { let mut v = plain(s); v["asked"] = json!(true); v })).collect()))
+}
+/// What is known without asking the screen.
+fn plain(s: &Screen) -> Value {
+    let [warm, dim] = soft(&s.id); json!({ "id": s.id, "name": s.name, "x": s.at.left, "y": s.at.top, "w": s.at.right - s.at.left, "h": s.at.bottom - s.at.top, "hz": s.hz, "main": s.main, "inside": s.inside, "warm": warm, "dim": dim })
+}
+/// Asks all of them, together.
+fn look(l: &[Screen]) -> Vec<Value> {
+    let one = |s: &Screen| { let v = ask_one(s); SAID.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(s.id.clone(), v.clone()); v };
+    std::thread::scope(|t| { let all: Vec<_> = l.iter().map(|s| { let s = Sent(s); t.spawn(move || { let s = s; one(s.0) }) }).collect(); all.into_iter().filter_map(|t| t.join().ok()).collect() })
+}
+/// The handle of a screen is only a number, which any thread may use.
+struct Sent<'a>(&'a Screen);
+unsafe impl Send for Sent<'_> {}
+fn ask_one(s: &Screen) -> Value {
+        let mut v = plain(s);
         let share = |k: &str, a: [u32; 2]| json!([k, a[0] as f64 / a[1] as f64]); let (mut set, mut choose) = (vec![], vec![]);
         if s.inside { if let Some(b) = Panel::open().and_then(|p| p.read()) { v["set"] = json!([share("brightness", b)]); return v; } }
         wire(s.handle, |h| {
@@ -147,7 +169,6 @@ pub fn answer(q: &Value) -> Result<Value, String> {
             for (k, code) in CODES { if whole && has(code).is_none() { continue; } match read(h, code) { Some(b) => set.push(share(k, b)), None if code == 0x10 && !whole => break, None => {} } }
             for (k, code) in CHOICES { let Some((_, l)) = has(code).filter(|a| a.1.len() > 1) else { continue }; let l: Vec<Value> = l.iter().filter_map(|v| word(k, *v).map(|n| json!([v, n]))).collect(); if l.len() < 2 { continue; } if let Some([now, _]) = read(h, code) { choose.push(json!({ "key": k, "value": now & 255, "options": l })); } }
         }); (v["set"], v["choose"]) = (json!(set), json!(choose)); v
-    }).collect()))
 }
 /// The evening came nearer or went. `anew`: also when nothing changed, because Windows forgets the colours when a screen comes back.
 pub fn evening(warm: f64, anew: bool) {

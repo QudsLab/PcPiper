@@ -24,9 +24,11 @@ impl Apps {
         all.sort_by(|a, b| { let o = if order == 0 { a.0.title.to_lowercase().cmp(&b.0.title.to_lowercase()) } else { value(b).total_cmp(&value(a)).then(b.0.v[1].total_cmp(&a.0.v[1])) }; if self.turned { o.reverse() } else { o } });
         ui.num(bar.cut_right(110.0), &{ let n = all.len(); format!("{n} app{}", if n == 1 { "" } else { "s" }) }, 13.0, t.soft); bar.cut_right(10.0); if !counted && ui.press_r(id("apps count", 0), &mut bar, "Show traffic of each app", "", How::Plain) { cx.count(); }
         // The name takes what the numbers leave.
-        let inner = r(at.x + 26.0, at.y + 60.0, at.w - 52.0, at.h - 66.0); let fixed: f32 = COLS.iter().map(|c| c.1 + 18.0).sum::<f32>() - 18.0; let first = inner.w - fixed; let extra = ((first - 360.0).max(0.0) * 0.6).floor(); let widths = COLS.map(|c| if c.1 == 0.0 { first - extra } else if c.0 == "Traffic, last minute" { c.1 + extra } else { c.1 });
-        let mut x = inner.x; let mut xs = [0.0; 10]; for (i, w) in widths.iter().enumerate() { xs[i] = x; x += w + 18.0; }
-        for (i, (n, _)) in COLS.iter().enumerate() {
+        let inner = r(at.x + 26.0, at.y + 60.0, at.w - 52.0, at.h - 66.0); // In a narrow window the name matters most, so what is asked for least goes first.
+        let mut there = [true; 10]; let room = |there: &[bool; 10]| inner.w - COLS.iter().zip(there).filter(|c| *c.1).map(|c| c.0.1 + 18.0).sum::<f32>() + 18.0; for i in [7, 1, 9, 6] { if room(&there) >= 190.0 { break; } there[i] = false; }
+        let first = room(&there); let extra = ((first - 360.0).max(0.0) * 0.6).floor(); let widths = COLS.map(|c| if c.1 == 0.0 { first - extra } else if c.0 == "Traffic, last minute" { c.1 + extra } else { c.1 });
+        let mut x = inner.x; let mut xs = [0.0; 10]; for (i, w) in widths.iter().enumerate() { if there[i] { xs[i] = x; x += w + 18.0; } }
+        for (i, (n, _)) in COLS.iter().enumerate().filter(|c| there[c.0]) {
             let n = if i == 1 && !counted { "CPU, last minute" } else { *n };
             let c = r(xs[i], inner.y, widths[i], 34.0); let hit = ui.spot(id("apps head", i), c, n, 6.0, 0, 0); let on = order == i; let ink = if on || hit.over { t.ink } else { t.soft };
             let up = on && (self.turned != (i == 0)); let label = if on { format!("{n} {}", if up { "↑" } else { "↓" }) } else { n.to_string() }; ui.text(c, &label, 13.0, ink, if on { B } else { W }, if i < 2 { AL } else { AR });
@@ -40,8 +42,8 @@ impl Apps {
             let c = r(p.x, p.y + i as f32 * 56.0, p.w, 56.0); if !ui.seen(c) { continue; }
             let hit = ui.spot(id("app", &a.app), c, &a.title, 0.0, 0, t.raise); if hit.click { go = Some(a.app.clone()); } if hit.right { let m = cx.app_items(&a.app, &a.title, &a.path); cx.menu(ui.mouse, m); } ui.line(c.x, c.low() - 1.0, c.w);
             cx.icon(ui, &a.path, xs[0], c.mid(), 28.0); ui.text(r(xs[0] + 42.0, c.y + 9.0, widths[0] - 46.0, 20.0), &a.title, 14.0, t.ink, W, AL); ui.word(r(xs[0] + 42.0, c.y + 29.0, widths[0] - 46.0, 18.0), &if a.n == 1 { "1 process".into() } else { format!("{} processes", a.n) }, 12.0, t.soft);
-            let w = r(xs[1], c.y + 11.0, widths[1], 34.0); if counted { match self.waves.get(&a.app).filter(|v| v.iter().any(|p| p[0] + p[1] > 0.0)) { Some(v) => ui.wave(id("apps wave", &a.app), w, v, small), None => ui.word(w, "Quiet", 12.5, t.faint) } } else if let Some(l) = cx.past.apps.get(&a.app) { let top = l.iter().map(|v| v[0]).fold(3.0, f64::max) * 1.15; ui.spark(id("apps cpu", &a.app), w, l.iter().map(|v| v[0]), Some(top), t.rx); }
-            for (k, s) in [some(a.rx, 1.0, rate), some(a.tx, 1.0, rate), some(a.v[0], 0.05, percent), bytes(a.v[1]), some(a.v[2], 0.1, percent), bytes(a.v[3]), some(a.v[4], 1.0, rate), n.to_string()].into_iter().enumerate() { let none = s == "0" || s.starts_with("0 ") || s == "0%"; ui.num(r(xs[k + 2] - 14.0, c.y, widths[k + 2] + 14.0, c.h), &s, 13.0, if none { t.faint } else if k + 2 == order { t.ink } else { t.soft }); }
+            let w = r(xs[1], c.y + 11.0, widths[1], 34.0); if !there[1] {} else if counted { match self.waves.get(&a.app).filter(|v| v.iter().any(|p| p[0] + p[1] > 0.0)) { Some(v) => ui.wave(id("apps wave", &a.app), w, v, small), None => ui.word(w, "Quiet", 12.5, t.faint) } } else if let Some(l) = cx.past.apps.get(&a.app) { let top = l.iter().map(|v| v[0]).fold(3.0, f64::max) * 1.15; let was = ui.dye(crate::look::CPU); let ink = ui.t.rx; ui.spark(id("apps cpu", &a.app), w, l.iter().map(|v| v[0]), Some(top), ink); ui.t = was; }
+            for (k, s) in [some(a.rx, 1.0, rate), some(a.tx, 1.0, rate), some(a.v[0], 0.05, percent), bytes(a.v[1]), some(a.v[2], 0.1, percent), bytes(a.v[3]), some(a.v[4], 1.0, rate), n.to_string()].into_iter().enumerate().filter(|c| there[c.0 + 2]) { let none = s == "0" || s.starts_with("0 ") || s == "0%"; ui.num(r(xs[k + 2] - 14.0, c.y, widths[k + 2] + 14.0, c.h), &s, 13.0, if none { t.faint } else if k + 2 == order { t.ink } else { t.soft }); }
         });
         if let Some(a) = go { cx.open = Some(a); }
     }

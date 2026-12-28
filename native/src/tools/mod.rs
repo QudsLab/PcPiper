@@ -9,18 +9,23 @@ pub mod speed;
 
 pub fn answer(v: &Value) -> Result<Value, String> {
     let (tool, q) = v.as_object().and_then(|o| o.iter().next()).ok_or("Nothing was asked.")?;
-    match tool.as_str() { "screens" => screens::answer(q), "evening" => evening::answer(q), "tray" => tray::answer(q), "speed" => speed::answer(q), "disk" => bench::answer(q), "packets" => packets::answer(q), "ground" => ground(), "account" => account::answer(q), "update" => update::answer(q), _ => Err("There is no such tool.".into()) }
+    match tool.as_str() { "screens" => screens::answer(q), "evening" => evening::answer(q), "tray" => tray::answer(q), "speed" => speed::answer(q), "disk" => bench::answer(q), "packets" => packets::answer(q), "ground" => ground(q), "account" => account::answer(q), "update" => update::answer(q), _ => Err("There is no such tool.".into()) }
 }
 /// What was set the last time is set again.
 pub fn resume() { packets::forget(); account::resume(); tidy(); screens::resume(); evening::resume(); }
-/// Takes in a picture that lies behind everything from now on. A smaller copy of it is kept, so the first one may go.
-fn ground() -> Result<Value, String> {
+/// Pictures for the ground of the window. A smaller copy of each is kept, so the first one may go.
+fn ground(q: &Value) -> Result<Value, String> {
+    if let Some(n) = q["drop"].as_i64() { return match std::fs::remove_file(picture(n)) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(format!("The picture could not be deleted: {e}")), _ => Ok(Value::Null) }; }
+    if q == "list" { let mut l: Vec<i64> = std::fs::read_dir(pictures()).into_iter().flatten().flatten().filter_map(|f| f.path().file_stem()?.to_str()?.parse().ok()).collect(); l.sort(); for n in &l { if let Ok(b) = std::fs::read(picture(*n)) { pcpiper_ui::texture::keep_small(*n, &b); } } return Ok(json!(l)); }
     let Some(from) = desk::ask_file("Pictures (*.jpg, *.png, *.webp, *.bmp)", "*.jpg;*.jpeg;*.png;*.webp;*.bmp")? else { return Ok(Value::Null) }; if std::fs::metadata(&from).map_err(|e| e.to_string())?.len() > 200 << 20 { return Err("This picture is too large.".into()); }
-    let small = pcpiper_ui::texture::shrink(&std::fs::read(&from).map_err(|e| e.to_string())?)?; std::fs::write(picture(), &small).map_err(|e| format!("The picture could not be kept: {e}"))?; pcpiper_ui::texture::own(small); Ok(json!({ "n": whoisthere_core::now() }))
+    let no = |e: std::io::Error| format!("The picture could not be kept: {e}"); let small = pcpiper_ui::texture::shrink(&std::fs::read(&from).map_err(|e| e.to_string())?)?; let n = whoisthere_core::now(); std::fs::create_dir_all(pictures()).map_err(no)?; std::fs::write(picture(n), &small).map_err(no)?; pcpiper_ui::texture::keep_small(n, &small); Ok(json!({ "n": n }))
 }
-fn picture() -> std::path::PathBuf { backend::data_dir().join("ground.jpg") }
-/// The own picture, before the first window is drawn.
-pub fn dress() { if let Ok(b) = std::fs::read(picture()) { pcpiper_ui::texture::own(b); } }
+fn pictures() -> std::path::PathBuf { backend::data_dir().join("grounds") }
+fn picture(n: i64) -> std::path::PathBuf { pictures().join(format!("{n}.jpg")) }
+/// Tells the window where its pictures are. Older versions kept only one, which gets its number now.
+pub fn dress() {
+    pcpiper_ui::texture::from(|n| { let to = picture(n); if !to.exists() { let old = backend::data_dir().join("ground.jpg"); if old.exists() && std::fs::create_dir_all(pictures()).is_ok() { let _ = std::fs::rename(old, &to); } } std::fs::read(to).ok() });
+}
 /// Before the program ends: the screens look as they did.
 pub fn close() { let _ = speed::answer(&json!("stop")); let _ = bench::answer(&json!("stop")); evening::stop(); screens::close(); packets::forget(); }
 /// The words of Windows for what went wrong.

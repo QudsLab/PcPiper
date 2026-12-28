@@ -51,9 +51,10 @@ impl Pen {
     pub fn fill(&self, m: &mut Pixmap, p: &Path, alpha: u8, by: Transform) { if self.c.fx.ramps.is_none() { m.fill_path(p, &self.ink(alpha, 0.0, 0.0), FillRule::Winding, by, None); } }
     pub fn draw(&self, m: &mut Pixmap, p: &Path, by: Transform) {
         let mut line = |wide: f32, ink: Paint, by: Transform| m.stroke_path(p, &ink, &Stroke { width: wide, line_join: LineJoin::Round, line_cap: LineCap::Round, ..Default::default() }, by, None);
-        if self.c.fx.ramps.is_none() { return line(self.wide, self.ink(255, 0.0, 0.0), by); }
+        let thick = [0.65, 1.0, 1.7][(self.c.fx.thick + 1) as usize];
+        if self.c.fx.ramps.is_none() { return line(self.wide * thick, self.ink(255, 0.0, 0.0), by); }
         // A round bar of metal: the colours on its sides, and along its upper half the light, which mirrors other colours.
-        let wide = self.wide * [2.0, 1.35][self.i];
+        let wide = self.wide * thick * [2.0, 1.35][self.i];
         line(wide, self.ink(255, 0.0, 0.0), by);
         if wide > 2.0 { line(wide * 0.26, self.ink(230, 0.5, 1.3), by.pre_translate(0.0, -wide * 0.16)); }
     }

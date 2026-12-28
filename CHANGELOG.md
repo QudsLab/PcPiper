@@ -19,14 +19,18 @@
 - Your place on the map can be chosen or hidden. Hidden, the lines grow out of a small box at the lower edge. The clock can be chosen too.
 - Any program can be added to the firewall, also one that was never seen.
 - The list of who uses something no longer hides the page behind it, and leads to the usage map.
-- A new logo that jumps and looks round now and then. "Moving logo" in the look turns that off.
+- A new logo that hops to and fro in the title bar, and does not rest while something loads. "Moving logo" in the look turns that off.
 - The usage map shows what is not used, and how much of the memory is.
 - Screens, packets and the speed test are pages of their own. AI access and the account are part of the settings.
 - Screens: shows what each screen really takes, with sharpness, loudspeaker, colour preset and input where there are any.
 - Speed test with Cloudflare, Speedtest and Fast, one after another, and their average: speed, ping, jitter, lost packets, ping while the line is full, and what the line is good enough for.
 - Disk: health of each disk, and how fast it reads and writes.
 - Sign in on the website, and it opens PcPiper by itself. No token to copy.
-- Sixteen backgrounds, or a picture of your own. The map colours by protocol in shades of green, and its right edge is no longer cut.
+- Every kind of graph can have colours of its own: network, processor, memory, graphics, disk, and heat and power. Colours can be chosen freely, lines can be thin or thick, and panels clear or solid. "Reset" puts the look back as it was.
+- Sixteen backgrounds, a plain colour, or pictures of your own, apart for dark and light. Your pictures stay in a list until you delete them.
+- As long as PcPiper has no administrator access, a button for it stays at the top. Windows asks once.
+- Pages answer sooner: several questions are answered at the same time, the names of screens come at once, and a background is made without holding up the window.
+- The map colours by protocol in shades of green, and its right edge is no longer cut.
 - A page that is still loading shows it, with a small moving dot graph.
 - Much less is written to the disk: of packets nobody can read only the beginning is kept, scans of drives are packed, and the two parts of PcPiper talk in a packed form. What an app reads and writes counts only what went to a disk.
 - A click on the busiest app in the small window opens that app.

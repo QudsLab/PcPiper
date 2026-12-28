@@ -30,12 +30,28 @@ fn blur(mut l: Vec<[f32; 3]>, w: usize, by: usize, round: bool) -> Vec<[f32; 3]>
 
 /// The grounds one can choose, by the name that is kept and the one that is shown.
 pub const GROUNDS: [(&str, &str); 16] = [("terraces", "Terraces"), ("dunes", "Dunes"), ("ripples", "Ripples"), ("cells", "Cells"), ("honeycomb", "Honeycomb"), ("dots", "Dots"), ("weave", "Weave"), ("mist", "Mist"), ("waves", "Waves"), ("scales", "Scales"), ("facets", "Facets"), ("loops", "Loops"), ("grid", "Grid"), ("bricks", "Bricks"), ("stars", "Stars"), ("rain", "Rain")];
-/// Before the number of a picture of one's own. The number changes with each new one.
+/// Before the number of a picture of one's own.
 pub const OWN: &str = "own ";
-/// That picture, as a small file. It is only unpacked when the window needs it.
-static PICTURE: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(vec![]);
-pub fn own(file: Vec<u8>) { *PICTURE.lock().unwrap_or_else(|e| e.into_inner()) = file; }
-fn opened() -> Option<image::RgbImage> { let b = PICTURE.lock().unwrap_or_else(|e| e.into_inner()); if b.is_empty() { return None; } image::load_from_memory(&b).ok().map(|i| i.into_rgb8()) }
+/// Nothing on it: the colour of the theme, or the one that is named after it.
+pub const PLAIN: &str = "plain";
+/// Where the pictures come from, by their number. A file is only opened when the window needs it.
+type From = Box<dyn Fn(i64) -> Option<Vec<u8>> + Send>;
+static FROM: std::sync::Mutex<Option<From>> = std::sync::Mutex::new(None);
+pub fn from(f: impl Fn(i64) -> Option<Vec<u8>> + Send + 'static) { *FROM.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(f)); }
+fn opened(name: &str) -> Option<image::RgbImage> { let n = number(name)?; let b = FROM.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|f| f(n))?; image::load_from_memory(&b).ok().map(|i| i.into_rgb8()) }
+/// The number in the name of a ground.
+pub fn number(name: &str) -> Option<i64> { name.strip_prefix(OWN)?.split(' ').next()?.parse().ok() }
+/// A small look at each picture that is kept, the newest first.
+static SMALL: std::sync::Mutex<Vec<(i64, Buffer)>> = std::sync::Mutex::new(vec![]);
+pub fn keep_small(n: i64, file: &[u8]) { let Ok(i) = image::load_from_memory(file) else { return }; let c = cut(&i.into_rgb8(), 172, 112); let b = Buffer::clone_from_slice(c.as_raw(), 172, 112); let mut g = SMALL.lock().unwrap_or_else(|e| e.into_inner()); g.retain(|p| p.0 != n); g.push((n, b)); g.sort_by_key(|p| -p.0); }
+pub fn drop_small(n: i64) { SMALL.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| p.0 != n); }
+pub fn small() -> Vec<i64> { SMALL.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|p| p.0).collect() }
+pub fn small_of(n: i64) -> Image { SMALL.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|p| p.0 == n).map_or_else(Image::default, |p| Image::from_rgb8(p.1.clone())) }
+/// A colour of one's own for the ground, as far as words are still easy to read on it: a dark theme wants it dark, a light one light.
+pub fn fitted(t: &Tones, name: &str) -> u32 {
+    let Some(mut c) = name.strip_prefix(PLAIN).and_then(crate::look::hex) else { return t.page & 0xff_ffff }; let end = if t.dark { 0.0 } else { 255.0 };
+    for _ in 0..40 { if crate::look::contrast(c, t.soft & 0xff_ffff) >= 3.6 && crate::look::contrast(c, t.ink & 0xff_ffff) >= 7.0 { break; } let v = parts(c).map(|v| (v + (end - v) * 0.08 + if t.dark { -0.5 } else { 0.5 }).round().clamp(0.0, 255.0) as u32); c = v[0] << 16 | v[1] << 8 | v[2]; } c
+}
 /// Takes in a picture of any size. Gives back a file that is large enough for a screen and small on the disk.
 pub fn shrink(file: &[u8]) -> Result<Vec<u8>, String> {
     const SIDE: u32 = 2560; let no = |_| "PcPiper can not read this picture. It takes JPG, PNG, WebP and BMP.".to_string();
@@ -91,10 +107,21 @@ pub fn sample(t: &Tones, name: &str, w: f32, h: f32, scale: f32) -> Image {
     let (page, ink, s) = (parts(t.page), parts(t.ink), Shape::new(name, t.dark, scale * 0.6)); let (nw, nh) = ((w * scale) as u32, (h * scale) as u32); let mut b = Buffer::new(nw, nh);
     for (i, o) in b.make_mut_slice().iter_mut().enumerate() { let v = s.at((i as u32 % nw) as f32 / scale * 1.7 + 60.0, (i as u32 / nw) as f32 / scale * 1.7 + 40.0) * 1.25; let c: [u8; 3] = std::array::from_fn(|k| (page[k] + (ink[k] - page[k]) * v).round().clamp(0.0, 255.0) as u8); *o = Rgb8Pixel::new(c[0], c[1], c[2]); } Image::from_rgb8(b)
 }
-/// The ground, and the glass on it.
-/// `size`: of the window, which a picture of one's own fills. The last two say how large one tile is.
-pub fn tiles(t: &Tones, name: &str, scale: f32, size: (f32, f32)) -> (Image, Image, (f32, f32)) {
-    if name.starts_with(OWN) { if let Some(i) = opened() { return photo(t, &i, name, scale, size); } }
+/// The ground, and the glass on it, as they are made. It takes a moment, so it is done away from the windows.
+pub struct Made { ground: Buffer, glass: Buffer, scale: f32, /** How large one tile is. */ pub size: (f32, f32) }
+/// From now on this is what the window lies on.
+pub fn lay(m: Made) -> (Image, Image) { let out = (Image::from_rgb8(m.ground.clone()), Image::from_rgb8(m.glass.clone())); GROUND.with(|g| *g.borrow_mut() = Some((m.ground, m.scale, HashMap::new(), m.glass))); out }
+/// How much of the ground the glass lets through.
+pub const GLASS: [(&str, &str, f32); 3] = [("clear", "Clear", 0.25), ("", "Frosted", 0.45), ("solid", "Solid", 0.82)];
+fn flat(t: &Tones, c: u32, scale: f32, own: f32) -> Made {
+    const SIDE: f32 = 128.0; let n = (SIDE * scale).round() as usize; let (page, panel) = (parts(c), parts(t.panel)); let mut ground = Buffer::new(n as u32, n as u32); ground.make_mut_slice().fill(Rgb8Pixel::new(page[0] as u8, page[1] as u8, page[2] as u8));
+    let mut glass = Buffer::new(n as u32, n as u32); for (i, o) in glass.make_mut_slice().iter_mut().enumerate() { let g = grain(i % n, i / n) * 1.2; let c: [u8; 3] = std::array::from_fn(|k| (panel[k] * own + page[k] * (1.0 - own) + if t.dark { 4.0 } else { 3.0 } + g).round().clamp(0.0, 255.0) as u8); *o = Rgb8Pixel::new(c[0], c[1], c[2]); }
+    Made { ground, glass, scale, size: (n as f32 / scale, n as f32 / scale) }
+}
+/// `size`: of the window, which a picture of one's own fills. `glass`: one of the names above.
+pub fn make(t: &Tones, name: &str, scale: f32, size: (f32, f32), glass: &str) -> Made {
+    let own = GLASS.iter().find(|g| g.0 == glass).map_or(0.45, |g| g.2); if name.starts_with(PLAIN) { return flat(t, fitted(t, name), scale, own); }
+    if name.starts_with(OWN) { if let Some(i) = opened(name) { return photo(t, &i, name, scale, size, own); } }
     let n = (SIZE * scale).round() as usize; let (page, ink, panel) = (parts(t.page), parts(t.ink), parts(t.panel)); let shape = Shape::new(name, t.dark, scale);
     let mut l = vec![[0f32; 3]; n * n]; let cores = std::thread::available_parallelism().map_or(2, |n| n.get()).min(4);
     std::thread::scope(|s| for (part, rows) in l.chunks_mut(n * n.div_ceil(cores)).enumerate() { let shape = &shape; s.spawn(move || for (i, p) in rows.iter_mut().enumerate() { let j = i / n + part * n.div_ceil(cores); let v = shape.at((i % n) as f32 / n as f32 * SIZE, j as f32 / n as f32 * SIZE); *p = std::array::from_fn(|k| page[k] + (ink[k] - page[k]) * v); }); });
@@ -102,25 +129,23 @@ pub fn tiles(t: &Tones, name: &str, scale: f32, size: (f32, f32)) -> (Image, Ima
     let ground = paint(&l); let soft = blur(l, n, (4.0 * scale) as usize, true); let even = soft.iter().fold([0f64; 3], |s, v| std::array::from_fn(|i| s[i] + v[i] as f64)).map(|v| (v / (n * n) as f64) as f32);
     // A light panel is nearly white already, so more of the ground comes through: only below white is there room for lighter and darker.
     // What the blur leaves is stretched again, so light and dark still move behind the glass.
-    let glass: Vec<[f32; 3]> = soft.iter().enumerate().map(|(i, v)| { let g = grain(i % n, i / n) * if t.dark { 1.9 } else { 1.7 }; std::array::from_fn(|k| if t.dark { panel[k] * 0.45 + even[k] * 0.55 + 4.0 + (v[k] - even[k]) * 1.05 } else { panel[k] * 0.45 + even[k] * 0.55 + 3.0 + (v[k] - even[k]) * 1.05 } + g) }).collect();
-    let glass = paint(&glass); let out = (Image::from_rgb8(ground.clone()), Image::from_rgb8(glass.clone()), (SIZE, SIZE)); GROUND.with(|g| *g.borrow_mut() = Some((ground, scale, HashMap::new(), glass))); out
+    let glass: Vec<[f32; 3]> = soft.iter().enumerate().map(|(i, v)| { let g = grain(i % n, i / n) * if t.dark { 1.9 } else { 1.7 }; std::array::from_fn(|k| if t.dark { panel[k] * own + even[k] * (1.0 - own) + 4.0 + (v[k] - even[k]) * 1.9 * (1.0 - own) } else { panel[k] * own + even[k] * (1.0 - own) + 3.0 + (v[k] - even[k]) * 1.9 * (1.0 - own) } + g) }).collect();
+    Made { ground, glass: paint(&glass), scale, size: (SIZE, SIZE) }
 }
 /// How much of a picture shows, by the word after its number.
 pub const SHOWS: [(&str, &str, f32); 3] = [("soft", "A little", 0.34), ("half", "Half", 0.6), ("full", "All", 1.0)];
-fn photo(t: &Tones, i: &image::RgbImage, name: &str, scale: f32, size: (f32, f32)) -> (Image, Image, (f32, f32)) {
+fn photo(t: &Tones, i: &image::RgbImage, name: &str, scale: f32, size: (f32, f32), own: f32) -> Made {
     let (w, h) = (((size.0 * scale).round() as u32).max(16), ((size.1 * scale).round() as u32).max(16)); let c = cut(i, w, h); let (page, panel) = (parts(t.page), parts(t.panel)); let much = SHOWS.iter().find(|s| name.ends_with(s.0)).map_or(0.6, |s| s.2);
     let mut ground = Buffer::new(w, h); for (o, p) in ground.make_mut_slice().iter_mut().zip(c.pixels()) { let v: [u8; 3] = std::array::from_fn(|k| (page[k] + (p.0[k] as f32 - page[k]) * much) as u8); *o = Rgb8Pixel::new(v[0], v[1], v[2]); } drop(c);
     // Behind the glass everything is soft, so it is blurred at a quarter of the size, which takes a sixteenth of the time.
     let (sw, sh) = ((w / 4).max(4), (h / 4).max(4)); let small = image::imageops::resize(&cut(i, sw, sh), sw, sh, image::imageops::FilterType::Triangle); let l: Vec<[f32; 3]> = small.pixels().map(|p| std::array::from_fn(|k| page[k] + (p.0[k] as f32 - page[k]) * much)).collect(); let l = blur(l, sw as usize, ((3.5 * scale) as usize).max(3), false);
-    let own = if t.dark { 0.66 } else { 0.68 }; let mut glass = Buffer::new(w, h); let (sw, sh) = (sw as usize, sh as usize);
+    let own = own * 0.62 + 0.38; let mut glass = Buffer::new(w, h); let (sw, sh) = (sw as usize, sh as usize);
     for (n, o) in glass.make_mut_slice().iter_mut().enumerate() {
         let (px, py) = (n % w as usize, n / w as usize); let (fx, fy) = ((px as f32 / 4.0 - 0.375).clamp(0.0, sw as f32 - 1.001), (py as f32 / 4.0 - 0.375).clamp(0.0, sh as f32 - 1.001)); let (ix, iy) = (fx as usize, fy as usize); let (dx, dy) = (fx - ix as f32, fy - iy as f32); let a = iy * sw + ix; let g = grain(px, py) * 1.6;
         let c: [u8; 3] = std::array::from_fn(|k| { let v = (l[a][k] * (1.0 - dx) + l[a + 1][k] * dx) * (1.0 - dy) + (l[a + sw][k] * (1.0 - dx) + l[a + sw + 1][k] * dx) * dy; (panel[k] * own + v * (1.0 - own) + g).round().clamp(0.0, 255.0) as u8 }); *o = Rgb8Pixel::new(c[0], c[1], c[2]);
     }
-    let out = (Image::from_rgb8(ground.clone()), Image::from_rgb8(glass.clone()), (w as f32 / scale, h as f32 / scale)); GROUND.with(|g| *g.borrow_mut() = Some((ground, scale, HashMap::new(), glass))); out
+    Made { ground, glass, scale, size: (w as f32 / scale, h as f32 / scale) }
 }
-/// A small look at the own picture.
-pub fn own_sample(w: f32, h: f32, scale: f32) -> Image { let (w, h) = (((w * scale) as u32).max(1), ((h * scale) as u32).max(1)); let mut b = Buffer::new(w, h); if let Some(i) = opened() { for (o, p) in b.make_mut_slice().iter_mut().zip(cut(&i, w, h).pixels()) { *o = Rgb8Pixel::new(p.0[0], p.0[1], p.0[2]); } } Image::from_rgb8(b) }
 /// The ground outside of a round corner, to lay over the square one of the glass. `x` and `y`: where the corner picture begins in the window. 0 top left, 1 top right, 2 low left, 3 low right.
 pub fn corner(x: f32, y: f32, which: i32) -> Image {
     GROUND.with(|g| {
@@ -176,8 +201,13 @@ mod tests {
     fn takes_a_picture_of_ones_own() {
         let mut i = image::RgbImage::new(3000, 1000); for (x, _, p) in i.enumerate_pixels_mut() { p.0 = if x < 1500 { [250, 20, 20] } else { [20, 20, 250] }; } let mut f = std::io::Cursor::new(vec![]); i.write_to(&mut f, image::ImageFormat::Png).unwrap();
         let small = shrink(f.get_ref()).unwrap(); let back = image::load_from_memory(&small).unwrap(); assert_eq!((back.width(), back.height()), (2560, 853)); assert!(shrink(b"no picture").is_err());
-        let t = Tones::of("ash", "liquid", ""); own(small); let (a, b, s) = tiles(&t, "own 5 full", 1.0, (400.0, 300.0)); assert_eq!(s, (400.0, 300.0)); let (a, b) = (a.to_rgb8().unwrap(), b.to_rgb8().unwrap()); let (l, r) = (a.as_slice()[150 * 400 + 40], a.as_slice()[150 * 400 + 360]); assert!(l.r > 230 && l.b < 40 && r.b > 230 && r.r < 40); let g = b.as_slice()[150 * 400 + 40]; assert!(g.r > g.b + 40 && g.r < 150, "{g:?}");
-        assert_eq!(corner(390.0, 290.0, 3).size().width, 12); own(vec![]); assert_eq!(tiles(&t, "own 5 full", 1.0, (400.0, 300.0)).2, (SIZE, SIZE), "a lost picture is no trouble");
+        let t = Tones::of("ash", "liquid", ""); keep_small(5, &small); assert_eq!((super::small(), small_of(5).size().width), (vec![5], 172)); from(move |n| (n == 5).then(|| small.clone())); let m = make(&t, "own 5 full", 1.0, (400.0, 300.0), ""); assert_eq!(m.size, (400.0, 300.0)); let (a, b) = lay(m); let (a, b) = (a.to_rgb8().unwrap(), b.to_rgb8().unwrap()); let (l, r) = (a.as_slice()[150 * 400 + 40], a.as_slice()[150 * 400 + 360]); assert!(l.r > 230 && l.b < 40 && r.b > 230 && r.r < 40); let g = b.as_slice()[150 * 400 + 40]; assert!(g.r > g.b + 40 && g.r < 150, "{g:?}");
+        assert_eq!(corner(390.0, 290.0, 3).size().width, 12); drop_small(5); assert!(super::small().is_empty()); assert_eq!(make(&t, "own 6 full", 1.0, (400.0, 300.0), "").size, (SIZE, SIZE), "a lost picture is no trouble");
+    }
+    #[test]
+    fn words_can_be_read_on_every_colour() {
+        for (theme, ..) in crate::look::THEMES { let t = Tones::of(theme, "sky", ""); for i in 0..60 { let c = crate::look::hsl(i as f32 / 60.0, 1.0, (i % 7) as f32 / 6.0); let f = fitted(&t, &format!("plain #{c:06x}")); assert!(crate::look::contrast(f, t.soft & 0xff_ffff) >= 3.5 && crate::look::contrast(f, t.ink & 0xff_ffff) >= 6.9, "{theme} {c:06x} {f:06x}"); } assert_eq!(fitted(&t, "plain"), t.page & 0xff_ffff); }
+        let t = Tones::of("ash", "sky", ""); assert_eq!(fitted(&t, "plain #101a2c"), 0x101a2c, "what can be read stays as it is"); let m = make(&t, "plain #101a2c", 1.5, (900.0, 700.0), "solid"); assert_eq!(m.ground.as_slice()[9], Rgb8Pixel::new(0x10, 0x1a, 0x2c)); assert_eq!(m.size, (128.0, 128.0));
     }
     #[test]
     fn a_blur_keeps_the_light() {

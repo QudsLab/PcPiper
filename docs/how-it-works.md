@@ -102,7 +102,17 @@ It only touches the places in `crates/core/src/junk.rs`: your own temporary file
 
 ## Memory
 
-Measured on 27 December 2026 as Task Manager counts it. The part in the background: 21 MB. The window while it is used: 60 to 64 MB beside that. During a scan of a drive with 1.1 million files the window took 73 MB. It depends on the size of the window, the length of your history and the number of files.
+Measured on 28 December 2026 on Windows 11 with a window of 1920 by 1080, as Task Manager counts it (private working set), four times a second:
+
+| | Memory of the window |
+| --- | --- |
+| Open, at rest | 34 MB, at most 40 MB |
+| A full scan of a drive with 1.4 million files while every page is opened | 96 MB, at most 112 MB |
+| After the scan, on the Disk page, with the small window too | 118 MB, at most 119 MB |
+
+The part in the background takes another 16 MB. The history was new, so a long one can take more. Not measured: capturing packets, Tor and other tunnels, looking for copies, a picture of your own, a 4K screen, larger drives, Linux and macOS.
+
+The jumping logo takes about a tenth of one processor core while PcPiper is the window in use. "Moving logo" turns it off.
 
 ## On Linux
 

@@ -29,14 +29,16 @@ pub fn open(w: &BigWindow) {
     win.with_winit_window(|w| w.focus_window());
     tick(w.as_weak(), Duration::from_millis(1));
 }
+/// Pictures with example numbers do not tell where they were made.
+fn zone() -> i64 { if example() { 0 } else { desk::zone() } }
 /// Another window or a link leads to a place in this one.
-pub enum To { Account, App(String), Page(usize), Here }
+pub enum To { Account, App(String), Page(usize), Here, /** For tests. */ #[cfg(debug_assertions)] Do(fn(&mut Shell)) }
 pub static WINDOW: std::sync::OnceLock<slint::Weak<BigWindow>> = std::sync::OnceLock::new();
-pub fn go(to: To) { if let Some(w) = WINDOW.get() { let _ = w.upgrade_in_event_loop(move |w| { open(&w); shell(|s| match to { To::Account => s.turn(pcpiper_ui::shell::SETTINGS), To::App(a) => s.cx.open = Some(a), To::Page(p) => s.turn(p), To::Here => {} }); wake(&w.as_weak()); }); } }
+pub fn go(to: To) { if let Some(w) = WINDOW.get() { let _ = w.upgrade_in_event_loop(move |w| { open(&w); shell(|s| match to { To::Account => s.turn(pcpiper_ui::shell::SETTINGS), To::App(a) => s.cx.open = Some(a), To::Page(p) => s.turn(p), To::Here => {}, #[cfg(debug_assertions)] To::Do(f) => f(s) }); wake(&w.as_weak()); }); } }
 /// Colours and kinds of graphs, for the whole window.
 fn dress(w: &BigWindow, l: &Look) {
-    let c = look::dress(w, l.theme(), &l.pair, &l.line);
-    let hair = look::colours(l.theme(), &l.pair, &l.line).0[4];
+    // All of the Traffic page is about the network.
+    let c = look::dress(w, l.theme(), l.pair_of(look::NET), &l.fx()); let hair = look::colours(l.theme(), &l.pair, "").0[4];
     with(w, |p, w| { (p.colours, p.hair, p.kind, p.small) = (c, hair, l.graph, l.small); p.restyle(w); });
 }
 /// What the shell wants from the window.
@@ -62,20 +64,22 @@ fn closed(w: &BigWindow) {
 /// Draws, and comes back when the picture has moved far enough to be seen.
 fn tick(w: slint::Weak<BigWindow>, after: Duration) {
     thread_local! { static TIMER: slint::Timer = slint::Timer::default(); }
+    #[cfg(debug_assertions)] LASTS.set(Some(Instant::now() + after));
     TIMER.with(|t| t.start(slint::TimerMode::SingleShot, after, move || {
         let Some(b) = w.upgrade() else { return };
         if !SEEN.big.load(Relaxed) { return; }
+        #[cfg(debug_assertions)] let watch = Watch::new(b.get_page());
         let win = b.window();
         if win.with_winit_window(|w| w.is_minimized().unwrap_or(false)).unwrap_or(false) { return tick(w.clone(), Duration::from_millis(300)); }
-        b.set_large(win.is_maximized());
+        b.set_large(win.is_maximized()); let front = win.with_winit_window(|w| w.has_focus()).unwrap_or(true); shell(|s| s.front(front));
         thread_local! { static SIZE: Cell<(u32, u32, f32)> = const { Cell::new((0, 0, 0.0)) }; static GRAPH: Cell<(f32, f32, f32)> = const { Cell::new((0.0, 0.0, 0.0)) }; }
         let size = (win.size().width, win.size().height, win.scale_factor());
         if SIZE.replace(size) != size { DUE.set(None); }
         let mut next = Duration::from_millis(300);
         if DUE.get().is_none_or(|d| d <= Instant::now()) {
-            // The traffic has pictures of its own, so its colours come before the first frame in them.
-            if let Some(l) = shell(|s| s.look().clone()) { if DRESSED.with(|d| d.borrow().as_ref() != Some(&l)) { dress(&b, &l); DRESSED.set(Some(l)); } }
-            let wait = shell(|s| s.frame(&b, clock())).unwrap_or(Duration::from_millis(100));
+            let woken = DUE.get().is_none(); let wait = shell(|s| s.frame(&b, clock(), woken)).unwrap_or(Duration::from_millis(100));
+            // The traffic has pictures of its own, so they change together with the rest.
+            if let Some(l) = shell(|s| s.shown().clone()) { if DRESSED.with(|d| d.borrow().as_ref() != Some(&l)) { dress(&b, &l); DRESSED.set(Some(l)); } }
             DUE.set(Some(Instant::now() + wait));
             for (tag, job) in shell(|s| s.jobs()).unwrap_or_default() { does::it(b.as_weak(), tag, job); }
             wishes(&b);
@@ -88,17 +92,31 @@ fn tick(w: slint::Weak<BigWindow>, after: Duration) {
             if GRAPH.replace(size) != size { with(&b, |p, w| p.window_changed(w)); }
             next = next.min(with(&b, |p, w| p.paint(w, clock())).unwrap_or(Duration::from_millis(50)));
         }
+        #[cfg(debug_assertions)] watch.end();
         tick(w.clone(), next.max(Duration::from_millis(1)));
     }));
 }
+/// For tests, with PCPIPER_WATCH: says when the window was held up, by its own drawing or by putting it on the screen.
+#[cfg(debug_assertions)]
+struct Watch { began: Instant, page: i32, on: bool }
+#[cfg(debug_assertions)]
+impl Watch {
+    fn new(page: i32) -> Watch {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); let on = *ON.get_or_init(|| std::env::var_os("PCPIPER_WATCH").is_some());
+        let began = Instant::now(); if on { if let Some(l) = LASTS.get() { let late = began.saturating_duration_since(l); if late > Duration::from_millis(30) { eprintln!("WATCH page {page} screen {} ms", late.as_millis()); } } } Watch { began, page, on }
+    }
+    fn end(self) { if !self.on { return; } { thread_local! { static SINCE: Cell<Option<Instant>> = const { Cell::new(None) }; } let on = shell(|s| s.loads()).unwrap_or(false); match SINCE.get() { None if on => SINCE.set(Some(self.began)), Some(t) if !on => { eprintln!("WATCH page {} waited {} ms", self.page, t.elapsed().as_millis()); SINCE.set(None); } _ => {} } } let t = self.began.elapsed(); if t > Duration::from_millis(20) { eprintln!("WATCH page {} draw {} ms", self.page, t.as_millis()); } }
+}
+#[cfg(debug_assertions)]
+thread_local! { static LASTS: Cell<Option<Instant>> = const { Cell::new(None) }; }
 /// The answer to something the shell asked.
 pub fn answer(w: &slint::Weak<BigWindow>, tag: pcpiper_ui::shell::Tag, a: pcpiper_ui::shell::Answer) { shell(|s| s.answer(tag, a)); wake(w); }
 
 pub fn prepare(w: &BigWindow, small: slint::Weak<SmallWindow>, tell: mpsc::Sender<()>) {
     w.global::<pcpiper_ui::Look>().on_corner(|x, y, which, _| pcpiper_ui::texture::corner(x, y, which));
     let _ = WINDOW.set(w.as_weak());
-    PAGE.with(|p| *p.borrow_mut() = Some(Traffic::new(w, desk::zone())));
-    SHELL.with(|s| { let mut new = Shell::new(w, desk::zone()); new.start(); *s.borrow_mut() = Some(new); });
+    PAGE.with(|p| *p.borrow_mut() = Some(Traffic::new(w, zone())));
+    SHELL.with(|s| { let mut new = Shell::new(w, zone()); new.start(); *s.borrow_mut() = Some(new); });
     let me = w.as_weak();
     w.window().on_close_requested(move || { if let Some(w) = me.upgrade() { closed(&w); } slint::CloseRequestResponse::HideWindow });
     let say = tell.clone();

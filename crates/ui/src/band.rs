@@ -71,8 +71,9 @@ impl Time {
         let a = (c - n * (c - self.f.0) / had).clamp(0.0, 1.0 - n); self.f = (a, a + n); if !self.live() { cx.stale(self.to, "time"); } true
     }
 
-    /// One chart. True: a time was chosen in it.
-    pub fn band(&mut self, ui: &mut Ui, at: R, d: &Def, choose: bool, face: Face) -> bool {
+    /// One chart, in the colours of what it is about. True: a time was chosen in it.
+    pub fn band(&mut self, ui: &mut Ui, at: R, d: &Def, choose: bool, face: Face) -> bool { let was = ui.dye(crate::look::part_of(d.sign)); let out = self.one(ui, at, d, choose, face); ui.t = was; out }
+    fn one(&mut self, ui: &mut Ui, at: R, d: &Def, choose: bool, face: Face) -> bool {
         let t = ui.t; let all = at; let mut at = at; let (bare, tight) = (face == Face::Bare, face == Face::Tight); if !bare { ui.panel(at); at = at.inset(if tight { 11.0 } else { 16.0 }, 0.0); at.cut_low(if tight { 9.0 } else { 4.0 }); }
         let head = at.cut_top(match face { Face::Bare => 22.0, Face::Tight => 30.0, _ => HEAD }); let foot = at.cut_low(if tight { 0.0 } else { FOOT }); let plot = r(at.x.round(), at.y.round(), at.w.floor(), at.h.floor()); if plot.w < 20.0 || plot.h < 20.0 { return false; }
         let (mut a, mut b) = self.view(); let px = (b - a) / (plot.w * ui.scale) as f64;

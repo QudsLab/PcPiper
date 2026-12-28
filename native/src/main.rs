@@ -46,6 +46,7 @@ fn thrifty() { std::thread::sleep(Duration::from_secs(12)); let mut n = 0; loop 
 fn ask(q: &Request) -> whoisthere_core::Res<Reply> {
     #[cfg(debug_assertions)]
     if demo::wanted() { return demo::answer(q).ok_or("Not in the example".into()); }
+    #[cfg(debug_assertions)] { static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); if *ON.get_or_init(|| std::env::var_os("PCPIPER_WATCH").is_some()) { let t = std::time::Instant::now(); let a = backend::ask(q); if t.elapsed() > Duration::from_millis(60) { let mut n = format!("{q:?}"); n.truncate(60); eprintln!("ASK {} ms {n}", t.elapsed().as_millis()); } return a; } }
     backend::ask(q)
 }
 fn setting(key: &str) -> Value { match ask(&Request::Setting { key: key.into() }) { Ok(Reply::Setting(Some(s))) => serde_json::from_str(&s).unwrap_or_default(), _ => Value::Null } }
@@ -122,12 +123,14 @@ fn main() -> Result<(), slint::PlatformError> {
 }
 fn start(only_small: bool) -> Result<(), slint::PlatformError> {
     if !example() {
-        #[cfg(windows)] { let _ = backend::LET_GO.set(setup::let_go); backend::wake(); }
+        #[cfg(windows)] { let _ = backend::LET_GO.set(setup::let_go); backend::WAKES.store(true, Relaxed); }
         whoisthere_core::parts::keep_in(backend::data_dir().join("programs"));
         if !old_runs() { std::thread::spawn(tunnels::tidy); }
         // The collector names the connections of the search for free servers, so nobody takes them for something else.
         let _ = whoisthere_core::free::TELL.set(|ips| { let _ = ask(&Request::Tries { ips }); });
     }
+    // The thread of the windows comes before the ones that count and scan, so a busy computer does not make them stutter.
+    #[cfg(windows)] unsafe { use windows_sys::Win32::System::Threading::*; SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL); }
     select()?;
     let (tell, wake) = mpsc::channel::<()>();
     if !example() { tools::dress(); }

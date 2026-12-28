@@ -17,8 +17,13 @@ jobs:
       # Tests that read real hardware or measure a busy computer have no use on a rented one.
       - if: runner.os == 'Windows'
         run: 'cargo test --workspace --locked -- --skip engine:: --skip win::'
-      - if: runner.os != 'Windows'
+      - if: runner.os == 'Linux'
         run: cargo test --locked -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui
+      # One after another, so the name of a test that ends the whole program is the last word.
+      - if: runner.os == 'macOS'
+        run: cargo test --locked --no-fail-fast -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui -- --test-threads=1 --nocapture
+      - if: failure() && runner.os == 'macOS'
+        run: sleep 8; for f in ~/Library/Logs/DiagnosticReports/*.ips; do echo "== $f"; python3 -c "import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; r=json.loads(t); print(r.get('exception'), r.get('asi')); [print(i, x.get('symbol'), r['usedImages'][x['imageIndex']].get('name')) for i,x in enumerate(r['threads'][r.get('faultingThread',0)]['frames'][:30])]" "$f"; done
 
   windows:
     strategy: {fail-fast: false, matrix: {include: [{on: windows-latest, chip: x64, file: setup}, {on: windows-11-arm, chip: arm64, file: arm64-setup}]}}

@@ -99,14 +99,14 @@ impl Ui {
         self.push(Piece { r: at, frost: true, ..Default::default() }); }
     /// Frosted glass over a page: the page itself is blurred behind it. Without a picture of the page it lets nothing through.
     pub fn sheet(&mut self, at: R) {
-        let t = self.t; self.sheets += 1; let edge = t.edge(); let (w, h) = (self.size.0 as i32, self.size.1 as i32);
-        match self.back.take() { Some(b) if b.key == (w, h, t.page) => { let p = self.kept(id("sheet glass", self.sheets), id("", ([at.x, at.y, at.w, at.h].map(|v| (v * 4.0) as i32), b.n)), |k| b.glass(at, &t, k)); self.back = Some(b); self.picture(at, p, true, 0); } b => { self.back = b; self.rect(at, t.panel, 0, 12.0); } }
+        let t = self.t; self.sheets += 1; let edge = t.edge(); let key = self.back_key();
+        match self.back.take() { Some(b) if b.key == key => { let p = self.kept(id("sheet glass", self.sheets), id("", ([at.x, at.y, at.w, at.h].map(|v| (v * 4.0) as i32), b.n)), |k| b.glass(at, &t, k)); self.back = Some(b); self.picture(at, p, true, 0); } b => { self.back = b; self.rect(at, t.panel, 0, 12.0); } }
         self.rect(at, 0, edge, 12.0);
     }
     /// Something asks for all attention: what lies behind it goes soft.
     pub fn veil(&mut self) {
-        let t = self.t; let all = r(0.0, 0.0, self.size.0, self.size.1); self.sheets += 1; self.veiled = true;
-        match self.back.take() { Some(b) if b.key == (all.w as i32, all.h as i32, t.page) => { let p = self.kept(id("veil", 0), b.n, |k| b.veil(&t, k)); self.back = Some(b); self.picture(all.inset(-4.0, -4.0), p, false, 0); } b => { self.back = b; self.rect(all, if t.dark { 0x8000_0000 } else { 0x3800_0000 }, 0, 0.0); } }
+        let t = self.t; let all = r(0.0, 0.0, self.size.0, self.size.1); self.sheets += 1; self.veiled = true; let key = self.back_key();
+        match self.back.take() { Some(b) if b.key == key => { let p = self.kept(id("veil", 0), b.n, |k| b.veil(&t, k)); self.back = Some(b); self.picture(all.inset(-4.0, -4.0), p, false, 0); } b => { self.back = b; self.rect(all, if t.dark { 0x8000_0000 } else { 0x3800_0000 }, 0, 0.0); } }
     }
     pub fn line(&mut self, x: f32, y: f32, w: f32) { let c = self.t.hair; self.rect(r(x, y, w, 1.0), c, 0, 0.0); }
     pub fn dot(&mut self, x: f32, y: f32, size: f32, c: u32) { self.rect(r(x - size / 2.0, y - size / 2.0, size, size), c, 0, size / 2.0); }
@@ -208,6 +208,22 @@ impl Ui {
         }
         self.mushroom(id("logo", high as i32), x, y, high, high, step);
     }
+    /// The logo in the bar: it turns, hops to the other end of its stage and back, and rests a little. While something loads, or with the pointer on it, it does not rest.
+    pub fn roam(&mut self, x: f32, y: f32, high: f32) -> f32 {
+        let wide = high * 122.0 / 63.0; let at = r(x, y, wide, high); self.roams.2 = at.has(self.mouse) || self.loading.1 >= self.clock - 0.3; let i = self.at().1.len(); self.roam_at = Some((*self.stack_top(), i, at)); let step = self.roam_step(self.clock).0; self.mushroom(id("roam", 0), x, y, wide, high, step); if self.at().1.len() == i { self.roam_at = None; } wide
+    }
+    /// What it does at this moment, and how long that lasts.
+    fn roam_step(&mut self, now: f64) -> (Step, f64) {
+        const TRIP: f64 = 2.0 * WAY as f64 / 60.0; const REST: f64 = 5.0; if !self.moves { return (walk(0), 9.0); } let (on, since, eager) = self.roams;
+        // Behind other windows it stays at home, so it costs nothing there.
+        if !self.front && !on && !eager { return (walk(0), 1.0); }
+        if on && now - since >= TRIP { self.roams = if eager && now - since < TRIP + 0.1 { (true, since + TRIP, eager) } else { (eager, now, eager) }; } else if !on && (eager || now - since >= REST) { self.roams = (true, now, eager); }
+        if !self.roams.0 { return (walk(0), if eager { 0.01 } else { (REST - (now - self.roams.1)).max(0.01) }); } let (n, next) = film(now - self.roams.1, 60.0); (walk(n), next)
+    }
+    /// Only the logo moves on, and the rest of the window stays as it is: that takes next to nothing. Gives back when it wants to move again.
+    pub fn roam_on(&mut self, now: f64) -> Option<f64> {
+        let (layer, piece, at) = self.roam_at?; let (step, next) = self.roam_step(now); let h = (at.h * self.scale).round(); let p = self.kept(id("roam", 0), id("", (pack().1.get(step.0).copied(), step.1, h as i32)), |_| mushroom(step, h as u32)); self.repaint((layer, piece), p); Some(next)
+    }
     /// How long something has been on its way. What is on its way next, right after it, goes on where this one was, and nothing starts in the middle of a jump.
     fn loading(&mut self) -> f64 { let (now, (began, last)) = (self.clock, self.loading); let began = if (0.0..0.4).contains(&(now - last)) { began } else { now }; self.loading = (began, now); now - began }
     /// It turns round and hops to and fro on a stage that stays where it is, as long as something takes its time. `x`: the middle.
@@ -235,7 +251,7 @@ impl Ui {
 
     // ---------- small charts
     pub fn wave(&mut self, key: Id, at: R, v: &[[f64; 2]], kind: Kind) {
-        let t = self.t; let p = self.kept(key ^ 0x77, stamp_of(v.iter().flatten().copied(), (kind as u8, t.rx, t.fx, t.grid, at.w as i32, at.h as i32, (self.scale * 100.0) as i32)), |k| chart::wave(v, (at.w, at.h), k, kind, t.pair())); self.picture(at, p, true, 0);
+        let was = self.dye(crate::look::NET); let t = self.t; self.t = was; let p = self.kept(key ^ 0x77, stamp_of(v.iter().flatten().copied(), (kind as u8, t.rx, t.fx, t.grid, at.w as i32, at.h as i32, (self.scale * 100.0) as i32)), |k| chart::wave(v, (at.w, at.h), k, kind, t.pair())); self.picture(at, p, true, 0);
     }
     /// One value over the last minute. `top`: what the upper edge stands for.
     pub fn spark(&mut self, key: Id, at: R, v: impl Iterator<Item = f64>, top: Option<f64>, c: u32) {

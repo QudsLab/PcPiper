@@ -39,7 +39,7 @@ fn starts(on: bool) -> Result<(), String> {
 pub fn forget() { let _ = starts(false); }
 
 pub fn prepare(small: slint::Weak<SmallWindow>) -> Result<(), slint::PlatformError> {
-    STAYS.store(setting("tray") == true, Relaxed); let _ = SMALL.set(small); let w = TrayWindow::new()?; let _ = POP.set(w.as_weak());
+    std::thread::spawn(|| STAYS.store(setting("tray") == true, Relaxed)); let _ = SMALL.set(small); let w = TrayWindow::new()?; let _ = POP.set(w.as_weak());
     w.on_set(|i, v| if let Some(w) = POP.get().and_then(|w| w.upgrade()) { let l = w.get_lights(); if let Some(mut x) = l.row_data(i as usize) { x.value = v; l.set_row_data(i as usize, x); } send(i as usize, v as f64); });
     w.on_warm(|| if let Some(w) = POP.get().and_then(|w| w.upgrade()) { let on = !w.get_evening(); w.set_evening(on); std::thread::spawn(move || { let r = tools::evening::answer(&json!({ "on": on })); if let Ok(v) = r { evening(&v); } }); });
     w.on_open(|| { hide(); big::go(big::To::Here); }); w.on_quit(|| { let _ = slint::quit_event_loop(); }); w.on_leave(hide);

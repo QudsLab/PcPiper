@@ -9,8 +9,8 @@ fn choice() -> Choice {
     let (look, graph, mini, d) = (setting("look"), setting("minigraph"), setting("mini"), Choice::default());
     Choice {
         theme: theme(&look),
-        pair: text(&graph, "pair").or(text(&look, "pair")).unwrap_or(d.pair),
-        fx: text(&look, "line").unwrap_or_default(),
+        pair: text(&graph, "pair").or(text(&look["own"], "net")).or(text(&look, "pair")).unwrap_or(d.pair),
+        fx: ["line", "thick"].map(|k| text(&look, k).unwrap_or_default()).join(" "),
         kind: Kind::of(graph["kind"].as_str().unwrap_or("bars")),
         span: graph["span"].as_f64().filter(|v| (10.0..=600.0).contains(v)).unwrap_or(d.span),
         tall: graph["tall"].as_f64().filter(|v| (10.0..=200.0).contains(v)).map_or(d.tall, |v| v as f32),

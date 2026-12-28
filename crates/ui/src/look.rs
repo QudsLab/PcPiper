@@ -38,19 +38,37 @@ pub const RAMPS: [Ramp; 8] = [
 ];
 /// How lines are drawn. Bars and dots keep one colour.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Hash)]
-pub struct Fx { pub ramps: Option<[&'static [u32]; 2]>, /** The colours follow the time, not the height. */ pub along: bool }
+pub struct Fx { pub ramps: Option<[&'static [u32]; 2]>, /** The colours follow the time, not the height. */ pub along: bool, /** Thinner than usual, or thicker. */ pub thick: i8 }
+/// What a graph is about, by the name that is kept and the one that is shown. Each may have colours of its own.
+pub const PARTS: [(&str, &str, &str); 6] = [("net", "Network", "map"), ("cpu", "Processor", "system"), ("ram", "Memory", "ram"), ("gpu", "Graphics", "gpu"), ("disk", "Disk", "ssd"), ("heat", "Heat and power", "heat")];
+pub const NET: usize = 0; pub const CPU: usize = 1; pub const DISK: usize = 4;
+/// Which of them a chart with this sign belongs to.
+pub fn part_of(sign: &str) -> usize { match sign { "system" => CPU, "ram" => 2, "gpu" | "chip" => 3, "ssd" | "drive" => DISK, "heat" | "power" | "usage" | "battery" => 5, _ => NET } }
+/// `3f93f0`, with or without the sign before it.
+pub fn hex(s: &str) -> Option<u32> { let s = s.trim().trim_start_matches('#'); (s.len() == 6).then(|| u32::from_str_radix(s, 16).ok()).flatten() }
+/// Two colours of one's own, `#3f93f0 #d9801f`.
+pub fn own_pair(pair: &str) -> Option<[u32; 2]> { let (a, b) = pair.split_once(' ')?; Some([hex(a)?, hex(b)?]) }
+/// A colour by its place in the rainbow, its strength and its light, each from 0 to 1.
+pub fn hsl(h: f32, s: f32, l: f32) -> u32 {
+    let a = s * l.min(1.0 - l); let f = |n: f32| { let k = (n + h * 12.0).rem_euclid(12.0); ((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0).round() as u32 }; f(0.0) << 16 | f(8.0) << 8 | f(4.0)
+}
+/// How well words of one colour are seen on another, from 1 to 21.
+pub fn contrast(a: u32, b: u32) -> f32 {
+    let light = |c: u32| [(16, 0.2126), (8, 0.7152), (0, 0.0722)].into_iter().map(|(s, k)| { let v = (c >> s & 255) as f32 / 255.0; k * if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }).sum::<f32>();
+    let (a, b) = (light(a), light(b)); (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Colours { pub rx: u32, pub tx: u32, pub line: u32, /** Dots without a value. */ pub grid: u32, pub fx: Fx }
 
 /// Unknown names, from a newer version perhaps, give the first of each.
-/// `fx`: "height" when the colours of a line follow its height instead of the time.
+/// `fx`: has the word "height" when the colours of a line follow its height instead of the time, and "thin" or "thick".
 pub fn colours(theme: &str, pair: &str, fx: &str) -> (&'static [u32; 12], Colours) {
     let t = THEMES.iter().find(|t| t.0 == theme).unwrap_or(&THEMES[0]);
     let ramp = RAMPS.iter().find(|r| r.name == pair);
     let p = PAIRS.iter().find(|p| p.0 == pair).unwrap_or(&PAIRS[0]);
-    let [rx, tx] = ramp.map_or(if t.1 { p.1 } else { p.2 }, |r| r.middle[usize::from(!t.1)]);
-    (&t.2, Colours { rx, tx, line: t.2[5], grid: t.2[11], fx: Fx { ramps: ramp.map(|r| if t.1 { r.dark } else { r.light }), along: fx != "height" } })
+    let [rx, tx] = own_pair(pair).unwrap_or(ramp.map_or(if t.1 { p.1 } else { p.2 }, |r| r.middle[usize::from(!t.1)]));
+    (&t.2, Colours { rx, tx, line: t.2[5], grid: t.2[11], fx: Fx { ramps: ramp.map(|r| if t.1 { r.dark } else { r.light }), along: !fx.contains("height"), thick: if fx.contains("thin") { -1 } else { i8::from(fx.contains("thick")) } } })
 }
 pub fn dress<'a, W: ComponentHandle>(window: &'a W, theme: &str, pair: &str, fx: &str) -> Colours where crate::Look<'a>: Global<'a, W> {
     let (t, c) = colours(theme, pair, fx);
@@ -63,4 +81,11 @@ pub fn dress<'a, W: ComponentHandle>(window: &'a W, theme: &str, pair: &str, fx:
     // What is chosen: the ink, a tenth of it.
     l.set_chosen(of(t[6]).with_alpha(0.1));
     c
+}
+
+#[test]
+fn takes_colours_of_ones_own() {
+    let c = colours("ash", "#ff0000 #00ff80", "height thick").1; assert_eq!((c.rx, c.tx, c.fx), (0xff0000, 0x00ff80, Fx { ramps: None, along: false, thick: 1 }));
+    assert_eq!((own_pair("sky"), own_pair("#12 #34"), hex("#0A0b0c")), (None, None, Some(0x0a0b0c))); assert_eq!((hsl(0.0, 1.0, 0.5), hsl(1.0 / 3.0, 1.0, 0.5), hsl(0.6, 0.0, 1.0)), (0xff0000, 0x00ff00, 0xffffff));
+    assert!((contrast(0, 0xffffff) - 21.0).abs() < 0.01 && (contrast(0x777777, 0x777777) - 1.0).abs() < 0.01);
 }
