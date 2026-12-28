@@ -16,7 +16,7 @@ jobs:
       - run: ./build.ps1
         shell: pwsh
       # Tests that read real hardware or measure a busy computer have no use on a rented one.
-      - run: cargo test --workspace --locked -- --skip engine:: --skip win::
+      - run: 'cargo test --workspace --locked -- --skip engine:: --skip win::'
       - name: Install it, open every page, remove it
         shell: pwsh
         run: |
