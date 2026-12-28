@@ -6,9 +6,10 @@ permissions: {contents: read}
 concurrency: {group: "${{ github.ref }}", cancel-in-progress: true}
 # Each system builds its own package, installs it, opens every page once and keeps the pictures.
 jobs:
-  # Beside the packages, so nobody waits for the other.
+  # Beside the packages, so nobody waits for the other. Macs with an Apple chip are rare there and a second one often never
+  # comes, so the job that builds their package also runs their tests.
   test:
-    strategy: {fail-fast: false, matrix: {on: [windows-latest, windows-11-arm, ubuntu-22.04, ubuntu-22.04-arm, macos-15, macos-15-intel]}}
+    strategy: {fail-fast: false, matrix: {on: [windows-latest, windows-11-arm, ubuntu-22.04, ubuntu-22.04-arm, macos-15-intel]}}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -183,3 +184,7 @@ jobs:
         with: {name: "tour-macos-${{ matrix.chip }}", path: tour}
       - uses: actions/upload-artifact@v4
         with: {name: "package-macos-${{ matrix.chip }}", path: output/*.dmg}
+      - if: always() && matrix.chip == 'arm64'
+        run: cargo test --locked --no-fail-fast -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui -- --test-threads=1 --nocapture
+      - if: always() && matrix.chip == 'arm64'
+        run: cargo test --locked -p whoisthere-core counts_this_program -- --ignored --nocapture

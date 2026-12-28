@@ -16,9 +16,7 @@ PcPiper is a task manager, a network map, a firewall and a VPN switch for each a
 
 <a href="https://pcpiper.qudslab.com"><img src="docs/tour.gif" width="100%" alt="PcPiper at work: the map, traffic, a speed test, packets and the VPN page"></a>
 
-## You ask, it answers
-
-| | |
+| You ask | It answers |
 | --- | --- |
 | **Who is online right now?** | A live map and graph of every app, server and country, and a history as long as you want |
 | **What made it slow at 3 o'clock?** | Click that moment: processor, memory, graphics, disk and network, app by app |
@@ -32,13 +30,15 @@ It needs about 16 MB of memory in the background. It needs no account. What it w
 
 ## Get it
 
-| | |
+| System | File |
 | --- | --- |
 | **Windows** 10, 11 | [`PcPiper-…-setup.exe`](https://github.com/QudsLab/PcPiper/releases), also for ARM |
 | **Linux** | [`.deb` or `.rpm`](https://github.com/QudsLab/PcPiper/releases), x64 and ARM |
 | **macOS** 11 and newer | [`.dmg`](https://github.com/QudsLab/PcPiper/releases), Apple chip and Intel |
 
-It is young and not signed yet, so Windows and macOS warn you once: [what to do then](docs/install.md). The firewall and the VPN are only on Windows so far, and [these pages are where](docs/features.md#on-linux-and-macos). Next to come: [the open list](PCPIPER-GAPS.md).
+**0.0.2, the version on this page, is not released yet.** Releases has 0.0.1, for Windows only. The newest build for every system lies in the last green run under [Actions](https://github.com/QudsLab/PcPiper/actions/workflows/build.yml?query=is%3Asuccess), for those signed in to GitHub, or [build it yourself](docs/install.md).
+
+It is young and not signed yet, so Windows and macOS warn you: [what to do then](docs/install.md). The firewall and the VPN are only on Windows so far, and [these pages are where](docs/features.md#on-linux-and-macos). Next to come: [the open list](PCPIPER-GAPS.md).
 
 <div align="center">
 

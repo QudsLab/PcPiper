@@ -1,6 +1,6 @@
 # Install PcPiper
 
-Take the newest file from [Releases](https://github.com/QudsLab/PcPiper/releases).
+Take the newest file from [Releases](https://github.com/QudsLab/PcPiper/releases). 0.0.2, with Linux and macOS, is not released yet; until then its files are in the last green run under [Actions](https://github.com/QudsLab/PcPiper/actions/workflows/build.yml?query=is%3Asuccess), for those signed in to GitHub.
 
 ## Linux
 
