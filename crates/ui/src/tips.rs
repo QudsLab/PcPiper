@@ -9,19 +9,10 @@ pub struct Tips { tip: Value, /** The name that was chosen. Empty: nobody agreed
 const WIDE: f32 = 372.0; /** The card with the name has more to say. */ const LARGE: f32 = 558.0;
 const NAME: &str = "guest name";
 /// One tick for all of it: what it is good for, and what it needs.
-const EXTRA: (&str, &str) = ("See who your apps talk to, updates and tips", "Uses your name, PC details and the servers your apps reach");
-/// All in one frame, one below the other: a small tick with its name, and beside it what it is good for or what goes out with it. The one that was pressed.
-fn parts(ui: &mut Ui, p: &mut R, key: &str, l: &[(&str, bool, bool, &str)]) -> Option<usize> {
-    let t = ui.t; let at = p.cut_top(l.len() as f32 * 28.0 + 8.0); ui.rect(at, 0, t.hair2, 10.0); let from = l.iter().map(|x| wide(x.0, 13.0, W)).fold(0.0, f32::max).ceil() + 52.0; let mut out = None;
-    for (i, (name, on, can, about)) in l.iter().enumerate() {
-        let c = r(at.x + 4.0, at.y + 4.0 + i as f32 * 28.0, at.w - 8.0, 28.0); let hit = if *can { ui.spot_on(id(key, i), c, name, 7.0, 0, t.raise, *on) } else { Touch::default() };
-        let lit = *on && *can; let s = r(c.x + 10.0, c.y + 8.0, 12.0, 12.0); ui.rect(s, if lit { t.rx } else { 0 }, if lit { t.rx } else { t.soft }, 3.0); if lit { ui.sign("check", s.x + 2.0, s.y + 2.0, 8.0, t.on_rx()); }
-        ui.text(r(c.x + 32.0, c.y, from - 38.0, c.h), name, 13.0, if *can { t.ink } else { t.faint }, W, AL); ui.word(r(c.x + from, c.y, c.w - from - 8.0, c.h), about, 12.0, if *can { t.soft } else { t.faint }); if hit.over { ui.tip(&[((*about).into(), 0, false)]); } if hit.click { out = Some(i); }
-    } out
-}
-const TERMS: &str = "Terms and conditions";
+pub const EXTRA: (&str, &str) = ("See who your apps talk to, and get tips", "Uses your name, PC details and the servers your apps reach");
+pub const TERMS: &str = "Terms and conditions";
 /// Opens them on the website.
-fn terms(ui: &mut Ui, cx: &mut Cx, x: f32, y: f32) { if ui.link(id("terms", 0), x, y, TERMS) { cx.job("tips", "terms", Job::Tool(json!({ "account": "terms" }))); } }
+pub fn terms(ui: &mut Ui, cx: &mut Cx, x: f32, y: f32) { if ui.link(id("terms", 0), x, y, TERMS) { cx.job("tips", "terms", Job::Tool(json!({ "account": "terms" }))); } }
 impl Tips {
     pub fn got(&mut self, cx: &mut Cx, ui: &mut Ui, what: &str, a: Answer) {
         match (what, a) {
@@ -68,16 +59,12 @@ impl Tips {
         ui.text(p.cut_top(48.0), "What should PcPiper call you?", 28.0, t.ink, B, AC); ui.text(p.cut_top(26.0), "No account needed", 14.5, t.soft, W, AC); p.cut_top(16.0);
         let mut c = p.cut_top(46.0); let name = id(NAME, 0); let b = c.cut_right(Ui::press_width("Random name", "")); c.cut_right(10.0); if ui.press(id("guest random", 0), b, "Random name", "", How::Plain) { cx.job("tips", "random", Job::Tool(json!({ "guest": "random" }))); } ui.field(name, c, "Your name", false); p.cut_top(18.0);
         let c = p.cut_top(50.0); let on = self.extra; let hit = ui.spot_on(id("first extra", 0), r(c.x - 8.0, c.y, c.w + 16.0, 46.0), EXTRA.0, 9.0, 0, t.raise, on); let s = r(c.x + 4.0, c.y + 8.0, 14.0, 14.0); ui.rect(s, if on { t.rx } else { 0 }, if on { t.rx } else { t.soft }, 4.0); if on { ui.sign("check", s.x + 2.5, s.y + 2.5, 9.0, t.on_rx()); }
-        ui.word(r(c.x + 30.0, c.y + 4.0, c.w - 30.0, 20.0), EXTRA.0, 14.5, t.ink); ui.word(r(c.x + 30.0, c.y + 24.0, c.w - 30.0, 18.0), EXTRA.1, 12.5, t.soft); if hit.click { self.extra = !on; } p.cut_top(12.0);
+        ui.word(r(c.x + 30.0, c.y + 4.0, c.w - 30.0, 20.0), EXTRA.0, 14.5, t.ink); ui.word(r(c.x + 30.0, c.y + 24.0, c.w - 30.0, 18.0), EXTRA.1, 12.5, t.soft); if hit.click { self.extra = !on; } ui.word(r(c.x + 4.0, p.y + 2.0, c.w - 4.0, 20.0), "Error reports and daily security updates are on. The settings can turn them off.", 12.5, t.soft); p.cut_top(34.0);
         let c = p.cut_top(44.0); terms(ui, cx, c.x + 4.0, c.y + 12.0); let text = ui.typed(name); let ready = !text.trim().is_empty() && !self.goes;
         if ui.press(id("guest yes", 0), r(c.right() - 148.0, c.y, 148.0, 44.0), "Continue", "", if ready { How::Main } else { How::Off }) && ready { self.filled = false; self.does(cx, "name", json!({ "guest": { "name": text.trim(), "all": self.extra } })); } ui.set_tall(key, (p.y - top + 12.0).ceil());
     }
-    /// In the settings: each thing that may go to the server, with a small tick of its own.
-    pub fn share(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, report: &mut crate::report::Report) {
-        let t = ui.t; ui.line(p.x, p.y, p.w); p.cut_top(9.0); let c = p.cut_top(20.0); ui.word(c, "Help make PcPiper better", 14.0, t.ink); terms(ui, cx, c.right() - wide(TERMS, 13.0, W) - 2.0, c.y - 3.0); let h = ui.para(r(p.x, p.y, p.w, 0.0), "Extra features use your name, PC details and the servers your apps reach. Your files are never sent.", 12.5, t.soft); p.cut_top(h + 2.0); p.cut_top(6.0);
-        let l = [("Error reports", report.auto, true, "Sends what broke, without names, folders and addresses"), ("Extra features", self.extra, true, "Who your apps talk to, daily updates and tips")];
-        match parts(ui, p, "share", &l) { Some(0) => { let on = !report.auto; report.set_auto(cx, on); } Some(_) => { self.extra = !self.extra; let on = self.extra; self.does(cx, "all", json!({ "guest": { "all": on } })); } None => {} } p.cut_top(8.0);
-    }
+    /// In the settings: the same one tick. `at`: the right end of its line.
+    pub fn share(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) { if ui.toggle(id("extra", 0), at.right(), at.mid(), self.extra, !self.goes, "Extra features") { self.extra = !self.extra; let on = self.extra; self.does(cx, "all", json!({ "guest": { "all": on } })); } }
     /// All of it, word for word.
     fn list(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
         let t = ui.t; let say = if self.shows { "Hide what is sent" } else { "See what is sent" }; let c = p.cut_top(34.0); let w = wide(say, 13.0, W) + 22.0; if ui.spot(id("guest show", 0), r(c.x - 6.0, c.y, w, 28.0), say, 7.0, 0, t.raise).click { self.shows = !self.shows; self.text = None; } ui.word(r(c.x + 4.0, c.y, w, 28.0), say, 13.0, t.soft); if !self.shows { return; }

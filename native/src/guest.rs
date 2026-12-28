@@ -24,13 +24,13 @@ fn numbers() -> &'static Value { static N: OnceLock<Value> = OnceLock::new(); N.
 
 /// What is added to the daily word. None: the person did not agree.
 pub fn told() -> Option<Value> {
-    let mut s = state(); if !agreed(&s) { return None; }
+    let mut s = state(); if !agreed(&s) || s["extra"] == false { return None; }
     // The server ties the number to the key. Without the old key, this is a new guest of the same name.
     if goes(&s, "id") && sealed::renewed() { s["id"] = number()?; s["since"] = json!(now()); s["record"] = Value::Null; keep("guest", &s); }
     Some(all(&s))
 }
 /// The numbers of this computer, when they may go along.
-pub fn id() -> Option<Value> { let s = state(); (agreed(&s) && goes(&s, "id")).then(|| all(&s)["id"].clone()) }
+pub fn id() -> Option<Value> { let s = state(); (agreed(&s) && s["extra"] != false && goes(&s, "id")).then(|| all(&s)["id"].clone()) }
 fn number() -> Option<Value> { Some(json!(fetch::random::<16>()?.iter().map(|b| format!("{b:02x}")).collect::<String>())) }
 fn all(s: &Value) -> Value {
     let mut id = numbers().clone(); id["install"] = s["id"].clone(); id["since"] = s["since"].clone();
@@ -74,6 +74,7 @@ fn person() -> String {
 /// Three more with ticks of their own: whose addresses are, counting this computer, and telling the server which one it is.
 const MORE: [&str; 3] = ["whose", "counted", "facts"];
 /// The window opens with this question until it is answered once, also for whoever gave a name before addresses were looked up. The daily word is ticked there, unless somebody took the tick off before.
+pub fn waits() -> bool { !asked(&state()) }
 fn asked(s: &Value) -> bool { (agreed(s) || s["met"] == true) && setting("whose").is_boolean() }
 
 /// null for the state, {"name": …} agrees, "random" gives a name to choose, "forget" ends it, "show" is what is sent, {"show": parts} what would be, {"parts": …} changes what goes along.
@@ -82,7 +83,7 @@ pub fn answer(q: &Value) -> Result<Value, String> {
     if q == "random" { return Ok(json!({ "random": random() })); }
     if q == "show" || q["show"].is_object() { let mut s = s.clone(); choose(&mut s, &q["show"]); if s["id"].is_null() { s["id"] = json!("made when you agree"); } let mut v = report::alive(0); for k in ["name", "id", "record", "computer", "mode", "use"] { v.as_object_mut().unwrap().remove(k); } { v["v"] = json!(2); for (k, x) in all(&s).as_object().into_iter().flatten() { v[k] = x.clone(); } } return Ok(json!({ "text": serde_json::to_string_pretty(&v).unwrap_or_default() })); }
     // One tick for all extra features and what they need. Without it none of them is there and nothing of this goes.
-    if let Some(on) = q["all"].as_bool() { for k in MORE.into_iter().chain(["hello"]) { keep(k, &json!(on)); } s["parts"] = json!({ "id": on, "computer": on, "use": on }); keep("guest", &s); if on && q["name"].is_null() { report::again(); report::SOON.store(true, Relaxed); } }
+    if let Some(on) = q["all"].as_bool() { for k in MORE { keep(k, &json!(on)); } s["extra"] = json!(on); s["parts"] = json!({ "id": on, "computer": on, "use": on }); keep("guest", &s); if on && q["name"].is_null() { report::again(); report::SOON.store(true, Relaxed); } }
     if q["parts"].is_object() { choose(&mut s, &q["parts"]); keep("guest", &s); }
     if let Some(n) = q["name"].as_str() {
         let n = neat(n); if n.is_empty() { return Err("Write a name, or take a random one.".into()); }
@@ -94,8 +95,8 @@ pub fn answer(q: &Value) -> Result<Value, String> {
     // The numbers go, and the record with them. Whoever agrees again later begins anew.
     if q == "forget" { s = json!({ "met": true, "parts": s["parts"] }); keep("guest", &s); sealed::forget(); }
     // Nobody sits in front of the tour, which opens every page by itself.
-    let ask = !asked(&s) && std::env::args().nth(1).as_deref() != Some("tour"); let never = setting("hello").is_null() && setting("reports").is_null(); let you = person();
-    Ok(json!({ "agreed": agreed(&s), "name": s["name"], "you": if you.is_empty() { perf::computer() } else { you }, "ask": ask, "hello": never || report::hello(), "all": if ask { never || report::hello() } else { whose::on() }, "parts": PARTS.map(|p| goes(&s, p)), "more": MORE.map(setting) }))
+    let ask = !asked(&s) && std::env::args().nth(1).as_deref() != Some("tour"); let you = person();
+    Ok(json!({ "agreed": agreed(&s), "name": s["name"], "you": if you.is_empty() { perf::computer() } else { you }, "ask": ask, "hello": report::hello(), "all": ask || whose::on(), "parts": PARTS.map(|p| goes(&s, p)), "more": MORE.map(setting) }))
 }
 
 #[cfg(test)]

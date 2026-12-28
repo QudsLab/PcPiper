@@ -170,8 +170,8 @@ These can go to `https://pcpiper.qudslab.com`:
 | What | When | With what |
 | --- | --- | --- |
 | A report of your own, `/api/error` | You press the button in the bar and then "Yes, send it" | What you chose and wrote, the version, the system, the kind of processor and how many threads, how much memory, the graphics cards by model, the theme, and the end of `problems.log`, at most 48 KB. "See what is sent" shows all of it |
-| Mistakes of PcPiper, `/api/error` | Only while "Error reports" is ticked, and only when there is a new one, at most three times a day | The same without your words |
-| That it runs, `/api/alive` | Only while "Daily security update" is ticked in the installer, or the extra features are, once a day. PcPiper then looks for a new version too | Version, system, kind of processor, and how many mistakes there were since yesterday |
+| Mistakes of PcPiper, `/api/error` | Unless you turn off "Error reports", and only when there is a new one, at most three times a day | The same without your words |
+| That it runs, `/api/alive` | Unless you turn off "Daily security update", once a day. PcPiper then looks for a new version too | Version, system, kind of processor, and how many mistakes there were since yesterday |
 | You as a guest, along with it | Only with a name and the extra features | See below |
 | Addresses that apps connect to, `/api/v1/ip` | Only with the [extra features](#your-name-as-a-guest), for each new address | See [Who your apps talk to](#who-your-apps-talk-to) |
 | Which computer this is, `/api/v1/device/facts` | Only with the extra features and a name, only when the server asks for it, and once a day at most | The computer's own name, your name, the version and the system, the numbers, the record and the hardware |
@@ -180,7 +180,7 @@ These can go to `https://pcpiper.qudslab.com`:
 
 Every word is signed, so nobody else can write in your name and the server can turn away programs that only pretend to be PcPiper. Reports, mistakes, addresses and the daily word without a name are signed with a key that is made for that one word and thrown away. Only a guest who agreed, and who keeps speed tests on the server, has a key that stays, encrypted on this computer.
 
-Reports and mistakes have no name or number that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. The installer for Windows shows both ticks, set, and they can be taken off there. Later they are in the settings under "Help make PcPiper better". The packages for Linux and macOS, an installation without a window (`--silent`) and one that was updated from inside leave them off until somebody sets them. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
+Reports and mistakes have no name or number that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. Error reports and the daily security update are on from the start; the first page of the window says so, and each has its switch in the settings. None of it goes by itself before "Continue" was pressed on that page. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
 
 ## Who your apps talk to
 
@@ -195,7 +195,7 @@ This belongs to the extra features. Without their tick no address is sent, and o
 
 ## Your name as a guest
 
-The first time its window opens, PcPiper asks what it should call you, before anything else. Your name from the system stands there already; it is only read on this computer, and you can write another or take a random one. Below it is one tick, "See who your apps talk to, updates and tips", for all extra features and what they need. Without it none of them is there, nothing listed here is sent, and the server is not told that you said no. In the settings it is called "Extra features". Who used PcPiper before there was this page sees it once after the update. After "Continue", and as long as it is ticked, the word that goes once a day has these too. "Change" beside your name, under your account, has "See what is sent", which shows them word for word:
+The first time its window opens, PcPiper asks what it should call you, before anything else. Your name from the system stands there already; it is only read on this computer, and you can write another or take a random one. Below it is one tick, "See who your apps talk to, and get tips", for all extra features and what they need. Without it none of them is there, nothing listed here is sent, and the server is not told that you said no. In the settings it is called "Extra features". Who used PcPiper before there was this page sees it once after the update. After "Continue", and as long as it is ticked, the word that goes once a day has these too. "Change" beside your name, under your account, has "See what is sent", which shows them word for word:
 
 - **The name.**
 - **Numbers for this computer:** of the system's machine ID, the mainboard and its firmware, the network cards (MAC), the built-in disks and the graphics cards, a random one made for this guest, and when that was. The IDs themselves are not sent, only a SHA-256 of each, made 5000 times over. The same computer gives the same numbers after a new installation.

@@ -156,7 +156,8 @@ fn send(path: &str, v: &Value) -> Result<Value, String> {
     sealed::post(&format!("/api/{path}"), "", v, path == "alive" && v["id"].is_object())
 }
 fn unsent() -> PathBuf { backend::data_dir().join("unsent.json") }
-fn wanted() -> bool { setting("reports") == true }
+/// On, until the person turns it off in the settings.
+fn wanted() -> bool { setting("reports") != false }
 /// Once a day: PcPiper says which version it is on which system, and looks for a new one that mends something. Whoever was asked before the two were apart has given one answer for both.
 pub fn hello() -> bool { match setting("hello") { Value::Bool(b) => b, _ => wanted() } }
 /// What goes once a day. A person who gave no name yet stays unknown: then it is only the version and the system.
@@ -177,7 +178,7 @@ pub fn round() {
     }
 }
 /// As long as the program is open.
-pub fn resume() { std::thread::sleep(Duration::from_secs(20)); loop { safely(round); for _ in 0..HOUR.as_secs() / 5 { std::thread::sleep(Duration::from_secs(5)); if SOON.swap(false, Relaxed) { break; } } } }
+pub fn resume() { std::thread::sleep(Duration::from_secs(20)); loop { if !guest::waits() { safely(round); } for _ in 0..HOUR.as_secs() / 5 { std::thread::sleep(Duration::from_secs(5)); if SOON.swap(false, Relaxed) { break; } } } }
 /// Not in an hour but now: the person agreed just this moment.
 pub static SOON: AtomicBool = AtomicBool::new(false);
 
@@ -219,7 +220,8 @@ mod tests {
         let site = std::env::var("PCPIPER_SITE").unwrap(); assert!(std::env::var_os("PCPIPER_DATA").is_some() && lines().is_empty()); let host = TcpListener::bind(site.trim_start_matches("http://")).unwrap(); let code = Arc::new(AtomicU32::new(200)); let got: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
         { let (code, got) = (code.clone(), got.clone()); std::thread::spawn(move || for s in host.incoming() { let mut s = s.unwrap(); let (mut b, mut c) = (vec![], [0; 65536]); loop { let n = s.read(&mut c).unwrap(); b.extend(&c[..n]); let t = String::from_utf8_lossy(&b).into_owned(); let Some((h, body)) = t.split_once("\r\n\r\n") else { continue }; let long: usize = h.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|n| n.trim().parse().unwrap())).unwrap(); if body.len() < long { continue; } assert!(!h.to_lowercase().contains("cookie") && !h.to_lowercase().contains("authorization")); let path = h.split(' ').nth(1).unwrap(); got.lock().unwrap().push((path.into(), sealed::opened(path, &serde_json::from_str(body).unwrap()))); break; } let _ = write!(s, "HTTP/1.1 {} X\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}", code.load(Relaxed)); }); }
         let take = || std::mem::take(&mut *got.lock().unwrap()); watch("test");
-        // Nobody allowed it: a mistake is written down, and nothing leaves.
+        // Turned off: a mistake is written down, and nothing leaves.
+        keep("reports", &json!(false));
         assert!(safely(|| { let l: Vec<u8> = vec![]; l[now() as usize % 3] }).is_none()); note("error", &format!("{}: could not be opened", std::env::current_dir().unwrap().display())); round(); assert!(take().is_empty()); assert_eq!(answer(&Value::Null).unwrap()["new"], 2);
         // Allowed: the mistake once, and once a day that it runs.
         answer(&json!({ "on": true })).unwrap(); round(); let l = take(); assert_eq!(l.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["/api/error", "/api/alive"]); println!("{:#}\n{}", l[0].1, l[1].1);

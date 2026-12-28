@@ -259,7 +259,7 @@ impl Shell {
             "home" => self.cx.home = v.as_str().map(String::from),
             "zone" => { self.cx.zone = v.as_i64(); if let Some(z) = self.cx.zone { set_zone(z); } }
             // Before the two were apart, one answer counted for both.
-            "reports" => { self.report.auto = v == true; if !self.hello_said { self.tips.hello = v == true; } } "hello" => if let Some(on) = v.as_bool() { self.hello_said = true; self.tips.hello = on; }, "keepDays" => self.general.keeps = v.as_i64().unwrap_or(0), "sampleSecs" => self.general.secs = v.as_i64().unwrap_or(0), "sampleDays" => { self.general.days = v.as_i64().unwrap_or(2); FINE_DAYS.store(self.general.days.max(1), std::sync::atomic::Ordering::Relaxed); } "saving" => self.cx.saving = v.as_str().unwrap_or("auto").into(),
+            "reports" => { self.report.auto = v != false; if !self.hello_said { self.tips.hello = v != false; } } "hello" => if let Some(on) = v.as_bool() { self.hello_said = true; self.tips.hello = on; }, "keepDays" => self.general.keeps = v.as_i64().unwrap_or(0), "sampleSecs" => self.general.secs = v.as_i64().unwrap_or(0), "sampleDays" => { self.general.days = v.as_i64().unwrap_or(2); FINE_DAYS.store(self.general.days.max(1), std::sync::atomic::Ordering::Relaxed); } "saving" => self.cx.saving = v.as_str().unwrap_or("auto").into(),
             "speedAt" | "speedUnit" => self.speed.setting(key, &v),
             "seen" => self.seen = Some(v.as_i64().unwrap_or(-1)),
             "mapView" | "mapPaint" => self.map.setting(key, v.as_str().unwrap_or("")),
@@ -534,7 +534,7 @@ impl Shell {
             let c = col[n - 1]; let (x, y) = (p.x + c as f32 * (w + gap), low[c]);
             let h = if card == "look" { let h = self.looks_high() + 8.0; self.ui.panel(r(x, y, w, h)); self.looks(r(x + 4.0, y + 4.0, w - 8.0, h - 8.0), false); h } else {
                 let (ui, cx) = (&mut self.ui, &mut self.cx); let (general, account, ai, update, over) = (&mut self.general, &mut self.account, &mut self.ai, &mut self.update, &mut self.over); let (report, tips) = (&mut self.report, &mut self.tips);
-                pages::card(ui, card, x, y, w, |ui, p| match card { "general" => general.draw(ui, cx, p, report, tips), "place" => general.place(ui, cx, p), "account" => account.draw(ui, cx, p, Some(tips)), "storage" => general.storage(ui, cx, p), "ai" => ai.draw(ui, cx, p), "update" => if update.card(ui, cx, p) { *over = Over::Update; if update.phase().is_empty() { update.go(cx); } }, _ => general.asks(ui, p) })
+                pages::card(ui, card, x, y, w, |ui, p| match card { "general" => general.draw(ui, cx, p, report, tips), "place" => general.place(ui, cx, p), "account" => account.draw(ui, cx, p, Some(tips)), "storage" => general.storage(ui, cx, p), "ai" => ai.draw(ui, cx, p), "update" => if update.card(ui, cx, p) { *over = Over::Update; if update.phase().is_empty() { update.go(cx); } }, _ => general.asks(ui, cx, p) })
             };
             low[c] += h + gap;
         }
