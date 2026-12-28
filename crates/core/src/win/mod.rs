@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Everything that asks Windows something.
 pub mod apps;
 pub(crate) mod crypt;

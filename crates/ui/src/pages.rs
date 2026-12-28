@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The cards of the settings: what PcPiper does, where it is, AI access, the account, and new versions of it.
 use crate::{kit::*, scene::*, shell::{Answer, Cx, Job}, text::*, world};
 use serde_json::{json, Value};
@@ -87,7 +88,8 @@ impl Update {
         let t = ui.t; let mut out = false; let new = self.there(); let mut c = head(ui, p, "update", &format!("PcPiper {}", self.mine()));
         if new.is_some() { if ui.press_r(id("set update", 0), &mut c, "Update", "down", How::Main) { out = true; } } else if ui.press_r(id("set check", 0), &mut c, if self.asks { "Looking…" } else { "Look now" }, "", if self.asks { How::Off } else { How::Plain }) { self.check(cx); }
         ui.word(p.cut_top(22.0), &match new { Some(n) => format!("Version {n} is ready to be fetched{}.", if cfg!(windows) { "" } else { " from its page on GitHub" }), None if self.v["asked"] == true => "This is the newest version. It looks for a new one by itself.".into(), None => "It looks for a new version by itself.".into() }, 13.0, t.soft);
-        ui.word(p.cut_top(22.0), if cfg!(windows) { "A version with a known problem replaces itself. Your history and settings stay." } else { "Your history and settings stay with each update." }, 12.5, t.faint); ui.word(p.cut_top(22.0), "Free and open, by QudsLab: github.com/QudsLab/PcPiper", 12.5, t.faint); out
+        ui.word(p.cut_top(22.0), if cfg!(windows) { "A version with a known problem replaces itself. Your history and settings stay." } else { "Your history and settings stay with each update." }, 12.5, t.faint); ui.word(p.cut_top(22.0), "© 2026 QudsLab. Free and open under the GPL-3.0, without warranty.", 12.5, t.faint);
+        let c = p.cut_top(28.0); if ui.link(id("license", 0), c.x, c.y + 3.0, "License and source code") { cx.job("tips", "license", Job::Tool(json!({ "account": "license" }))); } out
     }
     /// What is better in it, and how far it is. Pressing the button has started it already.
     pub fn sheet(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) -> f32 {

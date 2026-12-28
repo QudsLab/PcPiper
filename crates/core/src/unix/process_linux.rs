@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Processes: what the kernel counts about each, and who they are.
 use super::line;
 use std::{collections::HashMap, ffi::CStr, fs, os::unix::fs::MetadataExt, sync::{Mutex, OnceLock}, time::Instant};

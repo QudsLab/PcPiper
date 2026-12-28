@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Graphics cards of AMD, Intel and others through the kernel, NVIDIA through its library, and NPUs.
 use super::{super::{line, number, perf::disks}, nvidia::Nvidia};
 use crate::model::{Card, Drive};

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Keeps apps off the network with the Windows Filtering Platform. No driver is needed for that.
 //!
 //! Every filter lives in a dynamic session: when this process ends, also by a crash, Windows takes the

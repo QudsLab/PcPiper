@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Here the system installs and removes the program, from a package. What is left is the address of the website.
 use crate::*;
 pub const LINK: &str = "pcpiper:";

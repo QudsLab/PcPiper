@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The large graph of received and sent, and the small one under it. It knows only points and sizes: the same for a mouse and for fingers.
 use crate::{chart::{image, paint, Kind, Pen}, look::Colours};
 use slint::Image;

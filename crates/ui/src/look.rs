@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The themes and colour pairs, the same as in `app/ui/look.js`.
 use slint::{Color, ComponentHandle, Global};
 

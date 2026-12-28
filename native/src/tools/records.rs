@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The speed tests that were made. They are kept here, and on our server too when the person ticked that, so they can be
 //! loaded again later, with an account or without one.
 //!

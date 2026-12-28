@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Where apps connect to: the world with light on its lines, or apps on one side and countries on the other.
 use crate::{apps::waves_of, chart, graph, kit::*, scene::*, shell::{often, Answer, Cx, Job, RANGES}, text::*, world::{flat, land, lands, under, Dots, Land}};
 use slint::{Image, Rgb8Pixel, SharedPixelBuffer};

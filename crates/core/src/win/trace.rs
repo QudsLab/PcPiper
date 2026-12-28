@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Counts the bytes of each app by listening to Windows' own event stream (ETW): one event for each packet
 //! that is sent or received, with the process it belongs to. Nothing is slowed down or changed, and the
 //! content is not in these events. Windows only lets administrators and services listen.

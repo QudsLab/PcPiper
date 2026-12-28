@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The picture of a program, from the file its package brought along.
 const SIZE: u32 = 48;
 

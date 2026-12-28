@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Getting something from an address. Encryption and the list of trusted signers come with the program.
 use crate::Res;
 use std::{fs::File, io::Read, path::{Path, PathBuf}, sync::OnceLock, time::{Duration, Instant}};

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The ground of the window, terraces like those of a map with their lines, and the frosted glass that lies on it.
 //! Both are one small picture that is laid side by side, so any number of panels takes no more memory than one.
 use crate::scene::{Tones, R};

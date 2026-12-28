@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Counts the bytes of each app. Linux tells for each TCP connection what went through it; with the right to see packets
 //! (cap_net_raw) all kinds are counted, also short ones, and the names of servers come from the answers of the name server.
 //! macOS counts itself, and its program `nettop` says it.

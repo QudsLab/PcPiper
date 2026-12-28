@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The small tools: screens and the speed test. Everything they keep is in the settings, and they work while the program is open.
 use crate::*;
 pub mod bench;

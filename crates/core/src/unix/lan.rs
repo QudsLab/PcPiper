@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Other devices in the own network.
 use super::net::{cards as all, real};
 use std::{ffi::CStr, net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket}};

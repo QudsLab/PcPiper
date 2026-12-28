@@ -35,4 +35,4 @@ When a version has a problem that can not wait, the notes of the release that fi
 
 A debug build keeps its own data in `target\debug\data`.
 
-New parts by others need a license that fits the GPL-3.0, and a line in [THIRD-PARTY.md](THIRD-PARTY.md). By sending a change you agree that it is published under the GPL-3.0.
+New parts by others need a license that fits the GPL-3.0, and a line in [THIRD-PARTY.md](THIRD-PARTY.md). By sending a change you agree that it is published under the GPL-3.0 with the added terms in [NOTICE.md](NOTICE.md).

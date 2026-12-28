@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! `pcpiper tour <folder>`: opens every page once, keeps a picture of each and a list of what was measured, and ends. This is how each
 //! package is looked at on a computer of its own before it is published. Nobody else needs it.
 use crate::*;

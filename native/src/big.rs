@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The large window: what it asks for and what its buttons do. How it looks and counts is in `pcpiper_ui`.
 use crate::*;
 use pcpiper_ui::{kit::{art_bytes, decode}, look, shell::{Look, Shell, Win}, traffic::{Event, Talk, Traffic, RANGES}};

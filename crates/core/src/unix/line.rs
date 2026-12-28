@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What a line is like beside its speed: how long a small packet is on its way, how many get lost, and how long the
 //! steps before a page take.
 use crate::Res;

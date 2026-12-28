@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Numbers as people read them.
 pub fn bytes(v: f64) -> String {
     let (mut v, mut i) = (v.max(0.0), 0);

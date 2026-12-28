@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Files that are there more than once. Only files with exactly the same bytes count, never the same name alone.
 use crate::disk::{Large, Scan};
 use serde::Serialize;

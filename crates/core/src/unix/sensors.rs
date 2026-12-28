@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What graphics cards, NPUs and disks say about themselves, whoever made them.
 use crate::model::{Card, Drive, Health};
 use std::{collections::HashMap, sync::{Arc, Mutex, Weak}, time::Duration};

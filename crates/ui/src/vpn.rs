@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! VPN and proxies. Three things and no more: a profile, a button to connect it, and the apps that take it.
 //! Everything that is rarely needed is in the window behind the gear of a profile.
 use crate::{sorts, kit::*, scene::*, shell::{Answer, Cx, Job}, text::*, wall::{cols, everyone, fits, needs, tile, Some1, TILE}};

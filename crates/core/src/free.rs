@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Free proxies and VPN servers: from the website when an account is linked, where they were tried already, and else
 //! from public lists on GitHub, tried here, a few at a time, until some work. Nothing is fetched before the person asks for it. Strangers run these servers, so each one has to prove
 //! that it leaves encrypted connections alone.

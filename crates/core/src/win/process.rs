@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Processes, the services inside them, and what a program calls itself.
 use super::{text, text_at, wide};
 use std::{collections::HashMap, ffi::c_void, ptr::{null, null_mut}};

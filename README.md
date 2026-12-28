@@ -64,6 +64,6 @@ It is young and not signed yet, so Windows and macOS warn you: [what to do then]
 
 <div align="center">
 
-[Compared with GlassWire and Task Manager](docs/features.md#comparison) · [Changes](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [GPL-3.0](LICENSE) · [Parts by others](THIRD-PARTY.md)
+[Compared with GlassWire and Task Manager](docs/features.md#comparison) · [Changes](CHANGELOG.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [GPL-3.0](LICENSE) · [The name PcPiper](NOTICE.md) · [Parts by others](THIRD-PARTY.md)
 
 </div>

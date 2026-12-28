@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What the small window shows. The names are those of `app/ui/mini.js`, so what was chosen there stays chosen.
 use crate::{chart::{self, Kind}, look, text::*, Reading, SmallWindow};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};

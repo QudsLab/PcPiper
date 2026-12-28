@@ -10,7 +10,7 @@ RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-pr
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT; app="$work/PcPiper/PcPiper.app/Contents"; mkdir -p "$app/MacOS" "$app/Resources" "$work/PcPiper.iconset" output
 cp target/release/pcpiper-native "$app/MacOS/PcPiper"
 sed "s/VERSION/$version/" packaging/macos/Info.plist > "$app/Info.plist"; plutil -lint "$app/Info.plist"
-cp LICENSE THIRD-PARTY.md "$app/Resources/"
+cp LICENSE NOTICE.md THIRD-PARTY.md "$app/Resources/"
 for n in 16 32 128 256 512; do
   sips -z $n $n brand/icon-1024.png --out "$work/PcPiper.iconset/icon_${n}x$n.png" > /dev/null
   sips -z $((n * 2)) $((n * 2)) brand/icon-1024.png --out "$work/PcPiper.iconset/icon_${n}x$n@2x.png" > /dev/null

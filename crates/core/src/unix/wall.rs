@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Keeping apps off the network. Not on this system yet, and PcPiper says so instead of pretending.
 use std::{collections::HashSet, net::IpAddr};
 pub struct Stopped { pub filter: u64, pub path: String, pub ip: IpAddr, pub port: u16, pub udp: bool }

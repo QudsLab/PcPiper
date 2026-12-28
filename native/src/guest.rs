@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Who this computer is for the server: a guest with a name that the person chose, and numbers that stand for the
 //! computer. Nothing of it goes before the person agreed in the window, and all of it can be read there.
 //!

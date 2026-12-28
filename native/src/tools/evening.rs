@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Warmer light in the evening: by the sun of the place, or from one hour to another. It comes and goes slowly.
 use crate::*;
 use std::sync::atomic::AtomicU32;

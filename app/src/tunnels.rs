@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Proxies, Tor and OpenVPN, through the relay in this program. Only OpenVPN needs administrator rights: the
 //! collector starts it.
 //! They are off when the program starts, and the proxy setting of Windows is given back when it ends.

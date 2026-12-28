@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Looks whether PcPiper is set as this computer can bear it, and says so. It never changes anything by itself: there is
 //! a small card, and only the person's press does what stands on it. The server may suggest something too, out of what
 //! helped on computers like this one, but only the few settings that are listed here.

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Puts the picture and the name of the program into it. A .res file is simple enough to write by hand, so no resource
 //! compiler is needed.
 pub fn main() {

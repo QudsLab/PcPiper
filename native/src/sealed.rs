@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Every word to our server is signed, so nobody else can write in the name of this computer, and the server can turn
 //! away who only plays PcPiper. The text itself stays readable: it is exactly what "See what is sent" shows.
 //!

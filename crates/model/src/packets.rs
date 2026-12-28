@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What can be told of a packet without another program: of which kind it is, whether somebody could read it, and
 //! the small language to look for some of them.
 use crate::Packet;

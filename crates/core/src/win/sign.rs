@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Signs with a key of its own: ECDSA on P-256 with SHA-256, by the part of Windows for encryption. Whoever has the public half sees that two words come from the same installation, and nobody else can write in its name.
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::Security::Cryptography::*;

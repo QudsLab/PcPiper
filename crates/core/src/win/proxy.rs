@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The proxy setting of Windows, for the person who is signed in. Only the address of the script is changed, and
 //! what was there before comes back.
 use super::{text_at, wide};

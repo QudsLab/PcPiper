@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Shows the packets themselves, for as long as somebody watches. Windows hands them to administrators
 //! over a raw socket; no driver is needed. Only the beginning of each packet is kept in memory; `record` writes
 //! them to the disk when the person wants that. What is encrypted stays encrypted.

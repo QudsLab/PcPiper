@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Tor, as its own program without a window. It is not part of this one: the official one is fetched when the person
 //! agrees, or that of Tor Browser is used, with a folder and settings of its own, so an open Tor Browser is not touched.
 use crate::{parts, win, Res};

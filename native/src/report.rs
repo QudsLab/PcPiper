@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What went wrong, written down, and sent to the developer when the person wants that.
 //!
 //! Every line is cleaned before it is written: names, addresses, folders, servers and keys never reach the file, so they

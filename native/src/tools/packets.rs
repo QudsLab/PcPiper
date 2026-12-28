@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The packets that were kept, read from the disk by the window itself: what the collector sends has to be short.
 use crate::*;
 use std::path::{Path, PathBuf};

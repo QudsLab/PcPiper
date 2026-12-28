@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! PLANNED, AND OFF: looking at this computer from another one.
 //!
 //! What it is for: somebody has a server or a second computer and wants to see on the website, in their own account,

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Whose addresses the apps talk to: owner, network, place and kind. Our server looks them up, because it has the lists.
 //! Only addresses of the open net go there, never which app or which name, and each message has a key of its own. What
 //! came back is kept here, so an address is asked about once a month at most. Off until the person ticks it.

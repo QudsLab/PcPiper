@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! How fast the line to the internet is, asked at three places one after another: Cloudflare, Speedtest and Fast.
 //! Each of them stands somewhere else and measures a little differently, so their middle says more than one alone.
 //! Nothing of it happens before the person presses Start.

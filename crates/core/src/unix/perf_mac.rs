@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Numbers of the whole computer, as macOS tells them.
 use super::{cf::{Device, Where}, told};
 use crate::model::{Battery, Volume};

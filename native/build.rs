@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The picture and the name of the program, made the same way as for the current one.
 #[allow(dead_code)]
 #[path = "../app/build.rs"]

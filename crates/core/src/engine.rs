@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Looks at the computer twice a second, at its processes once, turns counters into rates, and hands them to the history.
 use crate::{geo, model::*, moment, near, now, ovpn, record, store::*, vpn, win::{lan, net, wifi, perf, process, sensors, sniff::Sniff, trace, wall::{self, Wall}}, relay::{chosen, family}, Res};
 use std::{collections::{HashMap, HashSet, VecDeque}, net::IpAddr, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicI64, Ordering::Relaxed}, Arc, Mutex, MutexGuard, Weak}, thread::JoinHandle, time::{Duration, Instant}};

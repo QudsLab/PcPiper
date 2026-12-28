@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What fills a drive: every folder and file as a tree, the same as a map, and what can be cleaned away.
 use crate::{chart, graph, SEP, kit::*, scene::*, shell::{Answer, Cx, Job}, system::hardware, text::*};
 use serde::Deserialize;

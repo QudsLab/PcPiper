@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What kind of program an app is, so a long list can be looked through: what is opened every day, games, work, parts of
 //! the system, and everything that only few people ever choose.
 use crate::{scene::*, wall::Some1};

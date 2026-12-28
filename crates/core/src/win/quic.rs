@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The first message of a QUIC connection. It is encrypted, but with a key that stands in the packet itself (RFC 9001),
 //! so everybody on the way can read which server is asked for. What comes after it stays closed.
 use super::crypt::{mac, Aes};

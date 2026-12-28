@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The same questions as in `win`, asked of Linux and macOS. What a system does not tell stays empty.
 pub mod apps;
 #[cfg(target_os = "macos")]

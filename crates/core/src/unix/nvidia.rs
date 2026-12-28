@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! NVIDIA's own library, which comes with its driver. Each name has exactly the parameters NVIDIA writes in nvml.h.
 use crate::model::Card;
 use std::{collections::HashMap, ffi::{c_char, c_void, CStr}, ptr::null_mut};

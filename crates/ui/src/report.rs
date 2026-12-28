@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The sheet that tells the developer what went wrong. Calm and green: whoever presses the button helps, and nothing about them goes along.
 use crate::{kit::How, scene::*, shell::{Answer, Cx, Job}};
 use serde_json::{json, Value};

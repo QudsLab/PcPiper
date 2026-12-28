@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! PcPiper without a window, for a Linux computer without a screen: it counts, writes the history down and answers AI tools
 //! as always, but draws nothing and needs no display. Opening the window later shows all that was written down.
 //!

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What Linux and macOS each do in their own way for the windows of this program: dialogs, the browser, the clock.
 use crate::*;
 use std::{io::{Read, Write}, os::{fd::AsRawFd, unix::net::{UnixListener, UnixStream}}, path::{Path, PathBuf}, process::{Command, Stdio}};

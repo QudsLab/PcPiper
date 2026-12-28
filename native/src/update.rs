@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! New versions of this program. It asks GitHub now and then which one is the newest. When the person wants it, the file
 //! is fetched and checked against the sums that were published with it. It is an installer, which takes the place of this
 //! one. The history is not touched.

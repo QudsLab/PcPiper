@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The drawings of `icons`, by name.
 pub fn sign(name: &str) -> &'static [u8] {
     match name {

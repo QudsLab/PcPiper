@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Everything about one app, over the page: its network, what it uses, and its processes.
 use crate::{apps::some, band::{self, Time}, kit::*, log::Diary, look, map::World, scene::*, shell::{often, ranges, Answer, Cx, Job}, text::*};
 use serde_json::Value;

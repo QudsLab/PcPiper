@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The picture of a program, taken from its own file.
 use std::ptr::null_mut;
 use whoisthere_core::win::wide;

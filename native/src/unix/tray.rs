@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! There is no place beside the clock here yet: the program ends when its last window is closed.
 use crate::*;
 pub static HIDDEN: AtomicBool = AtomicBool::new(false);

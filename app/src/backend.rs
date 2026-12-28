@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Where the numbers come from: a collector with administrator rights when there is one, else this program
 //! itself. Without the rights everything works except the bytes of each app.
 use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}};

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Questions and answers between the window and the background service: one line of JSON each, over a
 //! named pipe that only people signed in at this computer can open.
 use crate::{engine::Engine, model::*, win::wide, Res};

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Lets AI tools on this computer read the numbers: MCP and a plain local API on one port that only this
 //! computer can reach, with a key. It is off until the person turns it on. Two more switches of the person decide
 //! whether AI tools may see the network, and whether they may change a few things. Nothing here ends a program or deletes.

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Files nobody misses: temporary ones, caches, crash reports. Only the places in `places` are ever touched,
 //! links are not followed, and what a program has open stays.
 use crate::{disk::read, win::{folder, process, Place}};

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! PcPiper: the large window, page by page, the small one, and its own installer.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 #[allow(dead_code)]

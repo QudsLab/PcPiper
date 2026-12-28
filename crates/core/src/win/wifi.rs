@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Which Wi-Fi network this computer is in, and which stations it hears. Windows counts that as knowing where one is,
 //! so it is only asked when the person has switched it on.
 use super::wide;

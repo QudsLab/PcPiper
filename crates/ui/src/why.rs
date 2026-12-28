@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Why an app talked to an address: who asked for its name, what started the app, and whose address it is.
 use crate::{kit::*, packs::Packs, scene::*, shell::{Answer, Cx, Job}, text::*};
 use serde_json::{json, Value};

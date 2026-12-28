@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What only Windows can do for the windows of this program: its corners, its picture on the taskbar, its dialogs, its clock.
 use crate::*;
 use whoisthere_core::win::wide;

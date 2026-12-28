@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! One SQLite file with everything: what each app used, who it talked to, events and settings.
 //! The whole computer is kept twice a second for two days, or as fine and as long as the person wants, each app by the minute for two days and by ten
 //! minutes for three months, the network log by the

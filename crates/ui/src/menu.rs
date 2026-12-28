@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What the right button of the mouse offers. A page says what can be done with the thing under the pointer; the shell shows and does it.
 use crate::{scene::*, shell::{there, Cx, Job, Tag, FIREWALL, PACKETS}, SEP};
 use whoisthere_model::*;

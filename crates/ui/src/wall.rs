@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Firewall, with the devices of the own network beside it. Apps stand as tiles, so many of them fit in one look.
 use crate::{sorts, kit::*, scene::*, shell::{Answer, Cx, Job}, text::*};
 use std::collections::{HashMap, HashSet};

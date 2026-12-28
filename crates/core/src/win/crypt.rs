@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The sums and keys that Windows makes itself.
 use windows_sys::Win32::Security::Cryptography::*;
 

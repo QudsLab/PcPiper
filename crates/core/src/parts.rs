@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Programs of others that some ways out need. None of them is inside this program. When the person agrees, the
 //! official file for this kind of computer is taken from its maker, checked, and then used. Where the makers have
 //! none, that is said and nothing else is tried.

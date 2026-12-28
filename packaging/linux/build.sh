@@ -14,6 +14,7 @@ for n in 192 512; do install -Dm644 "brand/icon-$n.png" "$root/usr/share/icons/h
 for n in 128 256; do install -Dm644 "native/assets/icon-$n.png" "$root/usr/share/icons/hicolor/${n}x$n/apps/pcpiper.png"; done
 install -Dm644 LICENSE "$root/usr/share/doc/pcpiper/copyright"
 install -Dm644 THIRD-PARTY.md "$root/usr/share/doc/pcpiper/THIRD-PARTY.md"
+install -Dm644 NOTICE.md "$root/usr/share/doc/pcpiper/NOTICE.md"
 text="See what your computer does and which app talks to whom"
 more="Traffic of each app, a map of its connections, processor, memory, graphics and disks, with a history that stays on this computer."
 

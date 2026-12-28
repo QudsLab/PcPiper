@@ -1,7 +1,8 @@
 # Changes
 
-## 0.0.2, not released yet
+## 0.0.2, 29 December 2026
 
+- Whoever changes PcPiper and passes it on keeps the credit to it and gives the new program its own name and logo. The terms are in NOTICE.md; the license stays the GPL-3.0.
 - A button in the bar tells the developers what went wrong. It shows all that is sent, and names, folders and addresses are taken out before. PcPiper also sends its own mistakes by itself, and once a day that it runs, unless you turn that off in the settings.
 - You are a guest with a name: the one from your system, a random one or another. Once a day it goes to the server with numbers that stand for this computer, its hardware and the mode you use. Only after you agreed.
 - A version with a known problem replaces itself on Windows, without a question and without touching the history or the settings. Every other new version waits for the button "New version" at the top.

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! WireGuard for chosen apps only. The tunnel itself is made by WireSock, a free program for personal use
 //! that brings the signed driver Windows wants for this. It has to be installed by the person.
 use crate::{win, Res};

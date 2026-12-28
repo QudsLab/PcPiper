@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What fills a drive: every folder with its size. Folders are read by several threads, without administrator
 //! rights, so some folders of Windows stay closed. Links are not followed, so nothing is counted twice through them.
 #[cfg(windows)]

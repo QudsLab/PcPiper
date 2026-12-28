@@ -31,7 +31,7 @@ The short version is in the [README](../README.md). How it works inside, and wha
 - **Who your apps talk to.** The log shows whose address it is, and "Why this connection?" its network, place, kind and whom to tell about abuse. Our server looks up the address without your name and without the app. It is one of the extra features, which share one tick. [What exactly](how-it-works.md#who-your-apps-talk-to). The server does not have this part yet.
 - **A guest with a name.** No sign-in. The first page asks what PcPiper should call you, and as long as the extra features are ticked it sends the name once a day with numbers made from this computer's IDs, its hardware and the mode you use, so the server knows the computer again and can suggest what suits it. Without the tick none of that is sent. The window shows every word of it under your account.
 - **It suggests, you decide.** A small card says when PcPiper could be set better for your computer: performance mode, fewer samples, less room for packets. Nothing changes until you press its button.
-- **Free software,** under the GPL.
+- **Free software,** under the GPL. Who changes it and passes it on keeps the credit to PcPiper and gives it a name of its own: [the terms](../NOTICE.md).
 
 ## Comparison
 

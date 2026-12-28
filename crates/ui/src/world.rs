@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The countries, as `tools/geo.mjs` made them: a flat picture of a round world, and its land as dots.
 use std::{collections::HashMap, sync::OnceLock};
 

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The network log: who talked to whom, and what happened. Also used for one app.
 use crate::{apps::waves_of, kit::*, scene::*, shell::{often, ranges, Answer, Cx, Job, RANGES}, text::*};
 use std::collections::HashMap;

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Names of countries, as in `app/ui/world.js`.
 pub fn country(code: &str) -> &str {
     if code == "LAN" { return "Own network"; }

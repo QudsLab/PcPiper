@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The parts all pages are made of: buttons, switches, small charts, pictures of programs and countries.
 use crate::{chart::{self, Kind}, lands, scene::*, text::*};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};

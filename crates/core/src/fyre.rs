@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! ProxiFyre, for apps that ignore the proxy setting of Windows: it takes hold of their connections with a driver and
 //! brings them to our relay. It runs as a child of this program from its own folder, without its service, so one
 //! that the person installed is not touched. The relay knows the profile by the name it signs in with.

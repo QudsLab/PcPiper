@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Every app that runs, as a table: what it uses now, and its last minute.
 use crate::{kit::*, scene::*, shell::{together, Answer, Cx, Job}, text::*};
 use std::collections::HashMap;

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Numbers by which a server knows this computer again, also after a new installation. They are never told as they are:
 //! each is turned into a sum that can not be turned back. Making one takes many rounds, because an address of a network
 //! card is short enough to be guessed otherwise.

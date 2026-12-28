@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What fills a drive, what can be cleaned away, and which programs are installed: asked by the page, answered as plain values.
 use crate::backend;
 use serde::Deserialize;

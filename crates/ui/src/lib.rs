@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Everything that is seen, for every system. It gets plain numbers and knows nothing of where they come from,
 //! so a phone can use the same parts as Windows.
 pub mod apps;

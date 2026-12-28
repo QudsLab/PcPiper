@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The proxy setting of the system. PcPiper does not change it on this system.
 pub const SCRIPT: &str = "/whoisthere.pac";
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

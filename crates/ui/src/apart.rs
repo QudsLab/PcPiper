@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! One packet taken apart: each field of its heads and of what it carries, and which bytes it stands in.
 use whoisthere_model::{packets as tell, Packet};
 

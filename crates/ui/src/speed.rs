@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! How fast the internet is: three places measure it one after another, and the middle of them counts.
 use crate::{chart, kit::*, scene::*, shell::{Answer, Cx, Job}, text::*};
 use serde_json::{json, Value};

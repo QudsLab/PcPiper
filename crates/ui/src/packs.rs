@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Packets: as they come, those that were kept on the disk, and those of a file, to look through without another program.
 use crate::{apart, chart, kit::*, scene::*, shell::{Answer, Cx, Job}, text::*};
 use serde::Deserialize;

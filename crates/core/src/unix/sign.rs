@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Signs with a key of its own: ECDSA on P-256 with SHA-256. Whoever has the public half sees that two words come from the same installation, and nobody else can write in its name.
 use ring::{rand::SystemRandom, signature::*};
 

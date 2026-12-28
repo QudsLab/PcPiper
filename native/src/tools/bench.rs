@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! How fast a drive is. A file is written and read past the memory of the system, in large pieces and in small ones.
 //! The system deletes the file as soon as it is closed, so it is gone even when this program ends in the middle of it.
 use crate::*;

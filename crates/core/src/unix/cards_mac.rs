@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Graphics of Apple, AMD and Intel: macOS writes the same numbers for all of them.
 use super::super::{cf::{Device, Where}, perf::number_of};
 use crate::model::{Card, Drive};

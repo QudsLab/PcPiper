@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The frame around the pages: the bar of the window, the navigation, the look, what is open, and what is asked for.
 use crate::{apps, chart::Kind, detail, disk, kit::*, log, look::{self, PAIRS, RAMPS, THEMES}, map, menu::{self, Act}, packs, pages, scene::*, system, text::*, tools, vpn, wall, why, BigWindow};
 use serde_json::{json, Value};

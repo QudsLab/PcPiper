@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! A proxy on this computer that sends each app its own way: straight, or through a SOCKS or HTTP
 //! proxy, Tor or an OpenVPN tunnel. Windows needs no driver for this, but only apps that follow its proxy setting come here.
 //! It sees names of servers, never what is inside an encrypted connection.

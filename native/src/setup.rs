@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The installer. It is this same program: outside of its place in Program Files it offers to install itself.
 //!
 //! The window runs as the person who opened it. Only one step needs an administrator, and Windows asks for that once:

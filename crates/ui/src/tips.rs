@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What this guest wants to be called, and what goes to the server for it: the first page of the window until it is
 //! answered, and later a card in the corner to change it. Another card there says that something could be set better on this computer. Nothing changes until its button is pressed.
 use crate::{kit::How, scene::*, shell::{Answer, Cx, Job}};

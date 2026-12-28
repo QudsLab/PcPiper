@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Open connections, network cards and our own addresses.
 use std::{collections::HashSet, ffi::CStr, net::{IpAddr, Ipv4Addr, Ipv6Addr}};
 

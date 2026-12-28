@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 #![windows_subsystem = "windows"]
 //! The window: a web page from `ui` (inside this program) that asks this side for numbers.
 mod backend;

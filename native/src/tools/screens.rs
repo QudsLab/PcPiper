@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Brightness, contrast and colours of each screen. The first way asks the screen itself (DDC/CI) or the panel of a laptop.
 //! Warmth and extra dimming are done by Windows, so they work on every screen.
 use super::told;

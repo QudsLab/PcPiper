@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Temperatures, and what a graphics card says about itself.
 use crate::model::{Health, Card, Drive};
 use std::{ffi::{c_char, c_void, CStr}, ptr::{null, null_mut}, sync::{Arc, Mutex, Weak}, time::Duration};

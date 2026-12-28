@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Installed programs: what they are called, where they are, and where their picture is.
 use serde::Serialize;
 use std::{fs, path::{Path, PathBuf}};

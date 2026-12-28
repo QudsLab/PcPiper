@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The Traffic page: what it shows, and what a pointer or a finger does to it. It is told the numbers and gives back what it wants to know.
 use crate::{chart::{self, Kind}, graph::{self, Point, View}, lands::country, look::Colours, text::*, BigWindow, Mark, Row, Tag};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};

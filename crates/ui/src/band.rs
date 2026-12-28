@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Charts that share one moment: pointing at it in one shows it in all of them. And the strip that chooses a part of the time.
 use crate::{chart::{self, Kind}, graph::{self, View}, kit::How, scene::*, shell::{often, Answer, Cx, Job, RANGES}, text::*};
 use tiny_skia::*;

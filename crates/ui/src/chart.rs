@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Charts as pictures. They look the same with every way of drawing and on every system.
 use crate::look::Colours;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};

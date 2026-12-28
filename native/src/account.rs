@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The account on the website. The person signs in there, in their own browser; this program only gets a key of its own,
 //! which can be taken back there or here. No name, no address and nothing that was measured is sent.
 use crate::*;
@@ -55,6 +56,7 @@ pub fn answer(q: &Value) -> Result<Value, String> {
     if q == "yes" { state(|s| if let Some((k, n, _)) = s.offer.take() { (s.key, s.name) = (k, n); s.error.clear(); save(s); }); }
     if q == "no" { if let Some((k, ..)) = state(|s| s.offer.take()) { let _ = call("DELETE", "session", &k, &Value::Null); } }
     if q == "terms" { if !cfg!(test) { desk::browse(&format!("{}/terms", site()))?; } return Ok(Value::Null); }
+    if q == "license" { if !cfg!(test) { desk::browse("https://github.com/QudsLab/PcPiper/blob/main/NOTICE.md")?; } return Ok(Value::Null); }
     if q == "open" { browse()?; }
     if q == "leave" { state(|s| { s.turn += 1; s.waits = false; }); }
     if q == "out" {

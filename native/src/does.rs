@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What the pages ask for, done away from the windows, so they never wait.
 use crate::{desk::{ask_file, copy, save_as, show}, *};
 use pcpiper_ui::{kit::decode, shell::{Answer, Job, Tag}};

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What the collector says and what the window may ask.
 pub mod packets;
 use serde::{Deserialize, Serialize};

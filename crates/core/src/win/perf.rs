@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Numbers of the whole computer: memory, disks, cores, and the graphics card for each process.
 use super::{text, text_at, wide};
 use crate::model::{Battery, Volume};

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! macOS does not start a second program for an address of the website; it tells the one that runs, with an event of its own kind.
 use crate::*;
 use std::ffi::c_void;

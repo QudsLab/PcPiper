@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Processes: what macOS counts about each, and who they are.
 use super::{cf::{Device, Where}, told};
 use std::{collections::HashMap, ffi::c_void, sync::{Mutex, OnceLock}, time::Instant};

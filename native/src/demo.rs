@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Example numbers instead of those of this computer, for pictures and for looking at every state. Only in test builds, with PCPIPER_DEMO set.
 use std::{collections::HashMap, sync::{Mutex}, time::{SystemTime, UNIX_EPOCH}};
 use whoisthere_core::model::*;

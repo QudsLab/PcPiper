@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Sums and keys. Windows brings these itself; here they come from well known libraries.
 use aes::cipher::{generic_array::GenericArray, BlockEncrypt, KeyInit};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, CHACHA20_POLY1305};

@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Which country an address belongs to, from a table inside the program. Nothing is asked over the network.
 //!
 //! `geo.bin` is made by `tools/geo.mjs`: "WITG", the number of countries, their two letters, the number of

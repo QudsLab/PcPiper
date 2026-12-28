@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! OpenVPN for chosen apps. The free program of openvpn.net makes the tunnel; it has to be installed by the person.
 //! Nothing is sent into it by itself: Windows only gets a way out that it never prefers, and the relay begins its
 //! connections at our address inside the tunnel.

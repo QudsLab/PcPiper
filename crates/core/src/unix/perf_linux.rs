@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Numbers of the whole computer, as the kernel writes them into /proc and /sys.
 use super::{line, number};
 use crate::model::{Battery, Volume};

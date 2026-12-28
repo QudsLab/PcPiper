@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Watches the way into the own network: whether somebody took the place of the router, or offers a copy of the
 //! Wi-Fi network. Only what Windows knows anyway is compared; nothing is sent.
 use crate::win::{lan::Neighbour, wifi::Air};

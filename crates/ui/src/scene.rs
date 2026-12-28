@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What every page is drawn with. A page says each time what is seen and asks at once whether it was pressed;
 //! only what is different from the last time reaches the screen. It knows points, not whether a mouse or a finger made them.
 use crate::{chart::Kind, look, signs::sign, Area, BigWindow, El, Input, Layer};

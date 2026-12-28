@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The picture beside the clock. A click shows how bright each screen is, the right button a menu. With "Stay beside the
 //! clock" the program goes on there when its windows are closed, so the light of the evening does too.
 use crate::*;

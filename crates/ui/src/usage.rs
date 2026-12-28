@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Which app uses how much, as a map: the larger the field, the larger its share.
 use crate::{apps::some, disk::{lay, ON}, kit::How, scene::*, shell::{together, Answer, Cx, Job}, text::*};
 use whoisthere_model::*;

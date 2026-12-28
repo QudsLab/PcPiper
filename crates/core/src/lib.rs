@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Measures what every app on this computer uses, and remembers it.
 //!
 //! `win` asks the system (on Linux and macOS the files are in `unix`), `engine` turns the counters into rates and keeps them, `store` is the history,

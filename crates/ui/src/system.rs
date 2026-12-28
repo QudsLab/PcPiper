@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What the computer does: processor, memory, graphics, disk and network over the time, who it is, and the parts themselves.
 use crate::{look, band::{self, own, Def, Draw, Face, Time}, kit::*, scene::*, shell::{ranges, together, Answer, Cx, Job, Sum}, text::*};
 use whoisthere_model::*;

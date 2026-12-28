@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Getting a file from its maker, and checking that it is what the maker put there. All of it is done by Windows.
 use super::{text, wide};
 use crate::Res;

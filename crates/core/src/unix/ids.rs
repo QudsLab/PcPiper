@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! What tells this computer from every other one. Nothing of it leaves this file as it is: see `crate::ids`.
 /// The name of the processor.
 #[cfg(target_os = "linux")]

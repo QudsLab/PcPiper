@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Which program holds which connection. macOS tells it for the programs of the same person.
 use super::net::{plain, Socket};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

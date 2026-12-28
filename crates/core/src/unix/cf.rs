@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The few calls into macOS' own list of devices (IOKit) that are needed.
 #![allow(non_upper_case_globals)]
 use std::ffi::{c_char, c_void, CStr, CString};

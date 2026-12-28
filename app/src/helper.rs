@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The same program without a window: measures with the rights Windows asks for, keeps the history, and answers
 //! the window.
 //!

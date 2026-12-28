@@ -1,3 +1,4 @@
+// PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Packets on the disk, for as long as the person wants to keep them: a file for each minute in the format every
 //! analyser reads (pcap, bare IP packets), and beside it a list of where each packet lies and which app it belongs to.
 //! The collector writes and tidies up; the window reads the files itself.
