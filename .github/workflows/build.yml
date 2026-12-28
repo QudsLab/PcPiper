@@ -94,7 +94,9 @@ jobs:
           Xvfb :7 -screen 0 1600x1000x24 & sleep 2
           DISPLAY=:7 pcpiper tour /w/tour; python3 /w/tools/check_tour.py /w/tour
           S
-          docker run --rm -v "$PWD:/w" '${{ matrix.image }}' bash /w/run.sh '${{ matrix.image }}'
+          # A container alone has three processes and a silent line. It is shown those of the computer around it.
+          curl -s --limit-rate 100k -o /dev/null 'https://speed.cloudflare.com/__down?bytes=40000000' &
+          docker run --rm --pid=host --network=host -v "$PWD:/w" '${{ matrix.image }}' bash /w/run.sh '${{ matrix.image }}'
 
   macos:
     strategy: {fail-fast: false, matrix: {include: [{on: macos-15, chip: arm64}, {on: macos-15-intel, chip: x64}]}}

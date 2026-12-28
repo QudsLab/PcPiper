@@ -13,10 +13,10 @@ extern "C" {
     fn IORegistryEntrySearchCFProperty(o: Port, plane: *const c_char, key: Ref, a: Ref, how: u32) -> Ref;
 }
 const UTF8: u32 = 0x0800_0100;
-/// Something of macOS that is given back when nobody needs it any more.
+/// Something of macOS that is given back when nobody needs it any more. Never made of nothing, also not for a moment: giving nothing back ends the program.
 pub struct Thing(Ref);
 impl Drop for Thing { fn drop(&mut self) { unsafe { CFRelease(self.0) } } }
-fn string(s: &str) -> Option<Thing> { let c = CString::new(s).ok()?; let r = unsafe { CFStringCreateWithCString(std::ptr::null(), c.as_ptr(), UTF8) }; (!r.is_null()).then_some(Thing(r)) }
+fn string(s: &str) -> Option<Thing> { let c = CString::new(s).ok()?; let r = unsafe { CFStringCreateWithCString(std::ptr::null(), c.as_ptr(), UTF8) }; (!r.is_null()).then(|| Thing(r)) }
 unsafe fn number(r: Ref) -> Option<f64> { if r.is_null() { return None; } if CFGetTypeID(r) == CFBooleanGetTypeID() { return Some(CFBooleanGetValue(r) as f64); } if CFGetTypeID(r) != CFNumberGetTypeID() { return None; } let mut v = 0f64; CFNumberGetValue(r, 13, (&mut v as *mut f64).cast()); Some(v) } // 13: a double
 unsafe fn text(r: Ref) -> Option<String> {
     if r.is_null() { return None; } let t = CFGetTypeID(r);
@@ -40,6 +40,9 @@ impl Device {
         let Ok(c) = CString::new(class) else { return vec![] }; let mut out = vec![];
         unsafe { let mut it = 0; if IOServiceGetMatchingServices(0, IOServiceMatching(c.as_ptr()), &mut it) != 0 { return out; } loop { let d = IOIteratorNext(it); if d == 0 { break; } out.push(Device(d)); } IOObjectRelease(it); } out
     }
-    pub fn get(&self, key: &str, at: Where) -> Option<Thing> { let k = string(key)?; let r = unsafe { IORegistryEntrySearchCFProperty(self.0, c"IOService".as_ptr(), k.0, std::ptr::null(), at as u32) }; (!r.is_null()).then_some(Thing(r)) }
+    pub fn get(&self, key: &str, at: Where) -> Option<Thing> { let k = string(key)?; let r = unsafe { IORegistryEntrySearchCFProperty(self.0, c"IOService".as_ptr(), k.0, std::ptr::null(), at as u32) }; (!r.is_null()).then(|| Thing(r)) }
     pub fn id(&self) -> u64 { let mut n = 0; unsafe { IORegistryEntryGetRegistryEntryID(self.0, &mut n); } n }
 }
+
+#[test]
+fn what_is_not_there_does_no_harm() { let l = Device::all("IOPlatformExpertDevice"); assert!(!l.is_empty() && Device::all("NoSuchDevice").is_empty()); for w in [Where::Here, Where::Below, Where::Above] { assert!(l[0].get("no such thing", w).is_none()); } assert!(l[0].get("model", Where::Here).and_then(|t| t.text()).is_some_and(|t| !t.is_empty())); }

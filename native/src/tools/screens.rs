@@ -93,7 +93,7 @@ fn wire<T>(h: HMONITOR, f: impl FnOnce(HANDLE) -> T) -> Option<T> {
 fn read(h: HANDLE, code: u8) -> Option<[u32; 2]> { for _ in 0..3 { let (mut v, mut most) = (0, 0); if unsafe { GetVCPFeatureAndVCPFeatureReply(h, code, std::ptr::null_mut(), &mut v, &mut most) } != 0 { return (most > 0).then_some([v.min(most), most]); } std::thread::sleep(Duration::from_millis(40)); } None }
 struct Panel(HANDLE);
 impl Panel {
-    fn open() -> Option<Panel> { let h = unsafe { CreateFileW(wide("\\\\.\\LCD").as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut()) }; (h != INVALID_HANDLE_VALUE).then_some(Panel(h)) }
+    fn open() -> Option<Panel> { let h = unsafe { CreateFileW(wide("\\\\.\\LCD").as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut()) }; (h != INVALID_HANDLE_VALUE).then(|| Panel(h)) }
     fn ask(&self, code: u32, give: &[u8], take: &mut [u8]) -> Option<usize> { let mut n = 0; (unsafe { DeviceIoControl(self.0, code, give.as_ptr().cast(), give.len() as u32, take.as_mut_ptr().cast(), take.len() as u32, &mut n, std::ptr::null_mut()) } != 0).then_some(n as usize) }
     fn read(&self) -> Option<[u32; 2]> { let mut b = [0u8; 3]; self.ask(IOCTL_VIDEO_QUERY_DISPLAY_BRIGHTNESS, &[], &mut b)?; Some([b[if b[0] == 1 { 1 } else { 2 }] as u32, 100]) }
     fn set(&self, v: u8) -> bool {
