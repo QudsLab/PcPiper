@@ -26,6 +26,7 @@ unsafe fn text(r: Ref) -> Option<String> {
 impl Thing {
     pub fn number(&self) -> Option<f64> { unsafe { number(self.0) } }
     pub fn text(&self) -> Option<String> { unsafe { text(self.0) } }
+    pub fn bytes(&self) -> Option<Vec<u8>> { unsafe { if CFGetTypeID(self.0) != CFDataGetTypeID() { return None; } let (b, n) = (CFDataGetBytePtr(self.0), CFDataGetLength(self.0)); if b.is_null() || n <= 0 { return None; } Some(std::slice::from_raw_parts(b, n as usize).to_vec()) } }
     fn get(&self, k: &str) -> Option<Ref> { unsafe { if CFGetTypeID(self.0) != CFDictionaryGetTypeID() { return None; } let k = string(k)?; Some(CFDictionaryGetValue(self.0, k.0)).filter(|r| !r.is_null()) } }
     pub fn number_of(&self, k: &str) -> Option<f64> { self.get(k).and_then(|r| unsafe { number(r) }) }
     pub fn text_of(&self, k: &str) -> Option<String> { self.get(k).and_then(|r| unsafe { text(r) }) }

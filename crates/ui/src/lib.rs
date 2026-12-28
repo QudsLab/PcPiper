@@ -24,6 +24,7 @@ pub mod speed;
 pub mod system;
 pub mod text;
 pub mod texture;
+pub mod tips;
 pub mod tools;
 pub mod traffic;
 pub mod usage;

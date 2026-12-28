@@ -46,7 +46,7 @@ impl Time {
     pub fn work(&mut self, cx: &mut Cx) {
         let stop = self.stopped() && self.now > 0.0; if !stop { self.now = cx.now; }
         let (secs, app, last) = (self.secs(), self.app.clone(), self.points.last().map_or(0.0, |p| p.ts)); let (a, b) = self.view();
-        let fine = !self.live() && app.is_none() && b - a <= 7200.0 && secs > 7200 && a > cx.now - 172800.0; if stop && !fine { return; }
+        let fine = !self.live() && app.is_none() && b - a <= 7200.0 && secs > 7200 && a > cx.now - crate::shell::FINE_DAYS.load(std::sync::atomic::Ordering::Relaxed) as f64 * 86400.0; if stop && !fine { return; }
         cx.every(self.to, "time", often(secs), || Job::Ask(if secs == 300 { Request::Live { app, after: last } } else if fine { Request::Fine { from: a, to: b } } else { Request::History { secs, app } }));
     }
     /// The same under another name, always in minutes.

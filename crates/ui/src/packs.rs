@@ -118,14 +118,14 @@ impl Packs {
 struct Part { key: String, name: String, more: String, n: u64, bytes: u64 }
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
-struct Found { list: Vec<Packet>, n: u64, bytes: u64, first: f64, last: f64, kept: u64, apps: Vec<Part>, hosts: Vec<Part>, kinds: Vec<Part>, talks: Vec<Part>, seals: [[u64; 2]; 4], ways: [u64; 2], names: Names, bars: Vec<[u64; 2]> }
+struct Found { list: Vec<Packet>, n: u64, bytes: u64, first: f64, last: f64, kept: u64, since: f64, apps: Vec<Part>, hosts: Vec<Part>, kinds: Vec<Part>, talks: Vec<Part>, seals: [[u64; 2]; 4], ways: [u64; 2], names: Names, bars: Vec<[u64; 2]> }
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 struct Trouble { what: String, about: String, grade: u8, n: u64, at: Vec<Spot> }
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 struct Spot { ts: f64, app: String, ip: String, port: u16, local: u16, say: String }
-const KEEP: [(u32, &str); 5] = [(30, "30 min"), (60, "1 hour"), (180, "3 hours"), (720, "12 hours"), (1440, "24 hours")];
+const KEEP: [(u32, &str); 5] = [(30, "30 min"), (1440, "24 hours"), (10080, "Week"), (43200, "Month"), (525600, "Year")];
 /// How long packets stay: to choose from.
 pub fn keeps() -> [&'static str; 5] { KEEP.map(|k| k.1) }
 pub fn keep_at(m: u32) -> usize { KEEP.iter().position(|k| k.0 == m).unwrap_or(9) }
@@ -143,7 +143,7 @@ const FINDS: [&str; 3] = ["", "find", "find file"];
 
 /// The page.
 #[derive(Default)]
-pub struct Packets { live: Packs, part: usize, pub state: Recording, known: bool, found: [Option<Rc<Found>>; 3], bad: String, want: Want, /** The lists beside it as they were before one of them was chosen, so another one can be chosen at once. */ before: [Vec<Part>; 4], pull: Option<(f32, f32)>, on: [Option<Packet>; 3], view: View, side: usize, whole: Option<Packet>, said: Option<Vec<Said>>, asked: [String; 3], stamp: u64, saving: bool, file: Option<(String, u64, u64)>, opening: bool, check: [Option<Result<Vec<Trouble>, String>>; 3], checking: bool, /** One of the troubles is unfolded. */ seen: Option<usize>, help: bool }
+pub struct Packets { /** They should stay for less time, but then older ones go. */ fewer: Option<u32>, live: Packs, part: usize, pub state: Recording, known: bool, found: [Option<Rc<Found>>; 3], bad: String, want: Want, /** The lists beside it as they were before one of them was chosen, so another one can be chosen at once. */ before: [Vec<Part>; 4], pull: Option<(f32, f32)>, on: [Option<Packet>; 3], view: View, side: usize, whole: Option<Packet>, said: Option<Vec<Said>>, asked: [String; 3], stamp: u64, saving: bool, file: Option<(String, u64, u64)>, opening: bool, check: [Option<Result<Vec<Trouble>, String>>; 3], checking: bool, /** One of the troubles is unfolded. */ seen: Option<usize>, help: bool }
 impl Packets {
     /// Only those of an app, or of its talk with one address.
     pub fn only(&mut self, app: String, ip: String) { self.want = Want { app, ip, ..Default::default() }; self.before = Default::default(); self.part = usize::from(self.state.on); }
@@ -158,6 +158,7 @@ impl Packets {
             _ => {}
         }
     }
+    fn keep(&mut self, cx: &mut Cx, to: u32) { self.state.minutes = to; cx.ask("packs", "record", Request::Record { on: None, minutes: Some(to), clear: false }); cx.stale("tips", "advice"); }
     fn open_file(&mut self, cx: &mut Cx) { self.opening = true; cx.job("packs", "open", Job::Tool(json!({ "packets": { "open": true } }))); }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
         ui.panel(at); let t = ui.t; let mut p = at.inset(17.0, 0.0); let mut bar = p.cut_top(56.0); cx.every("packs", "record", 2.0, || Job::Ask(Request::Record { on: None, minutes: None, clear: false })); let part = self.part;
@@ -194,11 +195,13 @@ impl Packets {
         let t = ui.t; let mut c = p.cut_top(44.0);
         if part == KEPT {
             if f.n + f.kept > 0 && ui.press_r(id("packs forget", 0), &mut c, "Delete all", "", How::Plain) { cx.ask("packs", "record", Request::Record { on: None, minutes: None, clear: true }); self.found[KEPT] = None; self.on[KEPT] = None; self.check[KEPT] = None; cx.stale("packs", "find"); }
-            if let Some(i) = ui.pick_r("packs minutes", &mut c, &keeps(), keep_at(self.state.minutes)) { self.state.minutes = keep_of(i); cx.ask("packs", "record", Request::Record { on: None, minutes: Some(keep_of(i)), clear: false }); } let w = wide("They stay for", 13.0, W); let k = c.cut_right(w + 6.0); ui.word(k, "They stay for", 13.0, t.soft);
+            if let Some(i) = ui.pick_r("packs minutes", &mut c, &keeps(), self.fewer.map_or(keep_at(self.state.minutes), |m| keep_at(m))) { let to = keep_of(i); if to < self.state.minutes && f.kept > 0 { self.fewer = Some(to); } else { self.fewer = None; self.keep(cx, to); } }
+            if let Some(to) = self.fewer { if ui.press_r(id("packs less no", 0), &mut c, "Cancel", "", How::Plain) { self.fewer = None; } if ui.press_r(id("packs less", 0), &mut c, "Delete older ones", "", How::Red) { self.fewer = None; self.keep(cx, to); } return; } let w = wide("They stay for", 13.0, W); let k = c.cut_right(w + 6.0); ui.word(k, "They stay for", 13.0, t.soft);
         }
         if part == FILE { if let Some((_, _, other)) = &self.file { if ui.press_r(id("packs shut", 0), &mut c, "Close file", "", How::Plain) { cx.job("packs", "close", Job::Tool(json!({ "packets": { "close": true } }))); (self.file, self.found[FILE], self.on[FILE], self.check[FILE]) = Default::default(); return; } if *other > 0 { let s = format!("{} others are not IPv4 and are left out", count(*other)); let w = wide(&s, 13.0, W) + 8.0; let k = c.cut_right(w); ui.word(k, &s, 13.0, t.soft); } } }
         let bad = if part == KEPT && !self.state.error.is_empty() { self.state.error.clone() } else if part != LIVE { self.bad.clone() } else { String::new() };
         let mut say = if f.n > 0 { format!("{} packets, {}", count(f.n), bytes(f.bytes as f64)) } else { String::new() }; if part == LIVE && f.n > 0 { let n: u64 = f.bars.iter().rev().take(10).map(|b| b[0]).sum(); say += &format!(", {} in a second now", count(n / 5)); } if part == FILE { if let Some(x) = &self.file { say = format!("{}: {say}", x.0); } } if f.n as usize > f.list.len() { say += &format!(". The list shows the last {}", count(f.list.len() as u64)); }
+        if f.since > 0.0 { say += &format!(". There is more: this is what came after {}. Draw over another part of the time to see it", second(f.since)); }
         ui.word(c, if bad.is_empty() { &say } else { &bad }, 13.0, if bad.is_empty() { t.soft } else { t.bad });
     }
     fn nothing(&mut self, ui: &mut Ui, cx: &mut Cx, mut p: R, part: usize) {

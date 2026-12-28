@@ -52,7 +52,7 @@ Only with an account, and only when you press Find. The list comes from the PcPi
 
 "Why this connection?" can show the packets of one connection while you watch. It needs administrator rights and works for IPv4 and IPv6. The Packets page shows those of all apps.
 
-**Keep packets** writes them to `%LocalAppData%\PcPiper\packets`, off until you turn it on. This is what your apps send and receive, so anybody who can read that folder can read whatever was not encrypted. They stay for 30 minutes, or as long as you choose, up to 24 hours. Once an hour everything older than 24 hours is deleted in any case. "Save as pcap" writes a file that Wireshark and others open. Encrypted content can not be read, so only the first 64 bytes of it are kept, with the real size; what names the server, and everything readable, is kept whole. That makes the files several times smaller. Nobody looking, they are written every 20 seconds in one piece.
+**Keep packets** writes them to `%LocalAppData%\PcPiper\packets`, off until you turn it on. This is what your apps send and receive, so anybody who can read that folder can read whatever was not encrypted. They stay for 30 minutes, or as long as you choose, up to a year, and never take more room than you allow: 2 GB, or anything from 1 to 500 GB. When it is full the oldest go first. When keeping is off, what is older than your choice, and than a day, is deleted once an hour. Searching looks through the newest 128 MB of the lists at once; for older ones draw over a part of the time. "Save as pcap" writes a file that Wireshark and others open. Encrypted content can not be read, so only the first 64 bytes of it are kept, with the real size; what names the server, and everything readable, is kept whole. That makes the files several times smaller. "Only the beginning of packets" does the same with everything else, except the names of servers. Nobody looking, they are written every 20 seconds in one piece.
 
 **Files of other programs** (pcap, pcapng) are copied into `%LocalAppData%\PcPiper\opened` while they are open and deleted when you close them. Packets that are neither IPv4 nor IPv6 are counted and left out. Such a file does not know the apps.
 
@@ -60,7 +60,7 @@ Only with an account, and only when you press Find. The list comes from the PcPi
 
 ## AI access
 
-Off until you turn it on. The program then listens on `127.0.0.1`, port 41878, and answers only programs that know the key; web pages are refused. It gives numbers and changes nothing. Which servers apps talk to is told only when you allow that too. `PcPiper.exe mcp` is the same for tools that start a program themselves.
+Off until you turn it on. The program then listens on `127.0.0.1`, port 41878, and answers only programs that know the key; web pages are refused. Which servers apps talk to, and what was found in kept packets, is told only when you allow that too; what is inside of packets is never told. A third switch lets AI tools block an app or let it in again, begin or stop keeping packets, and change performance mode, the sample rate and "Only the beginning of packets". They can not delete anything or end a program. `PcPiper.exe mcp` is the same for tools that start a program themselves.
 
 ## Updates
 
@@ -165,8 +165,29 @@ Three things can go to `https://pcpiper.qudslab.com`:
 | A report of your own, `/api/error` | You press the button in the bar and then "Yes, send it" | What you chose and wrote, the version, the system, the kind of processor and how many threads, how much memory, the graphics cards by model, the theme, and the end of `problems.log`, at most 48 KB. "See what is sent" shows all of it |
 | Mistakes of PcPiper, `/api/error` | Only while "Send mistakes to the developers" is on, and only when there is a new one, at most three times a day | The same without your words |
 | That it runs, `/api/alive` | Only while the same switch is on, once a day | Version, system, kind of processor, and how many mistakes there were since yesterday |
+| You as a guest, along with it | Only after you chose a name and pressed Continue, and while the same switch is on | See below |
 
-There is no number or name in them that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. The installer for Windows asks with the switch on, and it can be taken off there. The packages for Linux and macOS, an installation without a window (`--silent`) and one that was updated from inside leave it off until somebody turns it on. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
+Reports and mistakes have no name or number that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. The installer for Windows asks with the switch on, and it can be taken off there. The packages for Linux and macOS, an installation without a window (`--silent`) and one that was updated from inside leave it off until somebody turns it on. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
+
+## Your name as a guest
+
+PcPiper asks once what it should call you: the name of the computer, a random one, or your own. After "Continue" the word that goes once a day has these too, and "See what is sent" shows them:
+
+- **The name.**
+- **Numbers for this computer:** of the system's machine ID, the mainboard and its firmware, the network cards (MAC), the built-in disks and the graphics cards, a random one made for this guest, and when that was. The IDs themselves are not sent, only a SHA-256 of each, made 5000 times over. The same computer gives the same numbers after a new installation.
+- **The computer:** model of the processor and graphics cards, threads, memory, size of the drives, whether it has a battery.
+- **How it is set:** performance mode and who chose it, the sample rate, how long things are kept, and how much PcPiper and the whole computer used in the last hour.
+- **The record** that the server signed the last time. With it the server sees that it is the same computer, or that parts of it changed, and signs a new one.
+
+"Stop sending" in the settings, under your account, deletes name, random number and record on this computer.
+
+## Suggestions
+
+A card in the corner says when something could be set better, at most one a day unless it is about what you just changed: performance mode is off on a small computer, PcPiper needs much of the processor, many samples are kept for long, or packets may take more than the drive has free. The server may suggest something out of what helped on computers like yours, but only performance mode, the sample rate, and "Only the beginning of packets"; anything else is thrown away. Nothing changes before you press the button. "Not now" is quiet for 14 days, "Never" for good.
+
+## Samples
+
+Two samples a second of the whole computer are kept for two days, about 5.3 MB a day. The settings can make that one a second, one every 5 or every 30 seconds, and keep them for up to a year: about 2 GB at two a second, 200 MB at one every 5 seconds. After that the averages stay.
 
 ## Performance mode
 

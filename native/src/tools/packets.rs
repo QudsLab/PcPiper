@@ -8,7 +8,8 @@ const BEGINNING: usize = 160;
 /// Those that were kept, or those of a file that was opened.
 fn dir(home: &Path, q: &Value) -> PathBuf { if q["file"] == true { opened(home) } else { home.join("packets") } }
 fn opened(home: &Path) -> PathBuf { home.join("opened") }
-fn want(v: &Value) -> Result<Want, String> { serde_json::from_value(v.clone()).map_err(|e| e.to_string()) }
+/// A page never waits for a whole year: the newest that fit are looked through, and a part of the time can be chosen.
+fn want(v: &Value) -> Result<Want, String> { serde_json::from_value::<Want>(v.clone()).map(|w| Want { look: record::LOOK, ..w }).map_err(|e| e.to_string()) }
 /// What was opened the last time has no use any more.
 pub fn forget() { let d = opened(&backend::data_dir()); record::clear(&d); let _ = std::fs::remove_dir(d); }
 pub fn answer(q: &Value) -> Result<Value, String> { at(&backend::data_dir(), q) }
@@ -30,7 +31,7 @@ fn at(home: &Path, q: &Value) -> Result<Value, String> {
     }
     if q["pcap"].is_object() {
         let Some(to) = desk::save_as("packets.pcap", "Packets (*.pcap)", "pcap")? else { return Ok(Value::Null) };
-        return record::export(&dir, &want(&q["pcap"])?, &to).map(|n| json!({ "n": n })).map_err(|e| format!("The file could not be written: {e}"));
+        return record::export(&dir, &Want { look: 0, ..want(&q["pcap"])? }, &to).map(|n| json!({ "n": n })).map_err(|e| format!("The file could not be written: {e}"));
     }
     Err("Nothing was asked.".into())
 }

@@ -91,7 +91,7 @@ pub struct Why { pub asked: Vec<Asked>, /** The first time this app talked to it
 pub struct Packet { pub n: u64, pub ts: f64, pub pid: u32, pub app: String, pub title: String, pub out: bool, pub udp: bool, pub local: u16, pub ip: String, pub port: u16, /** All of it, with its heads. */ pub size: u32, pub says: String, /** The beginning of what it carries. */ pub data: Vec<u8>, /** What stands before that: for the way through the net. */ #[serde(default)] pub head: Vec<u8> }
 /// Packets are written to the disk, and stay there for so many minutes.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-pub struct Recording { pub on: bool, pub minutes: u32, pub error: String }
+pub struct Recording { pub on: bool, pub minutes: u32, pub error: String, /** So many GB together at most. */ #[serde(default)] pub room: u32, /** Only the beginning of each packet. */ #[serde(default)] pub short: bool }
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Packets { pub on: bool, pub error: String, pub list: Vec<Packet> }
 
@@ -418,6 +418,8 @@ pub enum Request {
     Packets { on: bool, after: u64, app: Option<String>, ip: Option<String> },
     /// Writes packets to the disk, or stops it. Nothing in it: only tells how it stands.
     Record { on: Option<bool>, minutes: Option<u32>, clear: bool },
+    /// How much room kept packets may take, in GB, and whether only their beginnings are kept.
+    RecordRoom { room: Option<u32>, short: Option<bool> },
     /// These addresses are servers of strangers that this program only tries.
     Tries { ips: Vec<String> },
     /// What every disk writes down about itself.

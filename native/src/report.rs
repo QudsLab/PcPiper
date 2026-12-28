@@ -2,7 +2,7 @@
 //!
 //! Every line is cleaned before it is written: names, addresses, folders, servers and keys never reach the file, so they
 //! can not be sent either. By itself PcPiper sends only its own mistakes, and only when the setting `reports` is true.
-//! Once a day it also says its version and the system. A report of the person goes whenever the person sends one.
+//! Once a day it also says its version and the system, and what `guest` adds to that when the person agreed. A report of the person goes whenever the person sends one.
 use crate::*;
 use std::{io::Write, net::IpAddr, path::PathBuf, sync::OnceLock, time::Instant};
 use whoisthere_core::{now, win::fetch};
@@ -151,15 +151,19 @@ fn about() -> Value {
 fn body(kind: &str, topic: &str, words: &str) -> Value { json!({ "v": 1, "kind": kind, "topic": topic, "note": clean(words), "about": about(), "log": tail(&lines()) }) }
 
 // ---------- sending
-fn send(path: &str, v: &Value) -> Result<(), String> {
+fn send(path: &str, v: &Value) -> Result<Value, String> {
     // A build for testing tells the website nothing, unless it has one of its own.
     if cfg!(debug_assertions) && std::env::var_os("PCPIPER_SITE").is_none() { return Err("This is a build for testing.".into()); }
-    match fetch::ask("POST", &format!("{}/api/{path}", account::site()), "", &v.to_string()) { Ok((200..=299, _)) => Ok(()), Ok((c, _)) => Err(format!("The server answered {c}.")), Err(e) => Err(e.to_string()) }
+    match fetch::ask("POST", &format!("{}/api/{path}", account::site()), "", &v.to_string()) { Ok((200..=299, t)) => Ok(serde_json::from_str(&t).unwrap_or(Value::Null)), Ok((c, _)) => Err(format!("The server answered {c}.")), Err(e) => Err(e.to_string()) }
 }
 fn unsent() -> PathBuf { backend::data_dir().join("unsent.json") }
 fn wanted() -> bool { setting("reports") == true }
+/// What goes once a day. A person who gave no name yet stays unknown: then it is only the version and the system.
+pub fn alive(errors: usize) -> Value { let mut v = json!({ "v": 1, "version": VERSION, "system": system(), "chip": std::env::consts::ARCH, "errors": errors }); if let Some(g) = guest::told() { v["v"] = json!(2); for (k, x) in g.as_object().into_iter().flatten() { v[k] = x.clone(); } } v }
+/// The next round tells it again, because something about the person changed.
+pub fn again() { let mut s = setting("reported"); if s.is_object() { s["alive"] = Value::Null; keep("reported", &s); } }
 /// What waits, own mistakes that are new, and once a day a sign of life.
-fn round() {
+pub fn round() {
     // The person sent this one already; only the server did not take it.
     if let Ok(b) = std::fs::read(unsent()) { let v: Value = serde_json::from_slice(&b).unwrap_or_default(); let old = std::fs::metadata(unsent()).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t.as_secs() > 14 * 86400); if old || !v.is_object() || send("error", &v).is_ok() { let _ = std::fs::remove_file(unsent()); } }
     if !wanted() { return; }
@@ -167,11 +171,13 @@ fn round() {
     let last = s["at"].as_i64().unwrap_or(t - 86400); let n = if s["day"].as_i64() == Some(day) { s["n"].as_i64().unwrap_or(0) } else { 0 }; let new = lines().iter().filter(|l| bad(l) && l.at > last).count();
     if new > 0 && n < A_DAY && send("error", &body("auto", "", "")).is_ok() { s["at"] = json!(t); s["day"] = json!(day); s["n"] = json!(n + 1); keep("reported", &s); }
     if s["alive"].as_i64() != Some(day) {
-        let errors = lines().iter().filter(|l| bad(l) && l.at > t - 86400).count(); if send("alive", &json!({ "v": 1, "version": VERSION, "system": system(), "chip": std::env::consts::ARCH, "errors": errors })).is_ok() { s["alive"] = json!(day); keep("reported", &s); }
+        let errors = lines().iter().filter(|l| bad(l) && l.at > t - 86400).count(); if let Ok(a) = send("alive", &alive(errors)) { guest::heard(&a); s["alive"] = json!(day); keep("reported", &s); }
     }
 }
 /// As long as the program is open.
-pub fn resume() { std::thread::sleep(Duration::from_secs(20)); loop { safely(round); std::thread::sleep(HOUR); } }
+pub fn resume() { std::thread::sleep(Duration::from_secs(20)); loop { safely(round); for _ in 0..HOUR.as_secs() / 5 { std::thread::sleep(Duration::from_secs(5)); if SOON.swap(false, Relaxed) { break; } } } }
+/// Not in an hour but now: the person agreed just this moment.
+pub static SOON: AtomicBool = AtomicBool::new(false);
 
 /// null for the state, {"show": …} for what would go, {"send": …} sends it, {"on": bool} for sending by itself.
 pub fn answer(q: &Value) -> Result<Value, String> {

@@ -14,6 +14,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+      # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target/files.json
+            target/*/.fingerprint/pcpiper*
+            target/*/.fingerprint/whoisthere*
+            target/*/build/pcpiper*
+            target/*/build/whoisthere*
+            target/*/deps/*pcpiper*
+            target/*/deps/*whoisthere*
+          key: "own-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}"
+          restore-keys: "own-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-"
+      - run: python3 tools/unchanged.py || python tools/unchanged.py
+        shell: bash
       # Tests that read real hardware or measure a busy computer have no use on a rented one.
       - if: runner.os == 'Windows'
         run: 'cargo test --workspace --locked -- --skip engine:: --skip win::'
@@ -35,6 +50,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+      # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target/files.json
+            target/*/.fingerprint/pcpiper*
+            target/*/.fingerprint/whoisthere*
+            target/*/build/pcpiper*
+            target/*/build/whoisthere*
+            target/*/deps/*pcpiper*
+            target/*/deps/*whoisthere*
+          key: "own-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}"
+          restore-keys: "own-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-"
+      - run: python3 tools/unchanged.py || python tools/unchanged.py
+        shell: bash
       - run: ./build.ps1
         shell: pwsh
       - name: Install it, open every page, remove it
@@ -60,6 +90,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+      # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target/files.json
+            target/*/.fingerprint/pcpiper*
+            target/*/.fingerprint/whoisthere*
+            target/*/build/pcpiper*
+            target/*/build/whoisthere*
+            target/*/deps/*pcpiper*
+            target/*/deps/*whoisthere*
+          key: "own-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}"
+          restore-keys: "own-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-"
+      - run: python3 tools/unchanged.py || python tools/unchanged.py
+        shell: bash
       - run: sudo apt-get update && sudo apt-get install -y rpm xvfb xauth
       - run: bash packaging/linux/build.sh
       - name: Install it and open every page
@@ -108,6 +153,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+      # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            target/files.json
+            target/*/.fingerprint/pcpiper*
+            target/*/.fingerprint/whoisthere*
+            target/*/build/pcpiper*
+            target/*/build/whoisthere*
+            target/*/deps/*pcpiper*
+            target/*/deps/*whoisthere*
+          key: "own-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}"
+          restore-keys: "own-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-"
+      - run: python3 tools/unchanged.py || python tools/unchanged.py
+        shell: bash
       - run: bash packaging/macos/build.sh
       - name: Install it and open every page
         run: |

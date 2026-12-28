@@ -10,6 +10,7 @@ pub mod engine;
 pub mod free;
 pub mod fyre;
 pub mod geo;
+pub mod ids;
 #[cfg(windows)]
 pub mod ipc;
 #[cfg(unix)]

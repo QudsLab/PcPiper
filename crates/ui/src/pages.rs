@@ -1,5 +1,5 @@
 //! The cards of the settings: what PcPiper does, where it is, AI access, the account, and new versions of it.
-use crate::{kit::*, packs, scene::*, shell::{Answer, Cx, Job}, text::*, world};
+use crate::{kit::*, scene::*, shell::{Answer, Cx, Job}, text::*, world};
 use serde_json::{json, Value};
 use whoisthere_model::*;
 
@@ -18,8 +18,8 @@ impl Ai {
     pub fn got(&mut self, cx: &mut Cx, a: Answer) { match a { Answer::Json(v) => self.v = v, Answer::Bad(e) => cx.say(e), _ => {} } }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
         cx.every("ai", "state", 2.0, || Job::Ai(Value::Null)); ui.again(1.0); let t = ui.t; let v = self.v.clone(); let on = v["on"] == true;
-        head(ui, p, "ai", "AI access"); let h = ui.para(r(p.x, p.y, p.w, 0.0), "Claude, Codex, Cursor and others can ask PcPiper what makes your computer slow. They can only read, and only on this computer.", 13.0, t.soft); p.cut_top(h + 10.0);
-        for (i, (name, about, now, key, can)) in [("Let AI programs ask", "With a key that only you have.", on, "on", true), ("They may see the network", "Which app talked to which server, and why.", v["network"] == true, "network", on)].into_iter().enumerate() { let c = row(ui, p, name, about, can, 50.0); if ui.toggle(id("ai set", i), c.right(), c.mid(), now, can, name) { self.v[key] = json!(!now); cx.job("ai", "set", Job::Ai(json!({ key: !now }))); } }
+        head(ui, p, "ai", "AI access"); let h = ui.para(r(p.x, p.y, p.w, 0.0), "Claude, Codex, Cursor and others can ask PcPiper what makes your computer slow. What they may do is up to you, and only programs on this computer get in.", 13.0, t.soft); p.cut_top(h + 10.0);
+        for (i, (name, about, now, key, can)) in [("Let AI programs ask", "With a key that only you have.", on, "on", true), ("They may see the network", "Which app talked to which server, and why.", v["network"] == true, "network", on), ("They may change things", "Block an app, keep packets, performance mode. Never delete or end anything.", v["acts"] == true, "acts", on)].into_iter().enumerate() { let c = row(ui, p, name, about, can, 50.0); if ui.toggle(id("ai set", i), c.right(), c.mid(), now, can, name) { self.v[key] = json!(!now); cx.job("ai", "set", Job::Ai(json!({ key: !now }))); } }
         if !on { return; }
         let (port, key, exe) = (v["port"].as_u64().unwrap_or(0), v["key"].as_str().unwrap_or("").to_string(), v["exe"].as_str().unwrap_or("").to_string());
         for (i, (name, about, text)) in [("Claude Code", "One line for the terminal", format!("claude mcp add --transport http pcpiper http://127.0.0.1:{port}/mcp --header \"Authorization: Bearer {key}\"")), ("Other AI programs", "The part for their MCP settings", serde_json::to_string_pretty(&json!({ "mcpServers": { "pcpiper": { "command": exe, "args": ["mcp"] } } })).unwrap_or_default()), ("Your own programs", "The same as a plain local API", format!("curl -H \"Authorization: Bearer {key}\" http://127.0.0.1:{port}/api/now"))].into_iter().enumerate() {
@@ -36,9 +36,9 @@ pub struct Account { v: Value, bad: String, asks: bool }
 impl Account {
     pub fn got(&mut self, _: &mut Cx, a: Answer) { self.asks = false; match a { Answer::Json(v) => { self.bad.clear(); self.v = v; } Answer::Bad(e) => self.bad = e, _ => {} } }
     fn does(&mut self, cx: &mut Cx, v: Value) { self.asks = true; self.bad.clear(); cx.job("account", "does", Job::Tool(json!({ "account": v }))); }
-    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
+    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, tips: &mut crate::tips::Tips) {
         let v = self.v.clone(); let waits = v["waits"] == true; cx.every("account", "state", if waits || v["checks"] == true { 1.0 } else { 5.0 }, || Job::Tool(json!({ "account": null }))); if waits { ui.again(0.5); }
-        let t = ui.t; let linked = v["linked"] == true; let site = v["site"].as_str().unwrap_or("pcpiper.qudslab.com").to_string(); let mut c = head(ui, p, "account", if linked { "Signed in" } else { "Guest" });
+        let t = ui.t; let linked = v["linked"] == true; let site = v["site"].as_str().unwrap_or("pcpiper.qudslab.com").to_string(); let mut c = head(ui, p, "account", &if linked { "Signed in".into() } else if tips.name.is_empty() { "Guest".to_string() } else { tips.name.clone() });
         if linked { if ui.press_r(id("account out", 0), &mut c, "Sign out", "", How::Plain) { self.does(cx, json!("out")); } } else if !waits && ui.press_r(id("account in", 0), &mut c, if self.asks { "Asking the server…" } else { "Sign in" }, "open", if self.asks { How::Off } else { How::Main }) { self.does(cx, json!({ "link": "My computer" })); }
         ui.word(p.cut_top(26.0), &if linked { format!("{site} knows this computer as “{}”.", v["name"].as_str().unwrap_or("")) } else { "Everything about this computer works without an account. It is free, and adds this:".into() }, 13.0, t.soft); p.cut_top(4.0);
         if waits {
@@ -54,6 +54,7 @@ impl Account {
             let c = p.cut_top(50.0); ui.line(c.x, c.y, c.w); ui.sign(sign, c.x + 1.0, c.mid() - 8.0, 16.0, t.soft); ui.word(r(c.x + 32.0, c.y + 6.0, c.w - 90.0, 20.0), name, 13.5, t.ink); ui.word(r(c.x + 32.0, c.y + 26.0, c.w - 90.0, 18.0), about, 12.0, t.soft);
             let on = linked && ready; let b = r(c.right() - 44.0, c.mid() - 11.0, 44.0, 22.0); ui.rect(b, if on { t.rx } else { 0 }, if on { 0 } else { t.hair2 }, 11.0); ui.text(b, if on { "On" } else { "Off" }, 12.0, if on { t.on_rx() } else { t.soft }, B, AC);
         }
+        tips.row(ui, cx, p);
         let e = if self.bad.is_empty() { v["error"].as_str().unwrap_or("").to_string() } else { self.bad.clone() }; if !e.is_empty() { p.cut_top(8.0); let h = ui.para(r(p.x, p.y, p.w, 0.0), &e, 13.0, t.bad); p.cut_top(h); }
     }
 }
@@ -92,9 +93,16 @@ impl Update {
 
 /// What is set once and then forgotten.
 #[derive(Default)]
-pub struct General { rec: Recording, /** It goes on beside the clock when its windows are closed. */ tray: bool, /** Counting on without the window, and starting with Windows. */ pub stays: [bool; 2], /** Days of history; 0 is for ever. */ pub keeps: i64, /** Fewer days are wanted, but the older ones would go. */ fewer: Option<i64> }
+pub struct General { rec: Recording, /** Seconds for each kept sample, 0 is two a second, and for how many days. */ pub secs: i64, pub days: i64, /** Fewer days of samples or minutes of packets are wanted, but the older ones would go. */ less: Option<(bool, i64)>, /** It goes on beside the clock when its windows are closed. */ tray: bool, /** Counting on without the window, and starting with Windows. */ pub stays: [bool; 2], /** Days of history; 0 is for ever. */ pub keeps: i64, /** Fewer days are wanted, but the older ones would go. */ fewer: Option<i64> }
 /// How long the history stays. The person decides, and nothing goes by itself.
 const KEEPS: [(i64, &str); 4] = [(30, "30 days"), (90, "90 days"), (365, "1 year"), (0, "Always")];
+/// How long samples and packets stay, in minutes: one step after the other, up to a year.
+const LONG: [(i64, &str); 16] = [(30, "30 min"), (60, "1 hour"), (180, "3 hours"), (720, "12 hours"), (1440, "1 day"), (2880, "2 days"), (4320, "3 days"), (10080, "7 days"), (20160, "14 days"), (43200, "30 days"), (86400, "60 days"), (129600, "90 days"), (172800, "120 days"), (259200, "180 days"), (388800, "270 days"), (525600, "1 year")];
+const ROOMS: [u32; 9] = [1, 2, 5, 10, 20, 50, 100, 200, 500];
+const RATES: [(i64, &str); 4] = [(0, "2 a second"), (1, "1 a second"), (5, "Every 5 s"), (30, "Every 30 s")];
+/// The next one in a list, never past its ends.
+fn step(l: &[i64], now: i64, by: i32) -> i64 { if by > 0 { l.iter().copied().find(|x| *x > now).unwrap_or(now) } else { l.iter().rev().copied().find(|x| *x < now).unwrap_or(now) } }
+fn long(m: i64) -> String { LONG.iter().find(|l| l.0 == m).map_or_else(|| format!("{} days", m / 1440), |l| l.1.into()) }
 const FROM: &str = if cfg!(windows) { "From Windows" } else { "From the system" };
 const HOMES: [&str; 3] = [FROM, "Chosen", "Hidden"];
 /// `UTC+06:00`
@@ -102,7 +110,7 @@ pub fn zone_name(z: i64) -> String { format!("UTC{}{:02}:{:02}", if z < 0 { "−
 impl General {
     pub fn got(&mut self, a: Answer) { match a { Answer::Reply(Reply::Record(s)) => self.rec = s, Answer::Json(v) if v["stays"].is_boolean() => self.tray = v["stays"] == true, _ => {} } }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, report: &mut crate::report::Report) {
-        cx.every("general", "record", 3.0, || Job::Ask(Request::Record { on: None, minutes: None, clear: false })); head(ui, p, "settings", "General");
+        head(ui, p, "settings", "General");
         // The installer has made it possible; without it there is nothing to choose.
         if cfg!(windows) { for (i, (key, name, about)) in [("background", "Run in the background", "It goes on counting when the window is closed."), ("startup", "Start with Windows", "Without a window, as soon as you sign in.")].into_iter().enumerate() {
             let can = i == 0 || self.stays[0]; let on = self.stays[i] && can; let c = row(ui, p, name, about, can, 50.0); if ui.toggle(id("set stays", i), c.right(), c.mid(), on, can, name) { self.stays[i] = !on; cx.save(key, &json!(!on)); }
@@ -111,17 +119,37 @@ impl General {
         if cfg!(windows) && !cx.counted() && cx.shot.is_some() { let mut c = row(ui, p, "Administrator access", "Without it Windows does not tell which app sends how much.", true, 90.0); if ui.press_r(id("set admin", 0), &mut c, "Allow", "", How::Main) { cx.count(); } }
         {
             const MODES: [(&str, &str); 3] = [("auto", "Automatic"), ("on", "On"), ("off", "Off")]; let names = MODES.map(|m| m.1); let now = MODES.iter().position(|m| m.0 == cx.saving).unwrap_or(0); let about = match (now, cx.light()) { (0, true) => "This computer is small, so it is on.", (0, false) => "Not needed on this computer.", (1, _) => "Plain background, calm logo, less work for the processor.", _ => "Everything is shown, whatever it costs." };
-            let mut c = row(ui, p, "Performance mode", about, true, Ui::pick_width(&names)); if let Some(i) = ui.pick_r("set saving", &mut c, &names, now) { cx.saving = MODES[i].0.into(); cx.save("saving", &json!(MODES[i].0)); }
+            let mut c = row(ui, p, "Performance mode", about, true, Ui::pick_width(&names)); if let Some(i) = ui.pick_r("set saving", &mut c, &names, now) { cx.saving = MODES[i].0.into(); cx.save("savingBy", &json!("person")); cx.save("saving", &json!(MODES[i].0)); cx.stale("tips", "advice"); }
         }
+        { let on = report.auto; let c = row(ui, p, "Send mistakes to the developers", "And once a day that it runs. See your account for all of it.", true, 50.0); if ui.toggle(id("set reports", 0), c.right(), c.mid(), on, true, "Send mistakes to the developers") { report.set_auto(cx, !on); } }
+        let data = cx.here.2.clone(); let mut c = row(ui, p, "Its folder", if data.is_empty() { "Everything it writes down" } else { &data }, true, 100.0); if !data.is_empty() && ui.press_r(id("set folder", 0), &mut c, "Open", "folder", How::Plain) { crate::menu::quiet(cx, Job::Show(data)); }
+    }
+    /// What stays on the disk, how fine, and for how long.
+    pub fn storage(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
+        cx.every("general", "record", 3.0, || Job::Ask(Request::Record { on: None, minutes: None, clear: false })); head(ui, p, "disk", "What is kept");
         {
             let names = KEEPS.map(|k| k.1); let shown = self.fewer.unwrap_or(self.keeps); let now = KEEPS.iter().position(|k| k.0 == shown).unwrap_or(3); let mut c = row(ui, p, "Keep the history", if self.keeps == 0 { "Nothing is deleted by itself." } else { "Older days are deleted." }, true, Ui::pick_width(&names)); let far = |d: i64| if d == 0 { i64::MAX } else { d };
             if let Some(i) = ui.pick_r("set history", &mut c, &names, now) { let to = KEEPS[i].0; if far(to) < far(self.keeps) { self.fewer = Some(to); } else { self.fewer = None; if to != self.keeps { self.keeps = to; cx.save("keepDays", &json!(to)); } } }
             if let Some(to) = self.fewer { let mut c = p.cut_top(44.0); ui.word(r(c.x, c.y, c.w - 220.0, 34.0), &format!("Delete everything older than {}?", KEEPS.iter().find(|k| k.0 == to).map_or("", |k| k.1)), 13.0, ui.t.ink); c.h = 34.0; if ui.press_r(id("history yes", 0), &mut c, "Delete", "", How::Red) { self.keeps = to; self.fewer = None; cx.save("keepDays", &json!(to)); } if ui.press_r(id("history no", 0), &mut c, "Cancel", "", How::Plain) { self.fewer = None; } }
         }
-        { let on = report.auto; let c = row(ui, p, "Send mistakes to the developers", "And once a day that it runs. No personal data goes along.", true, 50.0); if ui.toggle(id("set reports", 0), c.right(), c.mid(), on, true, "Send mistakes to the developers") { report.set_auto(cx, !on); } }
-        if crate::shell::there(crate::shell::PACKETS) { let on = self.rec.on; let c = row(ui, p, "Keep packets", "To look into them later. Never more than 2 GB.", true, 50.0); if ui.toggle(id("set keep", 0), c.right(), c.mid(), on, cx.counted() || on, "Keep packets") { self.rec.on = !on; cx.ask("general", "record", Request::Record { on: Some(!on), minutes: None, clear: false }); }
-        let mut c = row(ui, p, "Packets stay for", "Then they are deleted.", true, Ui::pick_width(&packs::keeps())); if let Some(i) = ui.pick_r("set minutes", &mut c, &packs::keeps(), packs::keep_at(self.rec.minutes)) { self.rec.minutes = packs::keep_of(i); cx.ask("general", "record", Request::Record { on: None, minutes: Some(packs::keep_of(i)), clear: false }); } }
-        let data = cx.here.2.clone(); let mut c = row(ui, p, "Its folder", if data.is_empty() { "Everything it writes down" } else { &data }, true, 100.0); if !data.is_empty() && ui.press_r(id("set folder", 0), &mut c, "Open", "folder", How::Plain) { crate::menu::quiet(cx, Job::Show(data)); }
+        let rates = RATES.map(|r| r.1); let mut c = row(ui, p, "Sample rate", "How often the numbers are saved.", true, Ui::pick_width(&rates));
+        if let Some(i) = ui.pick_r("set rate", &mut c, &rates, RATES.iter().position(|r| r.0 == self.secs).unwrap_or(9)) { self.secs = RATES[i].0; cx.save("sampleSecs", &json!(self.secs)); cx.stale("tips", "advice"); }
+        let all: Vec<i64> = LONG.iter().map(|l| l.0).collect(); let days = if self.days < 1 { 2 } else { self.days }; let size = days as f64 * 86400.0 * 32.0 / if self.secs < 1 { 0.5 } else { self.secs as f64 };
+        let c = row(ui, p, "Every sample stays for", &format!("About {} when it is full. After that the averages stay.", bytes(size)), true, 118.0);
+        let by = ui.steps("set samples", c.right(), c.mid(), &long(self.less.filter(|l| !l.0).map_or(days * 1440, |l| l.1))); if by != 0 { let now = self.less.filter(|l| !l.0).map_or(days * 1440, |l| l.1); let to = step(&all[4..], now, by); if to < days * 1440 { self.less = Some((false, to)); } else { self.less = None; self.days = to / 1440; cx.save("sampleDays", &json!(self.days)); cx.stale("tips", "advice"); } }
+        if self.less.is_some_and(|l| !l.0) { self.sure(ui, cx, p); }
+        if !crate::shell::there(crate::shell::PACKETS) { return; }
+        let on = self.rec.on; let c = row(ui, p, "Keep packets", "To look into them later.", true, 50.0); if ui.toggle(id("set keep", 0), c.right(), c.mid(), on, cx.counted() || on, "Keep packets") { self.rec.on = !on; cx.ask("general", "record", Request::Record { on: Some(!on), minutes: None, clear: false }); cx.stale("tips", "advice"); }
+        let kept = self.rec.minutes.max(5) as i64; let shown = self.less.filter(|l| l.0).map_or(kept, |l| l.1); let c = row(ui, p, "Packets stay for", "Then they are deleted.", true, 118.0); let by = ui.steps("set minutes", c.right(), c.mid(), &long(shown));
+        if by != 0 { let to = step(&all, shown, by); if to < kept { self.less = Some((true, to)); } else { self.less = None; self.rec.minutes = to as u32; cx.ask("general", "record", Request::Record { on: None, minutes: Some(to as u32), clear: false }); cx.stale("tips", "advice"); } }
+        if self.less.is_some_and(|l| l.0) { self.sure(ui, cx, p); }
+        let room = self.rec.room.max(1); let c = row(ui, p, "Room for packets", "When it is full the oldest go first.", true, 118.0); let by = ui.steps("set room", c.right(), c.mid(), &format!("{room} GB")); if by != 0 { let to = step(&ROOMS.map(|r| r as i64), room as i64, by) as u32; self.rec.room = to; cx.ask("general", "record", Request::RecordRoom { room: Some(to), short: None }); cx.stale("tips", "advice"); }
+        let short = self.rec.short; let c = row(ui, p, "Only the beginning of packets", "Who, when and how much. They take far less room.", true, 50.0); if ui.toggle(id("set short", 0), c.right(), c.mid(), short, true, "Only the beginning of packets") { self.rec.short = !short; cx.ask("general", "record", Request::RecordRoom { room: None, short: Some(!short) }); }
+    }
+    /// Less time deletes something, so it is asked once.
+    fn sure(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
+        let Some((packets, to)) = self.less else { return }; let mut c = p.cut_top(44.0); ui.word(r(c.x, c.y, c.w - 220.0, 34.0), &format!("Delete {} older than {}?", if packets { "packets" } else { "samples" }, long(to)), 13.0, ui.t.ink); c.h = 34.0;
+        if ui.press_r(id("less yes", 0), &mut c, "Delete", "", How::Red) { self.less = None; if packets { self.rec.minutes = to as u32; cx.ask("general", "record", Request::Record { on: None, minutes: Some(to as u32), clear: false }); } else { self.days = to / 1440; cx.save("sampleDays", &json!(self.days)); } } if ui.press_r(id("less no", 0), &mut c, "Cancel", "", How::Plain) { self.less = None; }
     }
     /// Where the lines of the map begin, and which clock is shown.
     pub fn place(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
@@ -138,6 +166,6 @@ impl General {
     }
     pub fn asks(&self, ui: &mut Ui, p: &mut R) {
         let t = ui.t; head(ui, p, "lock", "What PcPiper itself asks the internet");
-        for (a, b) in [("A new version", "Now and then it asks GitHub for the newest one. Nothing about you goes along."), ("Free servers", "Only when you press Find. The log names these connections."), ("Speed test", "Only when you press Start: Cloudflare, Speedtest and Fast see your address."), ("Whose address is it", "Only when you press it: the public register of addresses."), ("Tor and other parts", "Only after you agreed to the download, from their makers."), ("Its own mistakes", "Only if you allow it: what broke, the version and the system. Once a day also that it runs.")] { let c = p.cut_top(46.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 5.0, c.w, 18.0), a, 13.0, t.ink); ui.word(r(c.x, c.y + 23.0, c.w, 18.0), b, 12.5, t.soft); }
+        for (a, b) in [("A new version", "Now and then it asks GitHub for the newest one. Nothing about you goes along."), ("Free servers", "Only when you press Find. The log names these connections."), ("Speed test", "Only when you press Start: Cloudflare, Speedtest and Fast see your address."), ("Whose address is it", "Only when you press it: the public register of addresses."), ("Tor and other parts", "Only after you agreed to the download, from their makers."), ("Its own mistakes", "Only if you allow it: what broke, the version and the system. Once a day also that it runs."), ("Your name as a guest", "Only after you chose one: once a day the name, numbers for this PC, its hardware and mode.")] { let c = p.cut_top(46.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 5.0, c.w, 18.0), a, 13.0, t.ink); ui.word(r(c.x, c.y + 23.0, c.w, 18.0), b, 12.5, t.soft); }
     }
 }

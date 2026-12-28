@@ -14,8 +14,10 @@ mod space;
 #[path = "../../app/src/tunnels.rs"]
 mod tunnels;
 mod account;
+mod advice;
 mod big;
 mod does;
+mod guest;
 #[cfg(debug_assertions)]
 mod demo;
 mod little;

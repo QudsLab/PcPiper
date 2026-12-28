@@ -1,6 +1,7 @@
 //! Everything that asks Windows something.
 pub mod apps;
 pub(crate) mod crypt;
+pub(crate) mod ids;
 pub mod fetch;
 pub mod line;
 pub mod lan;

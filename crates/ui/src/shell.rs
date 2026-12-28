@@ -97,6 +97,8 @@ impl Past {
 }
 
 enum Bubble { Say, App(String), Stranger(String), /** The own network. */ Net }
+/// So many days back every sample is there.
+pub static FINE_DAYS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(2);
 /// Few cores or little memory: here PcPiper saves on its own. The program finds out when it starts.
 pub static WEAK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 pub fn is_weak(memory: u64, threads: usize) -> bool { memory < 9 << 30 || threads <= 4 }
@@ -152,16 +154,16 @@ enum Over { No, Look, More, Find, Update, Report }
 pub struct Shell { /** What was chosen so far, while it is asked what PcPiper is for. */ asks: Option<Vec<usize>>,
     pub cx: Cx, ui: Ui, page: usize, over: Over, side: usize, at: f32, order: Vec<usize>, pinned: Vec<usize>, mini: Vec<String>, mini_graph: Value, find_at: usize, held_row: Option<usize>,
     events: Vec<Event>, seen: Option<i64>, wall: WallState, started: bool, /** A picture is chosen just now. */ picking: bool, /** What the ground was made of. */ ground: Ground, /** The next one, which is being made. */ making: Option<(Ground, std::sync::mpsc::Receiver<crate::texture::Made>)>, /** The look that is on the screen: another one waits until its ground is ready. */ shown: Look, /** When all of it has to be drawn again, not only the logo. */ whole_at: f64, /** Which grounds are offered: patterns, pictures or colours. */ offers: Option<usize>, /** Which graph gets colours, and which of the two. */ part: usize, own_side: usize, /** What was typed as a colour. */ hexes: HashMap<&'static str, String>, /** Asked once more until then: to reset the look, to delete a picture. */ sure: (i64, f64), /** The window has had another size since then: a picture of one's own is fitted when it rests. */ resized: Option<((i32, i32), f64)>, full: bool,
-    apps: apps::Apps, log: log::Log, system: system::System, map: map::Map, firewall: wall::Wall, vpn: vpn::Vpn, disk: disk::Disk, tools: tools::Tools, speed: crate::speed::Speed, /** Since when the numbers come without the rights. */ lacks: Option<Instant>, sheet: Option<detail::Detail>, why: Option<why::Because>, packets: packs::Packets, ai: pages::Ai, account: pages::Account, general: pages::General, update: pages::Update, report: crate::report::Report, /** The page behind the question for administrator rights: page, size, theme, picture. */ behind: Option<((usize, i32, i32, u32), Image)>, /** Goes on without them until the window is closed. */ without: bool, /** Asked for an app that is not open any more. */ late: HashSet<String>, /** What stands at the right end of the top. */ taken: f32, /** How high the looks were, at the width they had. */ looks_tall: f32,
+    apps: apps::Apps, log: log::Log, system: system::System, map: map::Map, firewall: wall::Wall, vpn: vpn::Vpn, disk: disk::Disk, tools: tools::Tools, speed: crate::speed::Speed, /** Since when the numbers come without the rights. */ lacks: Option<Instant>, sheet: Option<detail::Detail>, why: Option<why::Because>, packets: packs::Packets, ai: pages::Ai, account: pages::Account, general: pages::General, update: pages::Update, report: crate::report::Report, tips: crate::tips::Tips, /** The page behind the question for administrator rights: page, size, theme, picture. */ behind: Option<((usize, i32, i32, u32), Image)>, /** Goes on without them until the window is closed. */ without: bool, /** Asked for an app that is not open any more. */ late: HashSet<String>, /** What stands at the right end of the top. */ taken: f32, /** How high the looks were, at the width they had. */ looks_tall: f32,
 }
 impl Shell {
     pub fn new(w: &BigWindow, zone: i64) -> Shell {
         set_zone(zone);
         let cx = Cx { shot: None, past: Past::default(), look: Look::read(&Value::Null), here: Default::default(), now: 0.0, jobs: vec![], wins: vec![], open: None, why: None, go: None, fields: None, menu: None, blocked: HashSet::new(), home: None, zone: None, zone_of: zone, paused: false, saving: "auto".into(), known: vec![], met: vec![], flight: HashSet::new(), answered: HashSet::new(), asked: HashMap::new(), icons: HashMap::new(), toasts: vec![] };
         Shell { cx, ui: Ui::new(w), page: 0, over: Over::No, asks: None, side: 0, at: 0.5, order: order(), pinned: (0..9).filter(|p| there(*p)).collect(), mini: ["speed", "line", "cpu", "ram", "gpu", "vram", "heat", "disks"].map(String::from).into(), mini_graph: json!({ "kind": "bars", "pair": "", "span": 60, "tall": 30 }), find_at: 0, held_row: None,
-            events: vec![], seen: None, wall: WallState::default(), started: false, ground: Default::default(), making: None, shown: Look::read(&Value::Null), whole_at: 0.0, offers: None, part: 0, own_side: 0, hexes: HashMap::new(), sure: (0, 0.0), resized: None, picking: false, full: false, apps: Default::default(), log: Default::default(), system: Default::default(), map: Default::default(), firewall: Default::default(), vpn: Default::default(), disk: crate::disk::Disk::new(), tools: Default::default(), speed: Default::default(), lacks: None, sheet: None, why: None, packets: Default::default(), ai: Default::default(), account: Default::default(), general: Default::default(), update: Default::default(), report: Default::default(), behind: None, without: false, late: HashSet::new(), taken: 288.0, looks_tall: 0.0 }
+            events: vec![], seen: None, wall: WallState::default(), started: false, ground: Default::default(), making: None, shown: Look::read(&Value::Null), whole_at: 0.0, offers: None, part: 0, own_side: 0, hexes: HashMap::new(), sure: (0, 0.0), resized: None, picking: false, full: false, apps: Default::default(), log: Default::default(), system: Default::default(), map: Default::default(), firewall: Default::default(), vpn: Default::default(), disk: crate::disk::Disk::new(), tools: Default::default(), speed: Default::default(), lacks: None, sheet: None, why: None, packets: Default::default(), ai: Default::default(), account: Default::default(), general: Default::default(), update: Default::default(), report: Default::default(), tips: Default::default(), behind: None, without: false, late: HashSet::new(), taken: 288.0, looks_tall: 0.0 }
     }
-    pub fn start(&mut self) { for k in ["look", "nav5", "bar", "mini", "minigraph", "seen", "kinds", "background", "startup", "mapView", "mapPaint", "home", "zone", "speedAt", "reports", "saving", "keepDays", "wanted", "asks"] { self.cx.ask("shell", k, Request::Setting { key: k.into() }); } self.cx.job("shell", "here", Job::Here); self.cx.job("shell", "known", Job::Disk(json!("Programs"))); }
+    pub fn start(&mut self) { for k in ["look", "nav5", "bar", "mini", "minigraph", "seen", "kinds", "background", "startup", "mapView", "mapPaint", "home", "zone", "speedAt", "reports", "saving", "keepDays", "sampleSecs", "sampleDays", "wanted", "asks"] { self.cx.ask("shell", k, Request::Setting { key: k.into() }); } self.cx.job("shell", "here", Job::Here); self.cx.job("shell", "known", Job::Disk(json!("Programs"))); }
     pub fn page(&self) -> usize { self.page }
     /// Something was still on its way when it was drawn last. For tests.
     pub fn loads(&self) -> bool { self.ui.loading.1 == self.cx.now }
@@ -213,7 +215,7 @@ impl Shell {
         match tag.to {
             "icon" => { if let Answer::Icon(Some(b)) = a { cx.icons.insert(tag.what, Some(Image::from_rgba8(b))); } }
             "apps" => self.apps.got(what, a), "log" => self.log.got(what, a), "system" => self.system.got(cx, what, a), "map" => self.map.got(what, a), "wall" => self.firewall.got(cx, what, a),
-            "tools" => self.tools.got(cx, what, a), "speed" => self.speed.got(cx, a), "packs" => self.packets.got(cx, what, a), "ai" => self.ai.got(cx, a), "account" => self.account.got(cx, a), "general" => self.general.got(a), "update" => self.update.got(cx, what, a), "report" => self.report.got(cx, what, a), "vpn" => self.vpn.got(cx, &mut self.ui, what, a), "disk" => self.disk.got(cx, &mut self.ui, what, a), "sheet" => if let Some(s) = &mut self.sheet { s.got(cx, what, a) }, "why" => if let Some(s) = &mut self.why { s.got(what, a) },
+            "tools" => self.tools.got(cx, what, a), "speed" => self.speed.got(cx, a), "packs" => self.packets.got(cx, what, a), "ai" => self.ai.got(cx, a), "account" => self.account.got(cx, a), "general" => self.general.got(a), "update" => self.update.got(cx, what, a), "report" => self.report.got(cx, what, a), "tips" => self.tips.got(cx, &mut self.ui, what, a), "vpn" => self.vpn.got(cx, &mut self.ui, what, a), "disk" => self.disk.got(cx, &mut self.ui, what, a), "sheet" => if let Some(s) = &mut self.sheet { s.got(cx, what, a) }, "why" => if let Some(s) = &mut self.why { s.got(what, a) },
             "shell" => match (what, a) {
                 // A new picture is used at once, as much of it as of the one before.
                 ("ground", Answer::Json(v)) => { self.picking = false; cx.stale("shell", "grounds"); if let Some(n) = v["n"].as_i64() { let g = cx.look.ground(); let much = if g.starts_with(crate::texture::OWN) { g.split(' ').nth(2) } else { None }.unwrap_or("half").to_string(); cx.look.set_ground(format!("{}{n} {much}", crate::texture::OWN)); let l = cx.look.json(); cx.save("look", &l); } }
@@ -252,7 +254,7 @@ impl Shell {
             "background" => self.general.stays[0] = v != json!(false), "startup" => self.general.stays[1] = v != json!(false),
             "home" => self.cx.home = v.as_str().map(String::from),
             "zone" => { self.cx.zone = v.as_i64(); if let Some(z) = self.cx.zone { set_zone(z); } }
-            "reports" => self.report.auto = v == true, "keepDays" => self.general.keeps = v.as_i64().unwrap_or(0), "saving" => self.cx.saving = v.as_str().unwrap_or("auto").into(),
+            "reports" => self.report.auto = v == true, "keepDays" => self.general.keeps = v.as_i64().unwrap_or(0), "sampleSecs" => self.general.secs = v.as_i64().unwrap_or(0), "sampleDays" => { self.general.days = v.as_i64().unwrap_or(2); FINE_DAYS.store(self.general.days.max(1), std::sync::atomic::Ordering::Relaxed); } "saving" => self.cx.saving = v.as_str().unwrap_or("auto").into(),
             "speedAt" => self.speed.setting(&v),
             "seen" => self.seen = Some(v.as_i64().unwrap_or(-1)),
             "mapView" | "mapPaint" => self.map.setting(key, v.as_str().unwrap_or("")),
@@ -368,6 +370,8 @@ impl Shell {
         if self.cx.menu.is_some() { if let Some(a) = menu::draw(&mut self.ui, &mut self.cx) { self.does(a); } }
         let mut areas = if floats || shut || self.page != TRAFFIC || self.over != Over::No { vec![whole] } else { vec![r(0.0, 0.0, ww, if self.side == 0 { 74.0 } else { 48.0 }), nav] };
         if self.asks.is_some() && !floats && !shut && !page_asks && !self.lacks.is_some() { let c = self.question(nav); areas.push(c); }
+        // The small cards wait for each other, and for whatever lies over the page.
+        else if !floats && !shut && !page_asks && self.lacks.is_none() { let low = if self.side == 1 { nav.y } else { wh }; let right = if self.side == 3 { 62.0 } else { 0.0 }; if let Some(c) = self.tips.draw(&mut self.ui, &mut self.cx, right, low) { areas.push(c); } }
         self.bubbles(&mut areas); self.ui.close(); areas
     }
     /// After the first installation, once: what is it for? It lies in a corner and stops nobody. What was chosen comes first in the bar.
@@ -503,11 +507,11 @@ impl Shell {
         // Each card is as high as it needs, and they stand in columns, so no place is left empty.
         let n = if at.w > 1560.0 { 3 } else if at.w > 880.0 { 2 } else { 1 }; let gap = 12.0; let w = ((at.w - gap * (n as f32 - 1.0)) / n as f32).floor(); let all = id("settings", 0); let tall = id("settings high", 0);
         let inside = self.ui.tall(tall, at.h); let p = self.ui.open_list(all, r(at.x, at.y, at.w + 11.0, at.h), inside); let mut low = [p.y; 3];
-        for (card, col) in [("general", [0, 0, 0]), ("look", [0, 1, 2]), ("place", [0, 0, 0]), ("account", [0, 0, 0]), ("update", [0, 1, 1]), ("ai", [0, 0, 1]), ("asks", [0, 0, 1])] {
+        for (card, col) in [("general", [0, 0, 0]), ("look", [0, 1, 2]), ("storage", [0, 0, 0]), ("place", [0, 0, 0]), ("account", [0, 0, 0]), ("update", [0, 1, 1]), ("ai", [0, 0, 1]), ("asks", [0, 0, 1])] {
             let c = col[n - 1]; let (x, y) = (p.x + c as f32 * (w + gap), low[c]);
             let h = if card == "look" { let h = self.looks_high() + 8.0; self.ui.panel(r(x, y, w, h)); self.looks(r(x + 4.0, y + 4.0, w - 8.0, h - 8.0), false); h } else {
-                let (ui, cx) = (&mut self.ui, &mut self.cx); let (general, account, ai, update, over) = (&mut self.general, &mut self.account, &mut self.ai, &mut self.update, &mut self.over); let report = &mut self.report;
-                pages::card(ui, card, x, y, w, |ui, p| match card { "general" => general.draw(ui, cx, p, report), "place" => general.place(ui, cx, p), "account" => account.draw(ui, cx, p), "ai" => ai.draw(ui, cx, p), "update" => if update.card(ui, cx, p) { *over = Over::Update; if update.phase().is_empty() { update.go(cx); } }, _ => general.asks(ui, p) })
+                let (ui, cx) = (&mut self.ui, &mut self.cx); let (general, account, ai, update, over) = (&mut self.general, &mut self.account, &mut self.ai, &mut self.update, &mut self.over); let (report, tips) = (&mut self.report, &mut self.tips);
+                pages::card(ui, card, x, y, w, |ui, p| match card { "general" => general.draw(ui, cx, p, report), "place" => general.place(ui, cx, p), "account" => account.draw(ui, cx, p, tips), "storage" => general.storage(ui, cx, p), "ai" => ai.draw(ui, cx, p), "update" => if update.card(ui, cx, p) { *over = Over::Update; if update.phase().is_empty() { update.go(cx); } }, _ => general.asks(ui, p) })
             };
             low[c] += h + gap;
         }

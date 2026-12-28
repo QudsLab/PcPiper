@@ -45,7 +45,7 @@ export component SetupWindow inherits Window {
     }
     if root.history-tick && !root.done: Tick { x: 28px; y: 186px; width: parent.width - 56px; text: "Also delete the history, settings and VPN profiles"; on <=> root.history-on; }
     if root.desk && !root.done: Tick { x: 28px; y: 186px; width: parent.width - 56px; text: "Put a shortcut on the desktop"; on <=> root.desktop-on; }
-    if root.desk && !root.done: Tick { x: 28px; y: 218px; width: parent.width - 56px; text: "Send errors and one daily sign of life, nothing personal"; on <=> root.reports-on; }
+    if root.desk && !root.done: Tick { x: 28px; y: 218px; width: parent.width - 56px; text: "Send errors and a daily sign of life"; on <=> root.reports-on; }
     if root.ready: Rectangle { x: 28px; y: 196px; width: parent.width - 56px; height: 84px; border-radius: 10px; border-width: 1px; border-color: #3cc27e.with-alpha(45%); background: #3cc27e.with-alpha(13%);
         Path { x: 18px; y: 22px; width: 16px; height: 13px; viewbox-width: 10; viewbox-height: 8; stroke: #3cc27e; stroke-width: 2px; commands: "M1 4 L4 7 L9 1"; }
         Text { x: 48px; y: 14px; height: 24px; width: parent.width - 62px; text: root.counts; font-size: 14px; font-weight: 540; color: Look.ink; vertical-alignment: center; }
@@ -56,7 +56,7 @@ export component SetupWindow inherits Window {
         Tick { y: 28px; width: parent.width; text: "Run in the background, so nothing is missed"; on <=> root.background-on; }
         Tick { y: 60px; width: parent.width; text: "Start together with Windows"; on <=> root.startup-on; enabled: root.background-on; }
         Tick { y: 92px; width: parent.width; text: "Put a shortcut on the desktop"; on <=> root.desktop-on; }
-        Tick { y: 124px; width: parent.width; text: "Send errors and one daily sign of life, nothing personal"; on <=> root.reports-on; }
+        Tick { y: 124px; width: parent.width; text: "Send errors and a daily sign of life"; on <=> root.reports-on; }
         Word { x: 0px; y: 164px; height: 22px; text: "Need a VPN? This is fetched from its maker too:"; font-size: 13px; }
         HorizontalLayout { x: 0px; y: 192px; height: 34px; spacing: 8px; Extra { text: "Tor"; size: "23 MB"; on <=> root.tor-on; } Extra { text: "OpenVPN"; size: "6 MB"; on <=> root.ovpn-on; } Extra { text: "WireGuard"; size: "19 MB"; on <=> root.wire-on; } }
     }

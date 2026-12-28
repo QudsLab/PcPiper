@@ -224,7 +224,7 @@ impl Work {
 fn history(w: Wish) -> (Vec<Point>, f64, f64, bool) {
     let end = clock();
     let (a, b) = (end - w.range * (1.0 - w.part.0), end - w.range * (1.0 - w.part.1));
-    if b - a <= 7200.0 && w.range > 7200.0 && a > end - 172800.0 {
+    if b - a <= 7200.0 && w.range > 7200.0 && a > end - pcpiper_ui::shell::FINE_DAYS.load(Relaxed) as f64 * 86400.0 {
         if let Ok(Reply::History(h)) = ask(&Request::Fine { from: a, to: b }) { if h.points.len() > 5 { return (h.points.iter().map(point).collect(), h.step as f64, end, true); } }
     }
     match ask(&Request::History { secs: w.range as i64, app: None }) { Ok(Reply::History(h)) => (h.points.iter().map(point).collect(), h.step as f64, h.to as f64, false), _ => (vec![], 60.0, end, false) }

@@ -1,5 +1,5 @@
 //! One SQLite file with everything: what each app used, who it talked to, events and settings.
-//! The whole computer is kept twice a second for two days, each app by the minute for two days and by ten
+//! The whole computer is kept twice a second for two days, or as fine and as long as the person wants, each app by the minute for two days and by ten
 //! minutes for three months, the network log by the
 //! minute for a week and by the hour for three months.
 //!
@@ -13,7 +13,7 @@ pub const FINE: i64 = 60;
 pub const COARSE: i64 = 600;
 const KEEP_FINE: i64 = 2 * 86400;
 /// Every sample, two a second, is kept this long.
-const KEEP_EACH: i64 = 2 * 86400;
+pub const KEEP_EACH: i64 = 2 * 86400;
 pub const HOUR: i64 = 3600;
 const KEEP_TALK_FINE: i64 = 7 * 86400;
 const EACH: usize = 32;
@@ -44,6 +44,17 @@ pub type Lines = HashMap<Line, (f64, f64)>;
 #[derive(Clone, Debug, Default)]
 pub struct Known { pub stamp: String, pub first_net: Option<i64>, pub ports: Vec<u16> }
 
+/// One sample for each `secs`: the average, with the highest load of the processor. None: they stay as they are.
+fn coarser(l: &[Point], secs: f64) -> Option<Vec<Point>> {
+    if secs < 1.0 || l.is_empty() { return None; } let mut out: Vec<Point> = vec![]; let mut n = 0.0;
+    for p in l {
+        match out.last_mut() {
+            Some(o) if (o.ts / secs).floor() == (p.ts / secs).floor() => { let mix = |a: &mut f64, b: f64| *a += (b - *a) / (n + 1.0); mix(&mut o.cpu, p.cpu); mix(&mut o.ram, p.ram); mix(&mut o.gpu, p.gpu); mix(&mut o.read, p.read); mix(&mut o.write, p.write); mix(&mut o.rx, p.rx); mix(&mut o.tx, p.tx); o.cpu_max = o.cpu_max.max(p.cpu_max); o.idle &= p.idle; n += 1.0; }
+            _ => { out.push(p.clone()); n = 1.0; }
+        }
+    }
+    Some(out)
+}
 pub struct Store { db: Connection, ids: HashMap<String, i64> }
 /// So many rows of parts are enough for a chart.
 const FINE_PARTS: i64 = 400;
@@ -116,8 +127,9 @@ impl Store {
         Ok(Why { asked: vec![], first, days, rx, tx, others })
     }
 
-    /// Samples of about a minute in one row: 32 bytes each.
+    /// Samples of about a minute in one row: 32 bytes each. Fewer of them when the person wants that.
     pub fn write_each(&self, l: &[Point]) -> Res<()> {
+        let coarse = coarser(l, self.number("sampleSecs").unwrap_or(0.0).clamp(0.0, 60.0)); let l = coarse.as_deref().unwrap_or(l);
         let Some(first) = l.first().map(|p| (p.ts * 1000.0) as i64) else { return Ok(()) };
         let mut b = Vec::with_capacity(l.len() * EACH);
         for p in l { let ms = (p.ts * 1000.0) as i64 - first; b.extend((ms as u32 | (p.idle as u32) << 31).to_le_bytes()); for v in [p.cpu, p.ram, p.gpu, p.read, p.write, p.rx, p.tx] { b.extend((v as f32).to_le_bytes()); } }
@@ -254,6 +266,9 @@ impl Store {
 
     pub fn unset(&self, key: &str) -> Res<()> { self.db.execute("DELETE FROM setting WHERE key = ?1", [key])?; Ok(()) }
 
+    fn number(&self, key: &str) -> Option<f64> { self.setting(key).ok().flatten()?.parse().ok() }
+    /// How far back every sample goes, in seconds.
+    pub fn keeps_each(&self) -> i64 { self.number("sampleDays").map_or(KEEP_EACH, |d| d.clamp(1.0, 366.0) as i64 * 86400) }
     /// How far back the history goes, in seconds. The person decides; without a choice nothing is deleted.
     fn keeps(&self) -> Option<i64> { self.setting("keepDays").ok().flatten()?.parse::<i64>().ok().filter(|d| *d > 0).map(|d| d.clamp(7, 36500) * 86400) }
     pub fn forget_old(&self, now: i64) -> Res<()> {
@@ -261,7 +276,7 @@ impl Store {
         self.db.execute("DELETE FROM app_time WHERE ts < ?1", [long])?;
         self.db.execute("DELETE FROM part WHERE ts < ?1 OR ts < ?2 AND ts / 60 % 10 != 0", [long, now - 2 * 86400])?;
         for t in ["host_use", "app_use"] { for (step, keep) in [(FINE, now - KEEP_FINE), (COARSE, long)] { self.db.execute(&format!("DELETE FROM {t} WHERE step = ?1 AND ts < ?2"), params![step, keep])?; } }
-        self.db.execute("DELETE FROM each WHERE ts < ?1", [(now - KEEP_EACH) * 1000])?;
+        self.db.execute("DELETE FROM each WHERE ts < ?1", [(now - self.keeps_each()) * 1000])?;
         for (step, keep) in [(FINE, now - KEEP_TALK_FINE), (HOUR, long)] { self.db.execute("DELETE FROM talk WHERE step = ?1 AND ts < ?2", params![step, keep])?; }
         Ok(())
     }
@@ -439,6 +454,13 @@ mod tests {
         let w = s.met("a", "1.2.3.4").unwrap();
         assert_eq!((w.first.is_some(), w.days, w.rx, w.tx, w.others.as_slice()), (true, 2, 10.0, 14.0, &["b".to_string()][..]));
         assert_eq!(s.met("a", "9.9.9.9").unwrap(), Why::default());
+    }
+    #[test]
+    fn keeps_samples_as_fine_and_as_long_as_wanted() {
+        let s = Store::with(Connection::open_in_memory().unwrap()).unwrap(); let l: Vec<Point> = (0..20).map(|i| Point { ts: 1000.0 + i as f64 / 2.0, cpu: i as f64, cpu_max: i as f64, rx: 8.0, ..Default::default() }).collect();
+        s.write_each(&l).unwrap(); assert_eq!(s.each(0.0, 2000.0).unwrap().len(), 20); s.db.execute("DELETE FROM each", []).unwrap();
+        s.set("sampleSecs", "5").unwrap(); s.write_each(&l).unwrap(); let c = s.each(0.0, 2000.0).unwrap(); assert_eq!(c.iter().map(|p| (p.ts, p.cpu, p.rx)).collect::<Vec<_>>(), [(1000.0, 4.5, 8.0), (1005.0, 14.5, 8.0)]);
+        s.forget_old(1000 + 3 * 86400).unwrap(); assert!(s.each(0.0, 2000.0).unwrap().is_empty()); s.set("sampleDays", "365").unwrap(); s.write_each(&l).unwrap(); s.forget_old(1000 + 300 * 86400).unwrap(); assert_eq!(s.each(0.0, 2000.0).unwrap().len(), 2);
     }
     #[test]
     fn forgets() {

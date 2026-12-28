@@ -3,6 +3,7 @@ pub mod apps;
 #[cfg(target_os = "macos")]
 mod cf;
 pub(crate) mod crypt;
+pub(crate) mod ids;
 pub mod fetch;
 pub mod lan;
 pub mod line;
