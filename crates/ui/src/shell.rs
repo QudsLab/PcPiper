@@ -206,7 +206,7 @@ impl Shell {
     pub fn edited(&mut self, i: i32, text: &str) { self.ui.edited(i, text); self.find_at = 0; }
     pub fn entered(&mut self) { self.ui.enter(); }
     pub fn key(&mut self, k: &str, ctrl: bool, shift: bool) -> bool {
-        if ctrl { match k { "k" => { self.over = if self.over == Over::Find { Over::No } else { let f = id("finder", 0); self.ui.put(f, ""); self.ui.want(f); Over::Find }; return true; } k => { if let Some(p) = k.parse::<usize>().ok().filter(|n| *n > 0).and_then(|n| self.bar().get(n - 1).copied()) { self.turn(p); return true; } return false; } } }
+        if ctrl && !self.tips.asks(&mut self.cx) { match k { "k" => { self.over = if self.over == Over::Find { Over::No } else { let f = id("finder", 0); self.ui.put(f, ""); self.ui.want(f); Over::Find }; return true; } k => { if let Some(p) = k.parse::<usize>().ok().filter(|n| *n > 0).and_then(|n| self.bar().get(n - 1).copied()) { self.turn(p); return true; } return false; } } }
         self.ui.key(k, shift)
     }
     fn bar(&self) -> Vec<usize> { self.order.iter().copied().filter(|p| self.pinned.contains(p) || *p == self.page).collect() }
@@ -326,7 +326,7 @@ impl Shell {
             let fresh = self.see_through(w); let more = self.ui.end(w, areas) || fresh; if self.shut() { if self.shadow(w) { continue; } } else { self.behind = None; } if !more { break; }
         }
         if std::mem::take(&mut self.ui.rekind) { let v: serde_json::Map<String, Value> = self.ui.kinds.iter().map(|(k, v)| (k.clone(), json!(kind_name(*v)))).collect(); self.cx.save("kinds", &Value::Object(v)); }
-        w.set_page(self.page as i32); let next = self.ui.soon.min(making).clamp(0.008, 1.0); self.whole_at = clock + next;
+        w.set_page(if self.tips.asks(&mut self.cx) { -1 } else { self.page as i32 }); let next = self.ui.soon.min(making).clamp(0.008, 1.0); self.whole_at = clock + next;
         Duration::from_secs_f64(self.ui.roam_on(clock).map_or(next, |r| r.min(next)).max(self.rest()))
     }
     /// When the first sheet opens, the window still shows the page without it: that picture is what shines through. True: there is a new one.
@@ -343,6 +343,13 @@ impl Shell {
         w.set_room_x(room.x); w.set_room_y(room.y); w.set_room_w(room.w); w.set_room_h(room.h);
         self.cx.every("shell", "events", 5.0, || Job::Ask(Request::Events { limit: 100 })); self.cx.every("shell", "met", 60.0, || Job::Ask(Request::Programs)); self.cx.every("shell", "wall", 5.0, || Job::Ask(Request::Wall));
         let alone = self.page == DISK && self.disk.alone(); if alone != self.full { self.full = alone; self.cx.wins.push(Win::Full(alone)); }
+        // Before everything else, once: the name. Only the window itself can be moved and closed.
+        if self.tips.asks(&mut self.cx) {
+            (self.sheet, self.why, self.over, self.cx.menu) = (None, None, Over::No, None);
+            let title = id("title", 0); let (ui, cx) = (&mut self.ui, &mut self.cx); let t = ui.t; ui.cover(id("ground", 0), whole); ui.cover(title, r(0.0, 0.0, ww, 48.0)); if ui.began(title) { cx.wins.push(Win::Drag); ui.let_go(); } if ui.hit_as(title, r(0.0, 0.0, 0.0, 0.0), 0).twice { cx.wins.push(Win::Maximize); }
+            ui.layer(whole); for (i, (sign, say, win)) in [("close", "Close", Win::Close), ("max", "Maximize", Win::Maximize), ("min", "Minimize", Win::Minimize)].into_iter().enumerate() { let at = r(ww - 40.0 * (i + 1) as f32, 0.0, 40.0, 44.0); let hit = ui.spot(id("corner", say), at, say, 0.0, 0, if i == 0 { 0xffc42b3a } else { t.raise }); ui.sign(sign, at.x + 12.0, 14.0, 16.0, if hit.over && i == 0 { 0xffffffff } else if hit.over { t.ink } else { t.soft }); if hit.click { cx.wins.push(win); } }
+            self.tips.first(ui, cx); ui.close(); return vec![whole];
+        }
         let (ui, cx) = (&mut self.ui, &mut self.cx);
         let floats = self.sheet.is_some() || self.why.is_some() || self.over != Over::No || cx.menu.is_some();
         let title = id("title", 0);
@@ -507,7 +514,7 @@ impl Shell {
     /// Takes the picture of the page and makes it soft. True: it is a new one.
     fn shadow(&mut self, w: &BigWindow) -> bool {
         let (ww, wh) = self.ui.size; let key = (self.page, ww as i32, wh as i32, self.ui.t.page); if self.behind.as_ref().is_some_and(|b| b.0 == key) { return false; }
-        if self.behind.take().is_some() { return true; } let room = self.room(); use slint::ComponentHandle; w.set_page(self.page as i32); let Ok(b) = w.window().take_snapshot() else { self.behind = Some((key, Image::default())); return true; }; self.behind = Some((key, soften(&b, [room.x, room.y, room.w, room.h].map(|v| v / ww * b.width() as f32), self.ui.t.panel))); true
+        if self.behind.take().is_some() { return true; } let room = self.room(); use slint::ComponentHandle; w.set_page(if self.tips.asks(&mut self.cx) { -1 } else { self.page as i32 }); let Ok(b) = w.window().take_snapshot() else { self.behind = Some((key, Image::default())); return true; }; self.behind = Some((key, soften(&b, [room.x, room.y, room.w, room.h].map(|v| v / ww * b.width() as f32), self.ui.t.panel))); true
     }
     fn gate(&mut self, room: R) {
         let Some((key, pic)) = self.behind.clone() else { return }; let (ui, cx) = (&mut self.ui, &mut self.cx); let t = ui.t; ui.still_fields(0); ui.layer(room); ui.cover(id("gate", 0), room); let p = ui.kept(id("gate picture", 0), id("", key), |_| pic); ui.rect(room, t.panel, 0, 12.0); ui.picture(room.inset(1.0, 1.0), p, false, 0); ui.rect(room, 0, t.hair2, 12.0);

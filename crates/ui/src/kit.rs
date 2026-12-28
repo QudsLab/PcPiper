@@ -235,6 +235,8 @@ impl Ui {
     fn loading(&mut self) -> f64 { let (now, (began, last)) = (self.clock, self.loading); let began = if (0.0..0.4).contains(&(now - last)) { began } else { now }; self.loading = (began, now); now - began }
     /// It turns round and hops to and fro on a stage that stays where it is, as long as something takes its time. `x`: the middle.
     pub fn hops(&mut self, x: f32, y: f32, high: f32, time: f64) { let (n, next) = film(time, 60.0); let wide = high * 122.0 / 63.0; self.mushroom(id("hops", 0), x - wide / 2.0, y, wide, high, walk(n)); self.again(next); }
+    /// It stands and looks to the other side now and then. `x`: the middle.
+    pub fn greets(&mut self, x: f32, y: f32, high: f32) { let mut step = Step(JUMP, false); if self.moves { let (n, next) = film(self.clock.rem_euclid(5.0), 30.0); step = look_round(n).unwrap_or(step); self.again(if n >= 2 * LOOK + 24 { (5.0 - self.clock.rem_euclid(5.0)).max(0.01) } else { next }); } self.mushroom(id("greets", 0), x - high / 2.0, y, high, high, step); }
     /// Only the picture that is seen now is kept, so all this motion takes no memory.
     fn mushroom(&mut self, key: Id, x: f32, y: f32, wide: f32, high: f32, step: Step) {
         // On whole points of the screen, so it is never drawn between two.

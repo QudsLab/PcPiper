@@ -27,7 +27,9 @@ pub fn go(dir: PathBuf, big: slint::Weak<BigWindow>, small: slint::Weak<SmallWin
     #[cfg(debug_assertions)] if let Some((w, h)) = std::env::var("PCPIPER_DEMO_SIZE").ok().and_then(|s| { let (w, h) = s.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) }) { std::thread::sleep(Duration::from_secs(2)); let _ = big.upgrade_in_event_loop(move |b| b.window().set_size(slint::PhysicalSize::new(w, h))); }
     // `PCPIPER_DEMO_SHOW=kept:3000,late:900`: only these states, and so long before the picture.
     #[cfg(debug_assertions)] if let Ok(l) = std::env::var("PCPIPER_DEMO_SHOW") {
-        std::thread::sleep(Duration::from_secs(2)); for s in l.split(',') { let (name, ms) = s.split_once(':').unwrap_or((s, "1500")); if !hand(&big, name) { big::go(big::To::Show(name.into())); } std::thread::sleep(Duration::from_millis(ms.parse().unwrap_or(1500))); picture(&big, dir.join(format!("{name}.png"))); }
+        let mut reel = None;
+        std::thread::sleep(Duration::from_secs(2)); for s in l.split(',') { let (name, ms) = s.split_once(':').unwrap_or((s, "1500")); if name == "film" { reel = Some(film(big.clone(), dir.clone())); std::thread::sleep(Duration::from_millis(ms.parse().unwrap_or(0))); continue; } if !hand(&big, name) { big::go(big::To::Show(name.into())); } std::thread::sleep(Duration::from_millis(ms.parse().unwrap_or(1500))); if reel.is_none() { picture(&big, dir.join(format!("{name}.png"))); } }
+        ROLLS.store(false, std::sync::atomic::Ordering::Relaxed); if let Some(r) = reel { let _ = r.join(); }
         let _ = slint::invoke_from_event_loop(|| { let _ = slint::quit_event_loop(); }); return;
     }
     std::thread::sleep(Duration::from_secs(8)); let mut seen = Seen::default();
@@ -53,6 +55,20 @@ fn write(to: &Path, w: u32, h: u32, b: &[u8]) -> Result<(), String> {
     let f = std::fs::File::create(to).map_err(|e| e.to_string())?; let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h); e.set_color(png::ColorType::Rgba); e.set_depth(png::BitDepth::Eight);
     e.write_header().and_then(|mut o| o.write_image_data(b)).map_err(|e| e.to_string())
 }
+/// `film`: from here on everything that is seen goes into film.mkv, as often as it can be drawn, until the states are over.
+#[cfg(debug_assertions)] fn film(big: slint::Weak<BigWindow>, to: PathBuf) -> std::thread::JoinHandle<()> {
+    ROLLS.store(true, std::sync::atomic::Ordering::Relaxed); std::thread::spawn(move || {
+        use std::io::Write; let mut out: Option<(std::process::Child, slint::PhysicalSize)> = None; let began = std::time::Instant::now(); let mut n = 0;
+        while ROLLS.load(std::sync::atomic::Ordering::Relaxed) {
+            let (tell, got) = mpsc::channel(); let _ = big.upgrade_in_event_loop(move |w| { let _ = tell.send(w.window().take_snapshot().ok()); }); let Ok(Some(b)) = got.recv_timeout(Duration::from_secs(10)) else { break };
+            let size = slint::PhysicalSize::new(b.width(), b.height());
+            if out.is_none() { out = std::process::Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{}x{}", size.width, size.height), "-use_wallclock_as_timestamps", "1", "-i", "-", "-fps_mode", "passthrough", "-c:v", "libx264rgb", "-preset", "ultrafast", "-qp", "0"]).arg(to.join("film.mkv")).stdin(std::process::Stdio::piped()).spawn().ok().map(|c| (c, size)); }
+            let Some((c, first)) = &mut out else { break }; if *first == size { let _ = c.stdin.as_mut().unwrap().write_all(b.as_bytes()); n += 1; } std::thread::sleep(Duration::from_millis(4));
+        }
+        eprintln!("film: {n} pictures in {:?}", began.elapsed()); if let Some((mut c, _)) = out { drop(c.stdin.take()); let _ = c.wait(); }
+    })
+}
+#[cfg(debug_assertions)] static ROLLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// A computer may rest at the very moment of the report, so the most of all moments counts. What a drive holds is given back when its page is left.
 #[derive(Default)]
 struct Seen { cpu: f64, work: usize, host: [f64; 2], apps: [f64; 2], disk: Value }

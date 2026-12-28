@@ -1,7 +1,6 @@
 # Makes every form of the logo from three see-through films of a mushroom: logo.webm (it jumps on the spot), logo-hop.webm
 # (it hops to the right) and logo-turn.webm (it turns round and hops back). Out come app/icon.ico for Windows,
-# crates/ui/icons/logo.bin with all the pictures for the window and the installer, docs/logo.webp, a small one that moves,
-# and the folder brand with files for a website. Needs Pillow, numpy, opencv and ffmpeg.
+# crates/ui/icons/logo.bin with all the pictures for the window and the installer, and the folder brand with files for a website. Needs Pillow, numpy, opencv and ffmpeg.
 import io, math, pathlib, shutil, subprocess, tempfile
 import cv2
 import numpy as np
@@ -67,8 +66,6 @@ if __name__ == '__main__':
     parts = [packed(cut(p, JUMP)) for p in all_] + [packed(cut(p, TURN)) for p in turn[STILL - 1:LOOK]] + [b'' if n and p is way[n - 1] else packed(p.crop(STAGE), size) for n, p in enumerate(way)]
     (to / 'logo.bin').write_bytes((' '.join(str(len(b)) for b in parts) + '\n').encode() + b''.join(parts))
     sizes = [16, 20, 24, 32, 40, 48, 64, 256]; icons = [tile(still, s) for s in sizes]; icons[-1].save(ROOT / 'app' / 'icon.ico', sizes=[(s, s) for s in sizes], append_images=icons[:-1])
-    # It rests for a moment between two jumps.
-    show = [small(cut(p, JUMP), 256) for p in all_]; show[0].save(ROOT / 'docs' / 'logo.webp', save_all=True, append_images=show[1:], duration=[33] * (len(show) - 1) + [2500], loop=0, quality=80, method=6)
     # For a website.
     out = ROOT / 'brand'; out.mkdir(exist_ok=True); m = square(still)
     for n in (512, 1024): e = round(n * .92); i = Image.new('RGBA', (n, n)); i.alpha_composite(small(m, e), ((n - e) // 2, (n - e) // 2)); i.save(out / f'mushroom-{n}.png', optimize=True)

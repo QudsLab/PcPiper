@@ -3,8 +3,10 @@
 ## 0.0.2, not released yet
 
 - A button in the bar tells the developers what went wrong. It shows all that is sent, and names, folders and addresses are taken out before. If you allow it, PcPiper also sends its own mistakes by itself, and once a day that it runs. Each has its own tick, in the installer and in the settings.
-- You are a guest with a name: your computer's, a random one or your own. Once a day it goes to the server with numbers that stand for this computer, its hardware and the mode you use. Only after you agreed, each part has its own tick, and all of it can be read before.
+- You are a guest with a name: the one from your system, a random one or another. Once a day it goes to the server with numbers that stand for this computer, its hardware and the mode you use. Only after you agreed, each part has its own tick, and all of it can be read before.
 - A version with a known problem replaces itself on Windows, without a question and without touching the history or the settings. Every other new version waits for the button "New version" at the top.
+- The first page asks what PcPiper should call you, with your name from the system in it. Who was not asked before sees it once after the update.
+- The installer is larger, with everything to choose in one column and a word on what each is for. "Daily security update" looks for a fix once a day and sends the version and the system.
 - "Sign up" stands at the top until you have an account.
 - Speed test: average and peak at all three places, Mbit/s or MB/s, and a list of past tests. If you tick it, they are kept on the server too, also without an account. The website does not have its part yet.
 - VPN and firewall: apps are sorted into daily, games, work, system and advanced. An app that is there several times is shown once, its helpers are under advanced.

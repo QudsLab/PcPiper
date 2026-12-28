@@ -157,7 +157,7 @@ fn send(path: &str, v: &Value) -> Result<Value, String> {
 }
 fn unsent() -> PathBuf { backend::data_dir().join("unsent.json") }
 fn wanted() -> bool { setting("reports") == true }
-/// That it runs, once a day. Whoever was asked before the two were apart has given one answer for both.
+/// Once a day: PcPiper says which version it is on which system, and looks for a new one that mends something. Whoever was asked before the two were apart has given one answer for both.
 pub fn hello() -> bool { match setting("hello") { Value::Bool(b) => b, _ => wanted() } }
 /// What goes once a day. A person who gave no name yet stays unknown: then it is only the version and the system.
 pub fn alive(errors: usize) -> Value { let mut v = json!({ "v": 1, "version": VERSION, "system": system(), "chip": std::env::consts::ARCH, "errors": errors }); if let Some(g) = guest::told() { v["v"] = json!(2); for (k, x) in g.as_object().into_iter().flatten() { v[k] = x.clone(); } } v }
@@ -173,6 +173,7 @@ pub fn round() {
     if errors && new > 0 && n < A_DAY && send("error", &body("auto", "", "")).is_ok() { s["at"] = json!(t); s["day"] = json!(day); s["n"] = json!(n + 1); keep("reported", &s); }
     if hello && s["alive"].as_i64() != Some(day) {
         let errors = lines().iter().filter(|l| bad(l) && l.at > t - 86400).count(); if let Ok(a) = send("alive", &alive(errors)) { guest::heard(&a); s["alive"] = json!(day); keep("reported", &s); }
+        if !cfg!(test) { crate::update::today(day); }
     }
 }
 /// As long as the program is open.

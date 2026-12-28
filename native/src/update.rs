@@ -55,6 +55,8 @@ fn look() -> Result<(), String> {
     let v: Value = serde_json::from_slice(&load(&list(), 4 << 20, |_| ())?).map_err(|_| "GitHub gave no usable answer.".to_string())?;
     let n = newest(&v, MINE, &home()); state(|s| { s.asked = true; if s.phase.is_empty() { s.new = n; } }); Ok(())
 }
+/// Along with the daily word, once each day also when the server did not take it.
+pub fn today(day: i64) { static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0); if LAST.swap(day, std::sync::atomic::Ordering::Relaxed) != day { let _ = look(); } }
 /// Now and then, as long as the program is open.
 pub fn resume() {
     #[cfg(windows)] std::thread::spawn(|| loop { setup::set_busy(tunnels::busy()); std::thread::sleep(Duration::from_secs(5)); });

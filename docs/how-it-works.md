@@ -171,8 +171,8 @@ These can go to `https://pcpiper.qudslab.com`:
 | --- | --- | --- |
 | A report of your own, `/api/error` | You press the button in the bar and then "Yes, send it" | What you chose and wrote, the version, the system, the kind of processor and how many threads, how much memory, the graphics cards by model, the theme, and the end of `problems.log`, at most 48 KB. "See what is sent" shows all of it |
 | Mistakes of PcPiper, `/api/error` | Only while "Error reports" is ticked, and only when there is a new one, at most three times a day | The same without your words |
-| That it runs, `/api/alive` | Only while "Daily hello" is ticked, once a day | Version, system, kind of processor, and how many mistakes there were since yesterday |
-| You as a guest, along with it | Only after you chose a name and pressed Continue, and while "Daily hello" is ticked | See below |
+| That it runs, `/api/alive` | Only while "Daily security update" is ticked, once a day. PcPiper then looks for a new version too | Version, system, kind of processor, and how many mistakes there were since yesterday |
+| You as a guest, along with it | Only after you chose a name and pressed Continue, and while "Daily security update" is ticked | See below |
 | Your speed tests, `/api/v1/speed` | Only while "Keep my tests on the server too" is ticked, or when you press "Load from the server" | See [Speed test](#speed-test) |
 | Remote monitoring, `/api/v1/remote` | Planned, and off. Only after you signed in and turned it on | See [Remote monitoring](#remote-monitoring-planned) |
 
@@ -182,7 +182,7 @@ Reports and mistakes have no name or number that would tell two of them come fro
 
 ## Your name as a guest
 
-PcPiper asks once what it should call you: the name of the computer, a random one, or your own. After "Continue" the word that goes once a day has these too, and "See what is sent" shows them. The numbers with the record, the computer, and how it is set each have a tick of their own, there and in the settings:
+The first time its window opens, PcPiper asks what it should call you, before anything else. Your name from the system stands there already; it is only read on this computer, and you can write another or take a random one. Who used PcPiper before there was this page sees it once after the update. After "Continue", and as long as "Daily security update" is ticked, the word that goes once a day has these too, and "See what is sent" shows them. The numbers with the record, the computer, and how it is set each have a tick of their own, there and in the settings:
 
 - **The name.**
 - **Numbers for this computer:** of the system's machine ID, the mainboard and its firmware, the network cards (MAC), the built-in disks and the graphics cards, a random one made for this guest, and when that was. The IDs themselves are not sent, only a SHA-256 of each, made 5000 times over. The same computer gives the same numbers after a new installation.

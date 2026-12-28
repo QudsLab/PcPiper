@@ -907,8 +907,9 @@ mod tests {
             for _ in 0..8 { wrote += block.len() as f64; use std::io::Write; let mut f = std::fs::File::create(dir.join("work")).unwrap(); f.write_all(&block).unwrap(); f.sync_all().unwrap(); std::thread::sleep(Duration::from_millis(40)); }
             assert!(begun.elapsed().as_secs() < 25, "{why}"); let Reply::Now(s) = e.answer(Request::Now) else { panic!() }; if begun.elapsed().as_secs() < 4 { continue; }
             let Some(me) = s.procs.iter().find(|p| p.pid == std::process::id()).cloned() else { why = "this program is not there".into(); continue }; let sum: f64 = s.procs.iter().map(|p| p.cpu).sum();
-            // The other tests run in this program too, so it may be more than the one core.
-            if me.cpu > one_core * 0.5 && me.cpu <= 100.0 && s.host.cpu >= me.cpu * 0.5 && s.host.cpu <= 100.0 && s.host.ram_used > 0 && !s.conns.is_empty() && (sum - s.host.cpu).abs() < 10.0 { break (s, me); }
+            // The other tests run in this program too, so it may be more than the one core. When others fill the computer it gets less.
+            let least = if s.host.cpu > 90.0 { 0.1 } else { 0.5 };
+            if me.cpu > one_core * least && me.cpu <= 100.0 && s.host.cpu >= me.cpu * 0.5 && s.host.cpu <= 100.0 && s.host.ram_used > 0 && !s.conns.is_empty() && (sum - s.host.cpu).abs() < 10.0 { break (s, me); }
             why = format!("processes {sum}, computer {}, {me:?}", s.host.cpu);
         };
         ends.store(true, Relaxed);

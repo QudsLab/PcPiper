@@ -10,19 +10,20 @@ component Tick inherits Rectangle {
     area := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.on = !root.on; } }
 }
 
-// The same, smaller: one kind of thing that may be sent.
-component Small inherits Rectangle {
-    in property <string> text; in-out property <bool> on; height: max(22px, Look.touch ? Look.hit : 0px); width: line.preferred-width + 22px;
-    accessible-role: checkbox; accessible-label: text; accessible-checked: on; accessible-action-default => { root.on = !root.on; }
-    Rectangle { x: 0px; width: 14px; height: 14px; border-radius: 4px; background: root.on ? Look.ink : transparent; border-width: 1px; border-color: root.on ? Look.ink : area.has-hover ? Look.soft : Look.hair2;
-        if root.on: Path { width: 8px; height: 6px; viewbox-width: 10; viewbox-height: 8; stroke: Look.page; stroke-width: 1.6px; commands: "M1 4 L4 7 L9 1"; } }
-    line := Text { x: 22px; text: root.text; font-size: 12.5px; color: area.has-hover ? Look.ink : Look.body; vertical-alignment: center; }
-    area := TouchArea { mouse-cursor: pointer; clicked => { root.on = !root.on; } }
+// One line of several: what it is, and beside it what it is good for or what goes out with it.
+component Part inherits Rectangle {
+    in property <string> text; in property <string> why; in-out property <bool> on; in property <bool> enabled: true; height: max(32px, Look.touch ? Look.hit : 0px); opacity: root.enabled ? 1 : 0.45;
+    accessible-role: checkbox; accessible-label: text; accessible-description: why; accessible-checked: on; accessible-action-default => { if (root.enabled) { root.on = !root.on; } }
+    Rectangle { x: 18px; width: 12px; height: 12px; border-radius: 3px; background: root.on && root.enabled ? Look.ink : transparent; border-width: 1px; border-color: root.on && root.enabled ? Look.ink : area.has-hover ? Look.ink : Look.soft;
+        if root.on && root.enabled: Path { width: 7px; height: 5.6px; viewbox-width: 10; viewbox-height: 8; stroke: Look.page; stroke-width: 1.5px; commands: "M1 4 L4 7 L9 1"; } }
+    Text { x: 42px; text: root.text; font-size: 14.5px; font-weight: 540; color: Look.ink; vertical-alignment: center; }
+    Text { x: 230px; width: parent.width - 246px; text: root.why; font-size: 13px; color: area.has-hover ? Look.body : Look.soft; overflow: elide; vertical-alignment: center; }
+    area := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.on = !root.on; } }
 }
 
 // Something that comes along when it is wanted.
 component Extra inherits Rectangle {
-    in property <string> text; in property <string> size; in-out property <bool> on; height: 34px; width: line.preferred-width + 26px; border-radius: 17px; border-width: 1px; border-color: root.on ? Look.rx : area.has-hover ? Look.soft : Look.hair2; background: root.on ? Look.rx.with-alpha(16%) : area.has-hover ? Look.raise : transparent;
+    in property <string> text; in property <string> size; in-out property <bool> on; height: 40px; width: line.preferred-width + 34px; border-radius: 20px; border-width: 1px; border-color: root.on ? Look.rx : area.has-hover ? Look.soft : Look.hair2; background: root.on ? Look.rx.with-alpha(16%) : area.has-hover ? Look.raise : transparent;
     accessible-role: checkbox; accessible-label: root.text; accessible-checked: root.on; accessible-action-default => { root.on = !root.on; }
     line := HorizontalLayout { alignment: center; spacing: 7px;
         Text { text: root.text; font-size: 14px; color: Look.ink; vertical-alignment: center; }
@@ -40,44 +41,43 @@ export component SetupWindow inherits Window {
     /// Programs of others for a VPN, fetched when PcPiper opens.
     in-out property <bool> tor-on; in-out property <bool> ovpn-on; in-out property <bool> wire-on;
     /// The mushroom, and how large it is.
-    in property <image> logo; out property <length> mark: 94px;
+    in property <image> logo; out property <length> mark: 126px;
     in property <bool> history-tick; in-out property <bool> history-on;
     callback act; callback shut; callback drag;
-    title: root.heading; no-frame: true; width: 480px; height: root.ready ? 360px : root.first ? 524px : root.desk ? 382px : 300px; background: Look.panel; default-font-family: Look.words;
+    title: root.heading; no-frame: true; width: 720px; height: root.ready ? 440px : root.first ? 596px : root.desk ? 480px : 360px; background: Look.panel; default-font-family: Look.words;
     TouchArea { moved => { if (self.pressed) { root.drag(); } } }
-    IconButton { x: parent.width - 38px; y: 14px; icon: @image-url("../icons/close.svg"); label: "Close"; clicked => { root.shut(); } }
-    Image { x: 12px; y: 4px; width: root.mark; height: root.mark; source: root.logo; }
-    Text { x: 112px; y: 28px; height: 30px; width: 310px; text: root.heading; font-size: 21px; font-weight: 540; color: Look.ink; vertical-alignment: center; }
-    Word { x: 112px; y: 58px; height: 24px; width: 340px; text: root.about; font-size: 14px; overflow: elide; }
-    Rectangle { x: 28px; y: 112px; width: parent.width - 56px; height: 62px; border-radius: 10px; border-width: 1px; border-color: Look.hair2; background: Look.bar;
-        Word { x: 14px; y: 9px; height: 18px; text: "Folder"; font-size: 12px; }
-        Text { x: 14px; y: 29px; height: 22px; width: parent.width - 28px; text: root.place; font-family: Look.numbers; font-size: 12px; color: Look.ink; overflow: elide; vertical-alignment: center; }
+    IconButton { x: parent.width - 44px; y: 18px; icon: @image-url("../icons/close.svg"); label: "Close"; clicked => { root.shut(); } }
+    Image { x: 28px; y: 8px; width: root.mark; height: root.mark; source: root.logo; }
+    Text { x: 172px; y: 34px; height: 42px; width: 480px; text: root.heading; font-size: 31px; font-weight: 540; color: Look.ink; vertical-alignment: center; }
+    Word { x: 172px; y: 78px; height: 28px; width: 500px; text: root.about; font-size: 17px; overflow: elide; }
+    Rectangle { x: 42px; y: 144px; width: parent.width - 84px; height: 60px; border-radius: 12px; border-width: 1px; border-color: Look.hair2; background: Look.bar;
+        Word { x: 18px; text: "Folder"; font-size: 14px; }
+        Text { x: 84px; width: parent.width - 102px; text: root.place; font-family: Look.numbers; font-size: 15px; color: Look.ink; overflow: elide; vertical-alignment: center; }
     }
-    if root.history-tick && !root.done: Tick { x: 28px; y: 186px; width: parent.width - 56px; text: "Also delete the history, settings and VPN profiles"; on <=> root.history-on; }
-    if root.desk && !root.done: Tick { x: 28px; y: 186px; width: parent.width - 56px; text: "Put a shortcut on the desktop"; on <=> root.desktop-on; }
-    if root.desk && !root.done: Tick { x: 28px; y: 218px; width: parent.width - 56px; text: "Start together with Windows, without a window"; on <=> root.startup-on; }
-    if root.desk && !root.done: Word { x: 28px; y: 256px; height: 20px; text: "Help make it better. Never your files, apps or visited sites:"; font-size: 12.5px; }
-    if root.desk && !root.done: Small { x: 28px; y: 280px; text: "Error reports"; on <=> root.reports-on; }
-    if root.desk && !root.done: Small { x: 162px; y: 280px; text: "Daily hello: version and system"; on <=> root.hello-on; }
-    if root.ready: Rectangle { x: 28px; y: 196px; width: parent.width - 56px; height: 84px; border-radius: 10px; border-width: 1px; border-color: #3cc27e.with-alpha(45%); background: #3cc27e.with-alpha(13%);
-        Path { x: 18px; y: 22px; width: 16px; height: 13px; viewbox-width: 10; viewbox-height: 8; stroke: #3cc27e; stroke-width: 2px; commands: "M1 4 L4 7 L9 1"; }
-        Text { x: 48px; y: 14px; height: 24px; width: parent.width - 62px; text: root.counts; font-size: 14px; font-weight: 540; color: Look.ink; vertical-alignment: center; }
-        Word { x: 48px; y: 42px; height: 24px; width: parent.width - 62px; text: "Open it now, or later from the Start menu."; font-size: 13px; }
+    if root.history-tick && !root.done: Tick { x: 42px; y: 224px; width: parent.width - 84px; text: "Also delete the history, settings and VPN profiles"; on <=> root.history-on; }
+    // One below the other. What is sent stands with the two that send something.
+    if (root.desk || root.first) && !root.done: Rectangle { x: 42px; y: 218px; width: parent.width - 84px; height: list.preferred-height; border-radius: 12px; border-width: 1px; border-color: Look.hair2;
+        list := VerticalLayout { padding-top: 6px; padding-bottom: 6px;
+            if root.first: Part { text: "Run in the background"; why: "Counts also while the window is closed"; on <=> root.background-on; }
+            Part { text: "Start with Windows"; why: "Counts from the first minute, without a window"; on <=> root.startup-on; enabled: !root.first || root.background-on; }
+            Part { text: "Desktop shortcut"; why: "Opens PcPiper with one click"; on <=> root.desktop-on; }
+            Part { text: "Error reports"; why: "Sends what broke, so it gets fixed"; on <=> root.reports-on; }
+            Part { text: "Daily security update"; why: "Looks for a fix once a day. Sends version and system"; on <=> root.hello-on; }
+        }
     }
-    if root.first && !root.done: Rectangle { x: 28px; y: 196px; width: parent.width - 56px; height: 254px;
-        Word { x: 0px; y: 0px; height: 22px; text: "May PcPiper do this on your computer?"; font-size: 13px; }
-        Tick { y: 28px; width: parent.width; text: "Run in the background, so nothing is missed"; on <=> root.background-on; }
-        Tick { y: 60px; width: parent.width; text: "Start together with Windows"; on <=> root.startup-on; enabled: root.background-on; }
-        Tick { y: 92px; width: parent.width; text: "Put a shortcut on the desktop"; on <=> root.desktop-on; }
-        Word { x: 0px; y: 130px; height: 20px; text: "Help make it better. Never your files, apps or visited sites:"; font-size: 12.5px; }
-        Small { x: 0px; y: 153px; text: "Error reports"; on <=> root.reports-on; }
-        Small { x: 134px; y: 153px; text: "Daily hello: version and system"; on <=> root.hello-on; }
-        Word { x: 0px; y: 187px; height: 22px; text: "Need a VPN? This is fetched from its maker too:"; font-size: 13px; }
-        HorizontalLayout { x: 0px; y: 214px; height: 34px; spacing: 8px; Extra { text: "Tor"; size: "23 MB"; on <=> root.tor-on; } Extra { text: "OpenVPN"; size: "6 MB"; on <=> root.ovpn-on; } Extra { text: "WireGuard"; size: "19 MB"; on <=> root.wire-on; } }
+    if (root.desk || root.first) && !root.done: Word { x: 42px; y: root.first ? 398px : 366px; height: 22px; text: "Your files, apps and visited sites are never sent."; font-size: 13px; }
+    if root.ready: Rectangle { x: 42px; y: 224px; width: parent.width - 84px; height: 112px; border-radius: 12px; border-width: 1px; border-color: #3cc27e.with-alpha(45%); background: #3cc27e.with-alpha(13%);
+        Path { x: 26px; y: 28px; width: 22px; height: 18px; viewbox-width: 10; viewbox-height: 8; stroke: #3cc27e; stroke-width: 2.4px; commands: "M1 4 L4 7 L9 1"; }
+        Text { x: 68px; y: 20px; height: 32px; width: parent.width - 88px; text: root.counts; font-size: 18px; font-weight: 540; color: Look.ink; vertical-alignment: center; }
+        Word { x: 68px; y: 58px; height: 28px; width: parent.width - 88px; text: "Open it now, or later from the Start menu."; font-size: 16px; }
     }
-    if root.trouble != "" || root.busy: Text { x: 28px; y: parent.height - 56px; width: 220px; height: 34px; text: root.busy ? "Waiting for Windows…" : root.trouble; font-size: 13px; color: root.busy ? Look.soft : Look.bad; wrap: word-wrap; vertical-alignment: center; }
-    HorizontalLayout { x: 28px; y: parent.height - 56px; width: parent.width - 56px; height: 34px; spacing: 10px; alignment: end;
-        Press { text: root.leave; clicked => { root.shut(); } }
-        if root.go != "": Press { text: root.go; loud: true; clicked => { root.act(); } }
+    if root.first && !root.done: Rectangle { x: 42px; y: 434px; width: parent.width - 84px; height: 72px;
+        Word { x: 0px; y: 0px; height: 24px; text: "Need a VPN? This is fetched from its maker too:"; font-size: 14px; }
+        HorizontalLayout { x: 0px; y: 32px; height: 40px; spacing: 10px; Extra { text: "Tor"; size: "23 MB"; on <=> root.tor-on; } Extra { text: "OpenVPN"; size: "6 MB"; on <=> root.ovpn-on; } Extra { text: "WireGuard"; size: "19 MB"; on <=> root.wire-on; } }
+    }
+    if root.trouble != "" || root.busy: Text { x: 42px; y: parent.height - 72px; width: 360px; height: 44px; text: root.busy ? "Waiting for Windows…" : root.trouble; font-size: 15px; color: root.busy ? Look.soft : Look.bad; wrap: word-wrap; vertical-alignment: center; }
+    HorizontalLayout { x: 42px; y: parent.height - 72px; width: parent.width - 84px; height: 44px; spacing: 12px; alignment: end;
+        Press { big: true; text: root.leave; clicked => { root.shut(); } }
+        if root.go != "": Press { big: true; text: root.go; loud: true; clicked => { root.act(); } }
     }
 }

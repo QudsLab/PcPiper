@@ -137,6 +137,8 @@ pub fn run(args: &[String]) -> Result<Option<i32>, slint::PlatformError> {
         });
     });
     middle(w.window()); w.show()?; middle(w.window()); round(w.window()); badge(w.window());
+    // `PCPIPER_SETUP_PICTURE=first.png`: only a picture of the window, nothing is installed.
+    #[cfg(debug_assertions)] if let Ok(to) = std::env::var("PCPIPER_SETUP_PICTURE") { if to.contains("first") { w.set_first(true); w.set_desk(false); } if to.contains("ready") { w.set_done(true); w.set_ready(true); w.set_counts("It counts already, in the background.".into()); w.set_go("Open now".into()); w.set_leave("Later".into()); } let w = w.as_weak(); slint::Timer::single_shot(std::time::Duration::from_millis(900), move || { if let Some(b) = w.upgrade().and_then(|w| w.window().take_snapshot().ok()) { let _ = std::fs::write(&to, b.as_bytes()); println!("{}x{}", b.width(), b.height()); } let _ = slint::quit_event_loop(); }); }
     slint::run_event_loop()?;
     Ok(Some(0))
 }
@@ -148,7 +150,7 @@ fn middle(w: &slint::Window) {
     w.set_position(slint::PhysicalPosition::new(a.left + (a.right - a.left - x) / 2, a.top + (a.bottom - a.top - y) / 2));
 }
 /// The size in `setup.slint`.
-const WIDE: f32 = 480.0; const HIGH: f32 = 524.0;
+const WIDE: f32 = 720.0; const HIGH: f32 = 596.0;
 /// From now on it counts without a window, when that is wanted. The task looks into the settings itself.
 fn counts() -> bool { if test_place().is_some() { return true; } let _ = schtasks(&["/run", "/tn", TASK]); for _ in 0..30 { if runs(HELPER) { std::thread::sleep(Duration::from_millis(1500)); return runs(HELPER); } std::thread::sleep(Duration::from_millis(100)); } false }
 fn open() { let _ = Command::new(exe()).arg("updated").current_dir(home()).spawn(); }

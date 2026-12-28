@@ -48,7 +48,26 @@ pub fn heard(a: &Value) {
     advice::heard(&a["advice"]);
 }
 
-/// null for the state, {"name": …} agrees, "random" gives a name to choose, "later" asks another day, "forget" ends it, "show" is what is sent, {"show": parts} what would be, {"parts": …} changes what goes along.
+/// The name of the person, as the system has it. It is only written into the field; it goes nowhere before "Continue".
+#[cfg(windows)]
+fn person() -> String {
+    use windows_sys::Win32::NetworkManagement::NetManagement::{NetApiBufferFree, NetUserGetInfo, USER_INFO_2};
+    let user = std::env::var("USERNAME").unwrap_or_default(); let name: Vec<u16> = user.encode_utf16().chain([0]).collect(); let mut p = std::ptr::null_mut(); let mut full = String::new();
+    // Only this computer is asked. It gives back memory of its own, with the whole name in it.
+    if unsafe { NetUserGetInfo(std::ptr::null(), name.as_ptr(), 2, &mut p) } == 0 && !p.is_null() { unsafe { let t = (*(p as *const USER_INFO_2)).usri2_full_name; if !t.is_null() { let n = (0..256).take_while(|i| *t.add(*i) != 0).count(); full = String::from_utf16_lossy(std::slice::from_raw_parts(t, n)); } NetApiBufferFree(p as *const _); } }
+    let full = neat(&full); if full.is_empty() { neat(&user) } else { full }
+}
+#[cfg(unix)]
+fn person() -> String {
+    let text = |p: *const libc::c_char| if p.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned() };
+    // The whole name stands before the first comma.
+    let mut full = String::new(); let (mut u, mut b, mut r): (libc::passwd, _, _) = (unsafe { std::mem::zeroed() }, vec![0 as libc::c_char; 16384], std::ptr::null_mut());
+    if unsafe { libc::getpwuid_r(libc::getuid(), &mut u, b.as_mut_ptr(), b.len(), &mut r) } == 0 && !r.is_null() { full = neat(text(u.pw_gecos).split(',').next().unwrap_or("")); if full.is_empty() { full = neat(&text(u.pw_name)); } } full
+}
+/// The window opens with this question until it is answered once. The daily word is ticked there, unless somebody took the tick off before.
+fn asked(s: &Value) -> bool { agreed(s) || s["met"] == true }
+
+/// null for the state, {"name": …} agrees, "random" gives a name to choose, "forget" ends it, "show" is what is sent, {"show": parts} what would be, {"parts": …} changes what goes along.
 pub fn answer(q: &Value) -> Result<Value, String> {
     let mut s = state();
     if q == "random" { return Ok(json!({ "random": random() })); }
@@ -57,13 +76,14 @@ pub fn answer(q: &Value) -> Result<Value, String> {
     if let Some(n) = q["name"].as_str() {
         let n = neat(n); if n.is_empty() { return Err("Write a name, or take a random one.".into()); }
         if s["id"].as_str().is_none() { s["id"] = number().ok_or("The system gave no random number.")?; s["since"] = json!(now()); }
-        s["name"] = json!(n); s["agreed"] = json!(true); keep("guest", &s); keep("hello", &json!(true)); report::again(); report::SOON.store(true, Relaxed);
+        let hello = q["hello"].as_bool().or((!agreed(&s)).then_some(true));
+        s["name"] = json!(n); s["agreed"] = json!(true); s["met"] = json!(true); keep("guest", &s); if let Some(on) = hello { keep("hello", &json!(on)); } report::again(); report::SOON.store(true, Relaxed);
     }
-    if q == "later" { s["ask"] = json!(now() + 14 * 86400); keep("guest", &s); }
     // The numbers go, and the record with them. Whoever agrees again later begins anew.
-    if q == "forget" { s = json!({ "ask": now() + 366 * 86400, "parts": s["parts"] }); keep("guest", &s); sealed::forget(); }
-    let ask = !agreed(&s) && s["ask"].as_i64().unwrap_or(0) <= now() && report::hello();
-    Ok(json!({ "agreed": agreed(&s), "name": s["name"], "computer": perf::computer(), "ask": ask, "parts": PARTS.map(|p| goes(&s, p)) }))
+    if q == "forget" { s = json!({ "met": true, "parts": s["parts"] }); keep("guest", &s); sealed::forget(); }
+    // Nobody sits in front of the tour, which opens every page by itself.
+    let ask = !asked(&s) && std::env::args().nth(1).as_deref() != Some("tour"); let never = setting("hello").is_null() && setting("reports").is_null(); let you = person();
+    Ok(json!({ "agreed": agreed(&s), "name": s["name"], "you": if you.is_empty() { perf::computer() } else { you }, "ask": ask, "hello": never || report::hello(), "parts": PARTS.map(|p| goes(&s, p)) }))
 }
 
 #[cfg(test)]
@@ -81,9 +101,9 @@ mod tests {
         let signed = || { report::again(); report::round(); let mut l = std::mem::take(&mut *got.lock().unwrap()); assert_eq!(l.len(), 1); l.remove(0) }; let day = || signed().1;
         // Only the switch: the version and the system, and a key that nobody sees twice.
         keep("reports", &json!(true)); assert_ne!(signed().0, signed().0);
-        keep("reports", &json!(true)); let v = day(); assert!(v["v"] == 1 && v["id"].is_null() && v["name"].is_null() && v["computer"].is_null()); assert!(state()["record"].is_null()); assert_eq!(answer(&Value::Null).unwrap()["ask"], true); assert_eq!(answer(&json!("later")).unwrap()["ask"], false);
+        keep("reports", &json!(true)); let v = day(); assert!(v["v"] == 1 && v["id"].is_null() && v["name"].is_null() && v["computer"].is_null()); assert!(state()["record"].is_null()); let a = answer(&Value::Null).unwrap(); assert!(a["ask"] == true && a["hello"] == true && !a["you"].as_str().unwrap().is_empty());
         // With a name: everything, and the record comes along from then on.
-        assert!(answer(&json!({ "name": "  " })).is_err()); assert_eq!(answer(&json!({ "name": "Quiet Otter 42" })).unwrap()["agreed"], true); let v = day(); assert!(v["v"] == 2 && v["name"] == "Quiet Otter 42" && v["record"].is_null() && v["computer"]["threads"].as_u64() > Some(0) && v["computer"]["memory_gb"].as_f64() > Some(0.0) && v["mode"]["saving"] == "auto", "without the numbers: {} {}", v["computer"], v["mode"]);
+        assert!(answer(&json!({ "name": "  " })).is_err()); let a = answer(&json!({ "name": "Quiet Otter 42", "hello": false })).unwrap(); assert!(a["agreed"] == true && a["ask"] == false && a["hello"] == false); report::again(); report::round(); assert!(got.lock().unwrap().is_empty(), "a name alone goes nowhere"); keep("hello", &json!(true)); let v = day(); assert!(v["v"] == 2 && v["name"] == "Quiet Otter 42" && v["record"].is_null() && v["computer"]["threads"].as_u64() > Some(0) && v["computer"]["memory_gb"].as_f64() > Some(0.0) && v["mode"]["saving"] == "auto", "without the numbers: {} {}", v["computer"], v["mode"]);
         println!("{:#}\n{:#}\n{:#}", v["computer"], v["mode"], v["use"]); println!("{:?}", v["id"].as_object().unwrap().iter().map(|(k, l)| (k, l.as_array().map_or(1, Vec::len))).collect::<Vec<_>>());
         let first = v["id"].clone(); assert!(first["install"].as_str().unwrap().len() == 32 && first["machine"][0].as_str().unwrap().len() == 32); let v = day(); assert!(v["record"] == "signed.one" && v["id"] == first);
         // The same key each day. When it is lost, the guest gets a new number with the new key.
@@ -92,6 +112,6 @@ mod tests {
         answer(&json!({ "parts": { "computer": false } })).unwrap(); let v = day(); assert!(v["computer"].is_null() && v["id"].is_object() && v["mode"].is_object()); answer(&json!({ "parts": { "id": false, "use": false } })).unwrap(); let (a, b) = (signed(), signed()); assert!(a.0 != b.0 && a.1["id"].is_null() && a.1["record"].is_null() && a.1["mode"].is_null() && a.1["use"].is_null() && a.1["name"] == "Quiet Otter 42"); answer(&json!({ "parts": { "id": true, "computer": true, "use": true } })).unwrap();
         // A suggestion waits for the person and changes nothing by itself.
         let t = advice::answer(&Value::Null).unwrap(); assert!(t["id"].as_str().unwrap().starts_with("server saving"), "{t}"); assert!(setting("saving").is_null()); advice::answer(&json!({ "take": t["id"] })).unwrap(); assert!(setting("saving") == "on" && setting("savingBy") == "server"); assert_eq!(advice::answer(&Value::Null).unwrap(), json!({})); assert_eq!(day()["mode"]["by"], "server");
-        assert_eq!(answer(&json!("forget")).unwrap()["agreed"], false); let v = day(); assert!(v["v"] == 1 && v["id"].is_null()); assert!(state()["record"].is_null() && state()["id"].is_null());
+        let a = answer(&json!("forget")).unwrap(); assert!(a["agreed"] == false && a["ask"] == false, "who left is not asked again"); let v = day(); assert!(v["v"] == 1 && v["id"].is_null()); assert!(state()["record"].is_null() && state()["id"].is_null());
     }
 }
