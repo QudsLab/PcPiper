@@ -86,13 +86,23 @@ fn answer(d: &[u8]) -> Option<(String, Vec<IpAddr>)> {
     Some((name.join("."), ips))
 }
 
+/// A terminal: what is read, and what is written to. Into a pipe `nettop` writes only when 16 KB have come together, which takes many seconds.
+#[cfg(target_os = "macos")]
+fn terminal() -> std::io::Result<(std::fs::File, std::fs::File)> {
+    use std::os::fd::FromRawFd; let (mut a, mut b) = (-1, -1); use std::ptr::null_mut as no;
+    unsafe {
+        if libc::openpty(&mut a, &mut b, no(), no(), no()) != 0 { return Err(std::io::Error::last_os_error()); }
+        // Other programs that are started here must not hold it open.
+        for f in [a, b] { libc::fcntl(f, libc::F_SETFD, libc::FD_CLOEXEC); } Ok((std::fs::File::from_raw_fd(a), std::fs::File::from_raw_fd(b)))
+    }
+}
 #[cfg(target_os = "macos")]
 impl Listener {
     pub fn start() -> Result<Listener, Refused> {
         use std::{io::BufRead, process::{Command, Stdio}};
         // One line for each connection, once a second, with everything that went through it so far.
-        let mut c = Command::new("/usr/bin/nettop").args(["-L", "0", "-n", "-x", "-s", "1", "-J", "bytes_in,bytes_out"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| Refused::Other(e.to_string()))?;
-        let from = std::io::BufReader::new(c.stdout.take().ok_or(Refused::Other("nettop says nothing".into()))?);
+        let (from, out) = terminal().map_err(|e| Refused::Other(e.to_string()))?; let c = Command::new("/usr/bin/nettop").args(["-L", "0", "-n", "-x", "-s", "1", "-J", "bytes_in,bytes_out"]).stdin(Stdio::null()).stdout(out).stderr(Stdio::null()).spawn().map_err(|e| Refused::Other(e.to_string()))?;
+        let from = std::io::BufReader::new(from);
         let l = Listener { over: Arc::default(), stop: Arc::default(), child: Arc::new(Mutex::new(c)) }; let (over, stop) = (l.over.clone(), l.stop.clone());
         std::thread::Builder::new().name("traffic".into()).spawn(move || {
             let (mut pid, mut round, mut before, mut now) = (0, 0u32, HashMap::<String, (u64, u64)>::new(), HashMap::new());

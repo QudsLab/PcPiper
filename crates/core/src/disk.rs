@@ -96,6 +96,8 @@ pub(crate) fn read(path: &str, buf: &mut [u64]) -> Option<Vec<Entry>> {
 pub(crate) fn read(path: &str, _: &mut [u64]) -> Option<Vec<Entry>> {
     use std::os::unix::fs::MetadataExt; let dir = Path::new(path); let mounted = mounted(); let secs = |s: i64| s.clamp(0, u32::MAX as i64) as u32;
     Some(std::fs::read_dir(dir).ok()?.flatten().filter_map(|e| {
+        // Other ways macOS has to say the whole drive once more.
+        if cfg!(target_os = "macos") && path == "/" && [".nofollow", ".resolve", ".vol"].iter().any(|n| e.file_name() == *n) { return None; }
         let m = e.metadata().ok()?; let is = m.is_dir(); if is && mounted.contains(&e.path()) { return None; }
         let made = m.created().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
         // What it takes on the drive, not how long it says it is.
@@ -336,6 +338,9 @@ fn threads() -> usize { std::thread::available_parallelism().map_or(4, |n| n.get
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_drive_is_in_it_once() { let l: Vec<String> = read("/", &mut []).unwrap().into_iter().map(|e| e.name).collect(); assert!(l.iter().any(|n| n == "Applications") && !l.iter().any(|n| n == ".nofollow" || n == ".resolve" || n == ".vol"), "{l:?}"); }
     #[test]
     fn adds_up() {
         let dir = std::env::temp_dir().join(format!("whoisthere-disk-{}", std::process::id()));

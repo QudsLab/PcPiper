@@ -22,9 +22,9 @@ jobs:
       # One after another, so the name of a test that ends the whole program is the last word.
       - if: runner.os == 'macOS'
         run: cargo test --locked --no-fail-fast -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui -- --test-threads=1 --nocapture
-      # When does nettop hand out its lines: each second, or many seconds at once?
-      - if: runner.os == 'macOS' && always()
-        run: python3 tools/nettop_when.py
+      # What goes over the line has to be counted for its app, and soon.
+      - if: runner.os == 'macOS'
+        run: cargo test --locked -p whoisthere-core counts_this_program -- --ignored --nocapture
       - if: failure() && runner.os == 'macOS'
         run: sleep 8; for f in ~/Library/Logs/DiagnosticReports/*.ips; do echo "== $f"; python3 -c "import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; r=json.loads(t); print(r.get('exception'), r.get('asi')); [print(i, x.get('symbol'), r['usedImages'][x['imageIndex']].get('name')) for i,x in enumerate(r['threads'][r.get('faultingThread',0)]['frames'][:30])]" "$f"; done
 
@@ -115,7 +115,7 @@ jobs:
           curl -s --limit-rate 300k -o /dev/null 'https://speed.cloudflare.com/__down?bytes=40000000' &
           /Applications/PcPiper.app/Contents/MacOS/PcPiper tour "$PWD/tour"
           python3 tools/check_tour.py tour --traffic
-          open -a PcPiper; sleep 6; pgrep -x PcPiper; open 'pcpiper://signin?code=short'; sleep 2; screencapture -x tour/screen.png || true; pkill -x PcPiper; sleep 2; ! pgrep -x PcPiper
+          open -a PcPiper; sleep 6; pgrep -x PcPiper; screencapture -x tour/opened.png || true; open 'pcpiper://signin?code=short'; sleep 2; screencapture -x tour/screen.png || true; pkill -x PcPiper; sleep 2; ! pgrep -x PcPiper
       - uses: actions/upload-artifact@v4
         if: always()
         with: {name: "tour-macos-${{ matrix.chip }}", path: tour}
