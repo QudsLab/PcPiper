@@ -38,4 +38,16 @@ mod tests {
         let d = json!({ "text": "ä \"quoted\"\nline", "n": 1.5 }); let (a, b) = (envelope("/api/error", &d, false).unwrap(), envelope("/api/error", &d, false).unwrap());
         assert!(opened("/api/error", &a) == d && a["key"] != b["key"] && a["once"] != b["once"]); assert!(std::panic::catch_unwind(|| opened("/api/alive", &a)).is_err());
     }
+    /// Against the website itself, running on this computer with a database for throwing away. PCPIPER_TOKEN is that of a linked computer.
+    /// PCPIPER_DATA=<empty folder> PCPIPER_SITE=http://127.0.0.1:<port> PCPIPER_TOKEN=<token> cargo test -p pcpiper-native -- --ignored the_website_understands
+    #[test] #[ignore]
+    fn the_website_understands() {
+        assert!(std::env::var("PCPIPER_SITE").unwrap().starts_with("http://127.0.0.1:") && std::env::var_os("PCPIPER_DATA").is_some()); let token = std::env::var("PCPIPER_TOKEN").unwrap();
+        post("/api/error", "", &json!({ "v": 1, "kind": "person", "topic": "test", "note": "ä test", "about": {}, "log": [] }), false).unwrap(); post("/api/alive", "", &report::alive(0), false).unwrap();
+        // A guest, two days in a row, and somebody else who knows the number but not the key.
+        guest::answer(&json!({ "name": "Quiet Otter 42" })).unwrap(); let v = report::alive(0); assert!(v["id"]["install"].is_string()); let a = post("/api/alive", "", &v, true).unwrap(); guest::heard(&a); let v = report::alive(0); println!("record: {}", v["record"].is_string()); post("/api/alive", "", &v, true).unwrap(); assert!(post("/api/alive", "", &v, false).unwrap_err().contains("403"));
+        // The same word twice, a changed one, one without a signature.
+        let say = |e: &Value| fetch::ask("POST", &format!("{}/api/error", account::site()), "", &e.to_string()).unwrap(); let e = envelope("/api/error", &json!({ "v": 1 }), false).unwrap(); assert_eq!(say(&e).0 / 100, 2); let no = say(&e); assert!(no.0 == 403 && no.1.contains("mood swing"), "{no:?}"); let mut e = envelope("/api/error", &json!({ "v": 1 }), false).unwrap(); e["data"] = json!("{\"v\":2}"); assert_eq!((say(&e).0, say(&json!({ "v": 1 })).0), (403, 403));
+        let far = (0..50).find_map(|_| remote::now().or_else(|| { std::thread::sleep(Duration::from_millis(100)); None })).unwrap(); let a = post("/api/v1/remote", &token, &far, false).unwrap(); assert!(a["every"].as_u64() > Some(0)); assert!(post("/api/v1/remote", "nobody", &far, false).unwrap_err().contains("401"));
+    }
 }

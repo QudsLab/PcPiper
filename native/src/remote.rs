@@ -32,7 +32,7 @@ fn numbers(s: &Snapshot, name: &str) -> Value {
         "volumes": s.volumes.iter().take(20).map(|v| json!({ "name": v.name, "size": v.total, "free": v.total.saturating_sub(v.used) })).collect::<Vec<_>>(),
         "apps": apps.iter().map(|(n, x)| json!({ "name": n, "processor": round(x[0]), "memory_mb": x[1].round(), "received": x[2].round(), "sent": x[3].round() })).collect::<Vec<_>>() })
 }
-fn now() -> Option<Value> { match ask(&Request::Now) { Ok(Reply::Now(s)) if s.ts > 0 => { let n = account::name(); Some(numbers(&s, if n.is_empty() { "My computer" } else { &n })) } _ => None } }
+pub fn now() -> Option<Value> { match ask(&Request::Now) { Ok(Reply::Now(s)) if s.ts > 0 => { let n = account::name(); Some(numbers(&s, if n.is_empty() { "My computer" } else { &n })) } _ => None } }
 
 /// Seconds until the next time. The server may only choose how often.
 fn send() -> Result<u64, String> { let token = account::token(); if token.is_empty() { return Err("Sign in first.".into()); } Ok(sealed::post(PATH, &token, &now().ok_or("There are no numbers yet.")?, false)?["every"].as_u64().unwrap_or(60).clamp(10, 3600)) }
