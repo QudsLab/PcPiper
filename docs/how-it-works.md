@@ -66,6 +66,8 @@ Off until you turn it on. The program then listens on `127.0.0.1`, port 41878, a
 
 Shortly after its start and then once an hour the program asks `api.github.com` for the list of releases of this repository. Nothing else is sent. When you press Update, it fetches the file from the releases here, compares it with `SHA256SUMS.txt` and with the sum GitHub lists, and starts it. It is an installer: Windows asks you to allow it, it closes PcPiper, takes its place and opens it again. The history is not touched. Without a match nothing is changed.
 
+**A version with a known problem does not wait for the button.** When the notes of a newer release say `Every version before 0.0.4 updates itself to this one.`, older ones do that on Windows. The part with administrator rights looks once an hour, fetches the file, checks it the same way, keeps it in Program Files, where only administrators can write, and starts it. Windows does not ask, because that part has the rights already. An open window says so and gets five minutes; while a VPN, Tor or a proxy of PcPiper is on, it waits. Then the window and the counting begin again. Only the program changes: the history, settings and profiles lie in another folder. Without the administrator rights, and on Linux and macOS, the window asks you to update instead. This can not be switched off.
+
 ## Speed test
 
 Only when you press Start. PcPiper measures at each place you chose: the delay with 12 small requests, the time for the name and the connection, 40 pings to see how many get lost, then 7 seconds of download over 6 connections and 6 seconds of upload over 4, with the delay measured again while the line is full. The first second and a half does not count, because connections start slowly. No part takes more than 1.2 GB. What is sent are bytes without a meaning. "Your speed" is the average of all places that answered.
@@ -163,18 +165,18 @@ These can go to `https://pcpiper.qudslab.com`:
 | What | When | With what |
 | --- | --- | --- |
 | A report of your own, `/api/error` | You press the button in the bar and then "Yes, send it" | What you chose and wrote, the version, the system, the kind of processor and how many threads, how much memory, the graphics cards by model, the theme, and the end of `problems.log`, at most 48 KB. "See what is sent" shows all of it |
-| Mistakes of PcPiper, `/api/error` | Only while "Send mistakes to the developers" is on, and only when there is a new one, at most three times a day | The same without your words |
-| That it runs, `/api/alive` | Only while the same switch is on, once a day | Version, system, kind of processor, and how many mistakes there were since yesterday |
-| You as a guest, along with it | Only after you chose a name and pressed Continue, and while the same switch is on | See below |
+| Mistakes of PcPiper, `/api/error` | Only while "Error reports" is ticked, and only when there is a new one, at most three times a day | The same without your words |
+| That it runs, `/api/alive` | Only while "Daily hello" is ticked, once a day | Version, system, kind of processor, and how many mistakes there were since yesterday |
+| You as a guest, along with it | Only after you chose a name and pressed Continue, and while "Daily hello" is ticked | See below |
 | Remote monitoring, `/api/v1/remote` | Planned, and off. Only after you signed in and turned it on | See [Remote monitoring](#remote-monitoring-planned) |
 
 Every word is signed, so nobody else can write in your name and the server can turn away programs that only pretend to be PcPiper. Reports, mistakes and the daily word without a name are signed with a key that is made for that one word and thrown away. Only a guest who agreed has a key that stays, encrypted on this computer.
 
-Reports and mistakes have no name or number that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. The installer for Windows asks with the switch on, and it can be taken off there. The packages for Linux and macOS, an installation without a window (`--silent`) and one that was updated from inside leave it off until somebody turns it on. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
+Reports and mistakes have no name or number that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. The installer for Windows shows both ticks, set, and they can be taken off there. Later they are in the settings under "Help make PcPiper better". The packages for Linux and macOS, an installation without a window (`--silent`) and one that was updated from inside leave them off until somebody sets them. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
 
 ## Your name as a guest
 
-PcPiper asks once what it should call you: the name of the computer, a random one, or your own. After "Continue" the word that goes once a day has these too, and "See what is sent" shows them:
+PcPiper asks once what it should call you: the name of the computer, a random one, or your own. After "Continue" the word that goes once a day has these too, and "See what is sent" shows them. The numbers with the record, the computer, and how it is set each have a tick of their own, there and in the settings:
 
 - **The name.**
 - **Numbers for this computer:** of the system's machine ID, the mainboard and its firmware, the network cards (MAC), the built-in disks and the graphics cards, a random one made for this guest, and when that was. The IDs themselves are not sent, only a SHA-256 of each, made 5000 times over. The same computer gives the same numbers after a new installation.

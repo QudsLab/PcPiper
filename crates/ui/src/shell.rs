@@ -150,20 +150,20 @@ impl Cx {
 /// Theme, words on it, size of a point, name, glass, and for which size of the window.
 type Ground = (u32, u32, i32, String, String, (i32, i32));
 #[derive(PartialEq, Clone, Copy)]
-enum Over { No, Look, More, Find, Update, Report }
+enum Over { No, Look, More, Find, Update, Report, Account }
 pub struct Shell { /** What was chosen so far, while it is asked what PcPiper is for. */ asks: Option<Vec<usize>>,
     pub cx: Cx, ui: Ui, page: usize, over: Over, side: usize, at: f32, order: Vec<usize>, pinned: Vec<usize>, mini: Vec<String>, mini_graph: Value, find_at: usize, held_row: Option<usize>,
     events: Vec<Event>, seen: Option<i64>, wall: WallState, started: bool, /** A picture is chosen just now. */ picking: bool, /** What the ground was made of. */ ground: Ground, /** The next one, which is being made. */ making: Option<(Ground, std::sync::mpsc::Receiver<crate::texture::Made>)>, /** The look that is on the screen: another one waits until its ground is ready. */ shown: Look, /** When all of it has to be drawn again, not only the logo. */ whole_at: f64, /** Which grounds are offered: patterns, pictures or colours. */ offers: Option<usize>, /** Which graph gets colours, and which of the two. */ part: usize, own_side: usize, /** What was typed as a colour. */ hexes: HashMap<&'static str, String>, /** Asked once more until then: to reset the look, to delete a picture. */ sure: (i64, f64), /** The window has had another size since then: a picture of one's own is fitted when it rests. */ resized: Option<((i32, i32), f64)>, full: bool,
-    apps: apps::Apps, log: log::Log, system: system::System, map: map::Map, firewall: wall::Wall, vpn: vpn::Vpn, disk: disk::Disk, tools: tools::Tools, speed: crate::speed::Speed, /** Since when the numbers come without the rights. */ lacks: Option<Instant>, sheet: Option<detail::Detail>, why: Option<why::Because>, packets: packs::Packets, ai: pages::Ai, account: pages::Account, general: pages::General, update: pages::Update, report: crate::report::Report, tips: crate::tips::Tips, /** The page behind the question for administrator rights: page, size, theme, picture. */ behind: Option<((usize, i32, i32, u32), Image)>, /** Goes on without them until the window is closed. */ without: bool, /** Asked for an app that is not open any more. */ late: HashSet<String>, /** What stands at the right end of the top. */ taken: f32, /** How high the looks were, at the width they had. */ looks_tall: f32,
+    apps: apps::Apps, log: log::Log, system: system::System, map: map::Map, firewall: wall::Wall, vpn: vpn::Vpn, disk: disk::Disk, tools: tools::Tools, speed: crate::speed::Speed, /** Since when the numbers come without the rights. */ lacks: Option<Instant>, sheet: Option<detail::Detail>, why: Option<why::Because>, packets: packs::Packets, ai: pages::Ai, account: pages::Account, general: pages::General, update: pages::Update, report: crate::report::Report, tips: crate::tips::Tips, /** The daily word has a switch of its own already. */ hello_said: bool, /** The page behind the question for administrator rights: page, size, theme, picture. */ behind: Option<((usize, i32, i32, u32), Image)>, /** Goes on without them until the window is closed. */ without: bool, /** Asked for an app that is not open any more. */ late: HashSet<String>, /** What stands at the right end of the top. */ taken: f32, /** How high the looks were, at the width they had. */ looks_tall: f32,
 }
 impl Shell {
     pub fn new(w: &BigWindow, zone: i64) -> Shell {
         set_zone(zone);
         let cx = Cx { shot: None, past: Past::default(), look: Look::read(&Value::Null), here: Default::default(), now: 0.0, jobs: vec![], wins: vec![], open: None, why: None, go: None, fields: None, menu: None, blocked: HashSet::new(), home: None, zone: None, zone_of: zone, paused: false, saving: "auto".into(), known: vec![], met: vec![], flight: HashSet::new(), answered: HashSet::new(), asked: HashMap::new(), icons: HashMap::new(), toasts: vec![] };
         Shell { cx, ui: Ui::new(w), page: 0, over: Over::No, asks: None, side: 0, at: 0.5, order: order(), pinned: (0..9).filter(|p| there(*p)).collect(), mini: ["speed", "line", "cpu", "ram", "gpu", "vram", "heat", "disks"].map(String::from).into(), mini_graph: json!({ "kind": "bars", "pair": "", "span": 60, "tall": 30 }), find_at: 0, held_row: None,
-            events: vec![], seen: None, wall: WallState::default(), started: false, ground: Default::default(), making: None, shown: Look::read(&Value::Null), whole_at: 0.0, offers: None, part: 0, own_side: 0, hexes: HashMap::new(), sure: (0, 0.0), resized: None, picking: false, full: false, apps: Default::default(), log: Default::default(), system: Default::default(), map: Default::default(), firewall: Default::default(), vpn: Default::default(), disk: crate::disk::Disk::new(), tools: Default::default(), speed: Default::default(), lacks: None, sheet: None, why: None, packets: Default::default(), ai: Default::default(), account: Default::default(), general: Default::default(), update: Default::default(), report: Default::default(), tips: Default::default(), behind: None, without: false, late: HashSet::new(), taken: 288.0, looks_tall: 0.0 }
+            events: vec![], seen: None, wall: WallState::default(), started: false, ground: Default::default(), making: None, shown: Look::read(&Value::Null), whole_at: 0.0, offers: None, part: 0, own_side: 0, hexes: HashMap::new(), sure: (0, 0.0), resized: None, picking: false, full: false, apps: Default::default(), log: Default::default(), system: Default::default(), map: Default::default(), firewall: Default::default(), vpn: Default::default(), disk: crate::disk::Disk::new(), tools: Default::default(), speed: Default::default(), lacks: None, sheet: None, why: None, packets: Default::default(), ai: Default::default(), account: Default::default(), general: Default::default(), update: Default::default(), report: Default::default(), tips: Default::default(), hello_said: false, behind: None, without: false, late: HashSet::new(), taken: 288.0, looks_tall: 0.0 }
     }
-    pub fn start(&mut self) { for k in ["look", "nav5", "bar", "mini", "minigraph", "seen", "kinds", "background", "startup", "mapView", "mapPaint", "home", "zone", "speedAt", "reports", "saving", "keepDays", "sampleSecs", "sampleDays", "wanted", "asks"] { self.cx.ask("shell", k, Request::Setting { key: k.into() }); } self.cx.job("shell", "here", Job::Here); self.cx.job("shell", "known", Job::Disk(json!("Programs"))); }
+    pub fn start(&mut self) { for k in ["look", "nav5", "bar", "mini", "minigraph", "seen", "kinds", "background", "startup", "mapView", "mapPaint", "home", "zone", "speedAt", "reports", "hello", "saving", "keepDays", "sampleSecs", "sampleDays", "wanted", "asks"] { self.cx.ask("shell", k, Request::Setting { key: k.into() }); } self.cx.job("shell", "here", Job::Here); self.cx.job("shell", "known", Job::Disk(json!("Programs"))); }
     pub fn page(&self) -> usize { self.page }
     /// Something was still on its way when it was drawn last. For tests.
     pub fn loads(&self) -> bool { self.ui.loading.1 == self.cx.now }
@@ -175,7 +175,7 @@ impl Shell {
     /// The window is closed while the small one stays: what a drive holds takes much memory, so it goes. It comes back from its file.
     pub fn closed(&mut self) { if self.page == DISK { self.disk.leave(&mut self.cx); } }
     /// For pictures: what lies over a page, or its other half.
-    pub fn show(&mut self, what: &str) { match what { "traffic" => self.turn(TRAFFIC), "looks" => self.over = Over::Look, "report" => self.over = Over::Report, "lines" => { self.map.setting("mapView", "lines"); self.turn(MAP); } "hidden" => { self.map.setting("mapView", "map"); self.turn(MAP); self.cx.set_home(Some(String::new())); } "app" => { self.turn(2); let a = self.cx.shot.as_ref().and_then(|s| s.procs.iter().max_by(|a, b| a.rx.total_cmp(&b.rx)).map(|p| p.app.clone())); self.cx.open = a; } _ => {} } }
+    pub fn show(&mut self, what: &str) { match what { "traffic" => self.turn(TRAFFIC), "settings" => self.turn(SETTINGS), "kept" => { self.turn(PACKETS); self.packets.show(None); } "late" => self.packets.show(Some(600.0)), "signup" => { self.account.begin(&mut self.cx); self.over = Over::Account; } "update" => self.over = Over::Update, "looks" => self.over = Over::Look, "report" => self.over = Over::Report, "lines" => { self.map.setting("mapView", "lines"); self.turn(MAP); } "hidden" => { self.map.setting("mapView", "map"); self.turn(MAP); self.cx.set_home(Some(String::new())); } "app" => { self.turn(2); let a = self.cx.shot.as_ref().and_then(|s| s.procs.iter().max_by(|a, b| a.rx.total_cmp(&b.rx)).map(|p| p.app.clone())); self.cx.open = a; } _ => {} } }
     pub fn turn(&mut self, page: usize) { if !there(page) { return; } if page != self.page { if self.page == DISK { self.disk.leave(&mut self.cx); } self.page = page; } self.sheet = None; self.why = None; self.over = Over::No; self.cx.menu = None; }
     /// From the graph to the line in the log that tells more.
     pub fn show_event(&mut self, event: i64) { self.turn(LOG); self.log.show(event); self.cx.stale("log", "events"); }
@@ -256,7 +256,8 @@ impl Shell {
             "background" => self.general.stays[0] = v != json!(false), "startup" => self.general.stays[1] = v != json!(false),
             "home" => self.cx.home = v.as_str().map(String::from),
             "zone" => { self.cx.zone = v.as_i64(); if let Some(z) = self.cx.zone { set_zone(z); } }
-            "reports" => self.report.auto = v == true, "keepDays" => self.general.keeps = v.as_i64().unwrap_or(0), "sampleSecs" => self.general.secs = v.as_i64().unwrap_or(0), "sampleDays" => { self.general.days = v.as_i64().unwrap_or(2); FINE_DAYS.store(self.general.days.max(1), std::sync::atomic::Ordering::Relaxed); } "saving" => self.cx.saving = v.as_str().unwrap_or("auto").into(),
+            // Before the two were apart, one answer counted for both.
+            "reports" => { self.report.auto = v == true; if !self.hello_said { self.tips.hello = v == true; } } "hello" => if let Some(on) = v.as_bool() { self.hello_said = true; self.tips.hello = on; }, "keepDays" => self.general.keeps = v.as_i64().unwrap_or(0), "sampleSecs" => self.general.secs = v.as_i64().unwrap_or(0), "sampleDays" => { self.general.days = v.as_i64().unwrap_or(2); FINE_DAYS.store(self.general.days.max(1), std::sync::atomic::Ordering::Relaxed); } "saving" => self.cx.saving = v.as_str().unwrap_or("auto").into(),
             "speedAt" => self.speed.setting(&v),
             "seen" => self.seen = Some(v.as_i64().unwrap_or(-1)),
             "mapView" | "mapPaint" => self.map.setting(key, v.as_str().unwrap_or("")),
@@ -368,7 +369,7 @@ impl Shell {
         }
         if finds { self.ui.veil(); }
         if self.over != Over::No { self.ui.still_fields(0); if self.ui.cover(id("out", 0), whole).click || self.ui.esc { self.over = Over::No; } }
-        match self.over { Over::Look => self.look_panel(), Over::More => self.more_panel(nav), Over::Find => self.finder(), Over::Update => self.update_panel(), Over::Report => self.report_panel(nav), Over::No => {} }
+        match self.over { Over::Look => self.look_panel(), Over::More => self.more_panel(nav), Over::Find => self.finder(), Over::Update => self.update_panel(), Over::Report => self.report_panel(nav), Over::Account => self.account_panel(), Over::No => {} }
         if self.cx.menu.is_some() { if let Some(a) = menu::draw(&mut self.ui, &mut self.cx) { self.does(a); } }
         let mut areas = if floats || shut || self.page != TRAFFIC || self.over != Over::No { vec![whole] } else { vec![r(0.0, 0.0, ww, if self.side == 0 { 74.0 } else { 48.0 }), nav] };
         if self.asks.is_some() && !floats && !shut && !page_asks && !self.lacks.is_some() { let c = self.question(nav); areas.push(c); }
@@ -406,13 +407,20 @@ impl Shell {
             } }
         }
         // Nobody can switch this one off: old versions have old mistakes.
-        self.update.every(ui, cx);
+        self.update.every(ui, cx); let bare = whole.w < 1200.0;
         if let Some(new) = self.update.there() {
-            let phase = self.update.phase().to_string(); let say = if phase.is_empty() { "Update".to_string() } else { percent(self.update.v["part"].as_f64().unwrap_or(0.0) * 100.0) }; let w = wide(&say, 13.0, B).ceil() + 42.0; x -= w + 6.0; let at = r(x, 7.0, w, 30.0);
-            let beat = (cx.now * 2.2).sin() as f32 * 0.5 + 0.5; ui.again(0.05); let hit = ui.spot(id("update", 1), at, &format!("Update to PcPiper {new}"), 15.0, t.rx, t.rx); ui.rect(at.inset(-1.5 - 2.0 * beat, -1.5 - 2.0 * beat), 0, thin(t.rx, 0.7 * (1.0 - beat)), 18.0); ui.sign("update", at.x + 12.0, 14.0, 16.0, t.on_rx()); ui.text(r(at.x + 33.0, at.y, w, at.h), &say, 13.0, t.on_rx(), B, AL);
+            let phase = self.update.phase().to_string(); let say = if phase.is_empty() { "New version".to_string() } else { percent(self.update.v["part"].as_f64().unwrap_or(0.0) * 100.0) }; let w = if bare { 36.0 } else { wide(&say, 13.0, B).ceil() + 42.0 }; x -= w + 6.0; let at = r(x, 7.0, w, 30.0);
+            let beat = (cx.now * 2.2).sin() as f32 * 0.5 + 0.5; ui.again(0.05); let hit = ui.spot(id("update", 1), at, &format!("Update to PcPiper {new}"), 15.0, t.rx, t.rx); ui.rect(at.inset(-1.5 - 2.0 * beat, -1.5 - 2.0 * beat), 0, thin(t.rx, 0.7 * (1.0 - beat)), 18.0); ui.sign("update", at.x + if bare { 10.0 } else { 12.0 }, 14.0, 16.0, t.on_rx()); if !bare { ui.text(r(at.x + 33.0, at.y, w, at.h), &say, 13.0, t.on_rx(), B, AL); }
             if hit.over && self.over == Over::No { ui.tip(&[(format!("PcPiper {new} is here. Your history stays."), 0, false)]); }
             if hit.click { if phase.is_empty() { self.update.go(cx); } self.over = Over::Update; }
         }
+        if self.update.bad(cx) && self.over == Over::No { self.over = Over::Update; }
+        // Until somebody has an account. Signing in is the same way, so it goes away with both.
+        if self.account.wanted(cx) {
+            let say = "Sign up"; let w = if bare { 36.0 } else { Ui::press_width(say, "account") }; let at = r(x - w - 6.0, 7.0, w, 30.0); x -= w + 6.0; let on = self.over == Over::Account;
+            let hit = ui.spot_on(id("sign up", 0), at, say, 15.0, if on { t.chosen } else { t.lit() }, t.chosen, on); ui.rect(at, 0, t.hair2, 15.0); ui.sign("account", at.x + if bare { 10.0 } else { 13.0 }, 14.0, 16.0, t.ink); if !bare { ui.text(r(at.x + 35.0, at.y, w, at.h), say, 13.0, t.ink, B, AL); }
+            if hit.over && self.over == Over::No { ui.tip(&[("Sign up for a free account. Everything about this computer works without one.".into(), 0, false)]); } if hit.click { if !on { self.account.begin(cx); } self.over = if on { Over::No } else { Over::Account }; }
+        } else if self.over == Over::Account && self.account.linked() { self.over = Over::No; cx.say("You are signed in."); }
         self.taken = whole.w - x + 8.0;
         // As long as the rights are missing it is offered on every page. Windows asks once, and they stay.
         if cfg!(windows) && away(self.lacks) && cx.shot.is_some() && !cx.counted() {
@@ -424,7 +432,7 @@ impl Shell {
     }
     /// Floats over the page, on any side of the window.
     fn nav(&mut self) -> R {
-        let bar = self.bar(); let t = self.ui.t; let (ww, wh) = self.ui.size; let grip = id("grip", 0);
+        let mut bar = self.bar(); let t = self.ui.t; let (ww, wh) = self.ui.size; let grip = id("grip", 0);
         if self.ui.holds(grip) {
             let (mx, my) = self.ui.mouse; let (fx, fy) = self.ui.from;
             if (mx - fx).hypot(my - fy) > 6.0 {
@@ -437,6 +445,8 @@ impl Shell {
         let word = |p: usize| wide(ALL[p].1, 14.0, if p == self.page { B } else { W });
         let full: f32 = bar.iter().map(|p| 41.5 + word(*p)).sum::<f32>() + 119.0; let limits = if self.side == 0 { (138.0, ww - self.taken) } else { (12.0, ww - 12.0) }; let tight = full > limits.1 - limits.0;
         let width = |p: usize| if up || tight && p != self.page { 37.0 } else { (41.5 + word(p)).ceil() };
+        // In a very narrow window the last ones wait under More, so the buttons beside the bar stay free.
+        if !up && tight { while bar.len() > 3 && bar.iter().map(|p| width(*p) + 2.0).sum::<f32>() + 109.0 > limits.1 - limits.0 { let i = bar.iter().rposition(|p| *p != self.page).unwrap_or(0); bar.remove(i); } }
         let long: f32 = if up { bar.len() as f32 * 39.0 + 111.0 } else { bar.iter().map(|p| width(*p) + 2.0).sum::<f32>() + 109.0 };
         let at = match self.side {
             0 => { let free = limits.1 - limits.0 - long; r(if free < 0.0 { limits.0 } else { (self.at * ww - long / 2.0).clamp(limits.0, limits.0 + free) }, 12.0, long, 47.0) }
@@ -510,10 +520,12 @@ impl Shell {
         let n = if at.w > 1560.0 { 3 } else if at.w > 880.0 { 2 } else { 1 }; let gap = 12.0; let w = ((at.w - gap * (n as f32 - 1.0)) / n as f32).floor(); let all = id("settings", 0); let tall = id("settings high", 0);
         let inside = self.ui.tall(tall, at.h); let p = self.ui.open_list(all, r(at.x, at.y, at.w + 11.0, at.h), inside); let mut low = [p.y; 3];
         for (card, col) in [("general", [0, 0, 0]), ("look", [0, 1, 2]), ("storage", [0, 0, 0]), ("place", [0, 0, 0]), ("account", [0, 0, 0]), ("update", [0, 1, 1]), ("ai", [0, 0, 1]), ("asks", [0, 0, 1])] {
+            // It lies in the sheet at the top just now.
+            if card == "account" && self.over == Over::Account { continue; }
             let c = col[n - 1]; let (x, y) = (p.x + c as f32 * (w + gap), low[c]);
             let h = if card == "look" { let h = self.looks_high() + 8.0; self.ui.panel(r(x, y, w, h)); self.looks(r(x + 4.0, y + 4.0, w - 8.0, h - 8.0), false); h } else {
                 let (ui, cx) = (&mut self.ui, &mut self.cx); let (general, account, ai, update, over) = (&mut self.general, &mut self.account, &mut self.ai, &mut self.update, &mut self.over); let (report, tips) = (&mut self.report, &mut self.tips);
-                pages::card(ui, card, x, y, w, |ui, p| match card { "general" => general.draw(ui, cx, p, report), "place" => general.place(ui, cx, p), "account" => account.draw(ui, cx, p, tips), "storage" => general.storage(ui, cx, p), "ai" => ai.draw(ui, cx, p), "update" => if update.card(ui, cx, p) { *over = Over::Update; if update.phase().is_empty() { update.go(cx); } }, _ => general.asks(ui, p) })
+                pages::card(ui, card, x, y, w, |ui, p| match card { "general" => general.draw(ui, cx, p, report, tips), "place" => general.place(ui, cx, p), "account" => account.draw(ui, cx, p, Some(tips)), "storage" => general.storage(ui, cx, p), "ai" => ai.draw(ui, cx, p), "update" => if update.card(ui, cx, p) { *over = Over::Update; if update.phase().is_empty() { update.go(cx); } }, _ => general.asks(ui, p) })
             };
             low[c] += h + gap;
         }
@@ -522,6 +534,10 @@ impl Shell {
     /// Below the button for a new version.
     fn update_panel(&mut self) {
         let ui = &mut self.ui; let key = id("update high", 0); let h = ui.tall(key, 260.0); let at = r(ui.size.0 - 414.0, 50.0, 400.0, h); ui.layer(at); ui.sheet(at); ui.cover(id("update", 0), at); let h = self.update.sheet(ui, &mut self.cx, at); ui.set_tall(key, h.ceil()); ui.close();
+    }
+    /// Below the button to sign up: the same card as in the settings.
+    fn account_panel(&mut self) {
+        let ui = &mut self.ui; let key = id("account high", 0); let h = ui.tall(key, 330.0).min(ui.size.1 - 64.0); let at = r(ui.size.0 - 474.0, 50.0, 460.0, h); ui.layer(at); ui.sheet(at); ui.cover(id("account", 0), at); let mut p = at.inset(22.0, 17.0); p.h = 1e6; self.account.draw(ui, &mut self.cx, &mut p, None); ui.set_tall(key, (p.y - at.y + 16.0).ceil()); ui.close();
     }
     fn look_panel(&mut self) {
         let h = self.looks_high(); let ui = &mut self.ui; let (ww, wh) = ui.size; let at = r(ww - 414.0, 50.0, 400.0, f32::min(h + 4.0, wh - 64.0)); ui.layer(at); ui.sheet(at); ui.cover(id("looks", 0), at); self.looks(at.inset(1.0, 1.0), true); self.ui.close();

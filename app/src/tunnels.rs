@@ -232,6 +232,9 @@ pub fn answer(d: Do) -> Res<serde_json::Value> {
     Ok(serde_json::to_value(a.state())?)
 }
 
+/// Some profile leads apps somewhere just now.
+#[allow(dead_code)]
+pub fn busy() -> bool { all().as_ref().is_some_and(|a| !a.on.is_empty()) }
 /// After a crash the setting of Windows may still lead to a relay that is gone.
 pub fn tidy() {
     if !proxy::read().is_some_and(|n| n.ours()) { return; }

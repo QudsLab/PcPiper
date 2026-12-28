@@ -50,7 +50,7 @@ impl Report {
                 let q = ui.open_list(id("report text", 0), c, l.len() as f32 * 15.0); for (i, s) in l.iter().enumerate() { let b = r(q.x, q.y + i as f32 * 15.0, q.w - 10.0, 15.0); if ui.seen(b) { ui.text(b, s, 11.0, t.body, N, AL); } } ui.shut_list();
             } }
         }
-        let c = p.cut_top(40.0); ui.line(c.x, c.y + 2.0, c.w); ui.word(r(c.x, c.y + 8.0, c.w - 50.0, 28.0), "By itself: mistakes, and once a day that it runs", 13.0, t.ink); if ui.toggle(id("report auto", 0), c.right(), c.y + 22.0, self.auto, true, "Send mistakes by itself") { let on = !self.auto; self.set_auto(cx, on); }
+        let c = p.cut_top(40.0); ui.line(c.x, c.y + 2.0, c.w); ui.word(r(c.x, c.y + 8.0, c.w - 50.0, 28.0), "Send mistakes by itself from now on", 13.0, t.ink); if ui.toggle(id("report auto", 0), c.right(), c.y + 22.0, self.auto, true, "Send mistakes by itself") { let on = !self.auto; self.set_auto(cx, on); }
         p.cut_top(8.0); let mut c = p.cut_top(34.0); let going = self.stage == Stage::Going;
         if ui.press_r(id("report yes", 0), &mut c, if going { "Sending…" } else { "Yes, send it" }, if going { "" } else { "check" }, if going { How::Off } else { How::Good }) { let v = self.said(ui); ui.put(key, ""); self.stage = Stage::Going; self.shows = false; cx.job("report", "send", Job::Tool(json!({ "report": { "send": v } }))); }
         if !going && ui.press_r(id("report no", 0), &mut c, "Not now", "", How::Plain) { end = true; }

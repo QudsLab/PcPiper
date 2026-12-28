@@ -17,6 +17,11 @@ pub fn go(dir: PathBuf, big: slint::Weak<BigWindow>, small: slint::Weak<SmallWin
     let first = now().and_then(|s| s.volumes.first().map(|v| v.name.clone())); if let Some(d) = first.as_ref().filter(|_| std::env::var_os("PCPIPER_DEMO").is_none()) { let _ = space::answer(space::Disk::Start(d.clone())); }
     // `PCPIPER_DEMO_SIZE=2560x1600`: larger than the screen may be.
     #[cfg(debug_assertions)] if let Some((w, h)) = std::env::var("PCPIPER_DEMO_SIZE").ok().and_then(|s| { let (w, h) = s.split_once('x')?; Some((w.parse().ok()?, h.parse().ok()?)) }) { std::thread::sleep(Duration::from_secs(2)); let _ = big.upgrade_in_event_loop(move |b| b.window().set_size(slint::PhysicalSize::new(w, h))); }
+    // `PCPIPER_DEMO_SHOW=kept:3000,late:900`: only these states, and so long before the picture.
+    #[cfg(debug_assertions)] if let Ok(l) = std::env::var("PCPIPER_DEMO_SHOW") {
+        std::thread::sleep(Duration::from_secs(2)); for s in l.split(',') { let (name, ms) = s.split_once(':').unwrap_or((s, "1500")); big::go(big::To::Show(name.into())); std::thread::sleep(Duration::from_millis(ms.parse().unwrap_or(1500))); picture(&big, dir.join(format!("{name}.png"))); }
+        let _ = slint::invoke_from_event_loop(|| { let _ = slint::quit_event_loop(); }); return;
+    }
     std::thread::sleep(Duration::from_secs(8)); let mut seen = Seen::default();
     for (i, p) in pcpiper_ui::shell::ALL.iter().enumerate().filter(|p| pcpiper_ui::shell::there(p.0)) { if std::env::var_os("PCPIPER_WATCH").is_some() { eprintln!("WATCH opens {}", p.0); } big::go(big::To::Page(i)); std::thread::sleep(Duration::from_millis(if i == pcpiper_ui::shell::DISK { 8000 } else { 2000 })); picture(&big, dir.join(format!("{}.png", p.0))); if let Some(s) = now() { seen.add(&s); } }
     #[cfg(debug_assertions)] if std::env::var_os("PCPIPER_WATCH").is_some() {

@@ -47,9 +47,9 @@ pub fn open(w: &BigWindow) {
 /// Pictures with example numbers do not tell where they were made.
 fn zone() -> i64 { if example() { 0 } else { desk::zone() } }
 /// Another window or a link leads to a place in this one.
-pub enum To { Account, App(String), Page(usize), Here, /** For tests. */ #[cfg(debug_assertions)] Do(fn(&mut Shell)) }
+pub enum To { Account, App(String), Page(usize), Here, /** For tests. */ #[cfg(debug_assertions)] Do(fn(&mut Shell)), #[cfg(debug_assertions)] Show(String) }
 pub static WINDOW: std::sync::OnceLock<slint::Weak<BigWindow>> = std::sync::OnceLock::new();
-pub fn go(to: To) { if let Some(w) = WINDOW.get() { let _ = w.upgrade_in_event_loop(move |w| { open(&w); shell(|s| match to { To::Account => s.turn(pcpiper_ui::shell::SETTINGS), To::App(a) => s.cx.open = Some(a), To::Page(p) => s.turn(p), To::Here => {}, #[cfg(debug_assertions)] To::Do(f) => f(s) }); wake(&w.as_weak()); }); } }
+pub fn go(to: To) { if let Some(w) = WINDOW.get() { let _ = w.upgrade_in_event_loop(move |w| { open(&w); shell(|s| match to { To::Account => s.turn(pcpiper_ui::shell::SETTINGS), To::App(a) => s.cx.open = Some(a), To::Page(p) => s.turn(p), To::Here => {}, #[cfg(debug_assertions)] To::Do(f) => f(s), #[cfg(debug_assertions)] To::Show(n) => s.show(&n) }); wake(&w.as_weak()); }); } }
 /// Colours and kinds of graphs, for the whole window.
 fn dress(w: &BigWindow, l: &Look) {
     // All of the Traffic page is about the network.

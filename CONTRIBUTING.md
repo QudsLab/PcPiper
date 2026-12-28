@@ -31,6 +31,8 @@ cargo test --workspace
 
 The test that blocks a program skips itself without administrator rights.
 
+When a version has a problem that can not wait, the notes of the release that fixes it get the line `Every version before 0.0.4 updates itself to this one.` with its own number. Installed older versions on Windows then replace themselves within an hour or so. Use it only for that.
+
 A debug build keeps its own data in `target\debug\data`.
 
 New parts by others need a license that fits the GPL-3.0, and a line in [THIRD-PARTY.md](THIRD-PARTY.md). By sending a change you agree that it is published under the GPL-3.0.

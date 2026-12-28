@@ -151,6 +151,11 @@ impl Ui {
     pub fn pick_l(&mut self, key: &str, bar: &mut R, options: &[&str], chosen: usize) -> Option<usize> { let c = bar.cut_left(Ui::pick_width(options)); bar.cut_left(10.0); self.pick(key, c.x, c.mid() - 17.0, options, chosen) }
     /// A place to look for something, in small letters.
     pub fn find_r(&mut self, key: Id, bar: &mut R, hint: &str, w: f32) -> String { let c = bar.cut_right(w.min(bar.w)); bar.cut_right(10.0); if c.w < 60.0 { return String::new(); } self.field(key, r(c.x, c.mid() - 17.0, c.w, 34.0), hint, false).trim().to_lowercase() }
+    /// A small tick with a word beside it. How wide it is, and whether it was pressed.
+    pub fn tick(&mut self, key: Id, x: f32, y: f32, on: bool, can: bool, say: &str) -> (f32, Touch) {
+        let t = self.t; let w = wide(say, 12.5, W).ceil() + 24.0; let at = r(x, y, w, 24.0); let hit = if can { self.spot_on(key, r(x - 4.0, y, w + 8.0, 24.0), say, 6.0, 0, t.raise, on) } else { Touch::default() };
+        let b = r(x, y + 5.0, 14.0, 14.0); let lit = on && can; self.rect(b, if lit { t.rx } else { 0 }, if lit { t.rx } else { t.hair2 }, 4.0); if lit { self.sign("check", b.x + 2.0, b.y + 2.0, 10.0, t.on_rx()); } self.word(r(at.x + 21.0, at.y, w, at.h), say, 12.5, if can { t.body } else { t.faint }); (w, hit)
+    }
     pub fn toggle(&mut self, key: Id, right: f32, mid: f32, on: bool, can: bool, say: &str) -> bool {
         let t = self.t; let at = r(right - 38.0, mid - 11.0, 38.0, 22.0); let fill = if !can { t.raise } else if on { t.rx } else { t.hair2 };
         let click = if can { self.spot_on(key, at, say, 11.0, fill, fill, on).click } else { self.rect(at, fill, t.hair2, 11.0); false };

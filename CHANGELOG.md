@@ -2,8 +2,11 @@
 
 ## 0.0.2, not released yet
 
-- A button in the bar tells the developers what went wrong. It shows all that is sent, and names, folders and addresses are taken out before. If you allow it, PcPiper also sends its own mistakes by itself, and once a day that it runs. The installer asks, and the settings have a switch.
-- You are a guest with a name: your computer's, a random one or your own. Once a day it goes to the server with numbers that stand for this computer, its hardware and the mode you use. Only after you agreed, and all of it can be read before.
+- A button in the bar tells the developers what went wrong. It shows all that is sent, and names, folders and addresses are taken out before. If you allow it, PcPiper also sends its own mistakes by itself, and once a day that it runs. Each has its own tick, in the installer and in the settings.
+- You are a guest with a name: your computer's, a random one or your own. Once a day it goes to the server with numbers that stand for this computer, its hardware and the mode you use. Only after you agreed, each part has its own tick, and all of it can be read before.
+- A version with a known problem replaces itself on Windows, without a question and without touching the history or the settings. Every other new version waits for the button "New version" at the top.
+- "Sign up" stands at the top until you have an account.
+- Fixed: when another time or choice of kept packets was opened, the page looked stuck. It says now that it is reading.
 - Suggestions: a small card says when PcPiper could be set better for your computer, also from what helped on others. Nothing changes until you press its button.
 - Packets and samples can stay for up to a year. You choose the room for packets, whether only their beginnings are kept, and how often a sample is saved.
 - AI tools can look through kept packets, and with a switch of its own block an app, keep packets and change a few settings.

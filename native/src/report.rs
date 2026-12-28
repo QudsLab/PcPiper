@@ -2,7 +2,7 @@
 //!
 //! Every line is cleaned before it is written: names, addresses, folders, servers and keys never reach the file, so they
 //! can not be sent either. By itself PcPiper sends only its own mistakes, and only when the setting `reports` is true.
-//! Once a day it also says its version and the system, and what `guest` adds to that when the person agreed. A report of the person goes whenever the person sends one.
+//! With `hello` it says its version and the system once a day, and what `guest` adds to that when the person agreed. A report of the person goes whenever the person sends one.
 use crate::*;
 use std::{io::Write, net::IpAddr, path::PathBuf, sync::OnceLock, time::Instant};
 use whoisthere_core::now;
@@ -157,6 +157,8 @@ fn send(path: &str, v: &Value) -> Result<Value, String> {
 }
 fn unsent() -> PathBuf { backend::data_dir().join("unsent.json") }
 fn wanted() -> bool { setting("reports") == true }
+/// That it runs, once a day. Whoever was asked before the two were apart has given one answer for both.
+pub fn hello() -> bool { match setting("hello") { Value::Bool(b) => b, _ => wanted() } }
 /// What goes once a day. A person who gave no name yet stays unknown: then it is only the version and the system.
 pub fn alive(errors: usize) -> Value { let mut v = json!({ "v": 1, "version": VERSION, "system": system(), "chip": std::env::consts::ARCH, "errors": errors }); if let Some(g) = guest::told() { v["v"] = json!(2); for (k, x) in g.as_object().into_iter().flatten() { v[k] = x.clone(); } } v }
 /// The next round tells it again, because something about the person changed.
@@ -165,11 +167,11 @@ pub fn again() { let mut s = setting("reported"); if s.is_object() { s["alive"] 
 pub fn round() {
     // The person sent this one already; only the server did not take it.
     if let Ok(b) = std::fs::read(unsent()) { let v: Value = serde_json::from_slice(&b).unwrap_or_default(); let old = std::fs::metadata(unsent()).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t.as_secs() > 14 * 86400); if old || !v.is_object() || send("error", &v).is_ok() { let _ = std::fs::remove_file(unsent()); } }
-    if !wanted() { return; }
+    let (errors, hello) = (wanted(), hello()); if !errors && !hello { return; }
     let (t, day) = (now(), now() / 86400); let mut s = setting("reported"); if !s.is_object() { s = json!({}); }
     let last = s["at"].as_i64().unwrap_or(t - 86400); let n = if s["day"].as_i64() == Some(day) { s["n"].as_i64().unwrap_or(0) } else { 0 }; let new = lines().iter().filter(|l| bad(l) && l.at > last).count();
-    if new > 0 && n < A_DAY && send("error", &body("auto", "", "")).is_ok() { s["at"] = json!(t); s["day"] = json!(day); s["n"] = json!(n + 1); keep("reported", &s); }
-    if s["alive"].as_i64() != Some(day) {
+    if errors && new > 0 && n < A_DAY && send("error", &body("auto", "", "")).is_ok() { s["at"] = json!(t); s["day"] = json!(day); s["n"] = json!(n + 1); keep("reported", &s); }
+    if hello && s["alive"].as_i64() != Some(day) {
         let errors = lines().iter().filter(|l| bad(l) && l.at > t - 86400).count(); if let Ok(a) = send("alive", &alive(errors)) { guest::heard(&a); s["alive"] = json!(day); keep("reported", &s); }
     }
 }
@@ -222,7 +224,7 @@ mod tests {
         answer(&json!({ "on": true })).unwrap(); round(); let l = take(); assert_eq!(l.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["/api/error", "/api/alive"]); println!("{:#}\n{}", l[0].1, l[1].1);
         let all = l[0].1.to_string().to_lowercase(); assert!(all.contains("index out of bounds") && all.contains("report.rs:") && all.contains("<folder>: could not be opened")); for (n, _) in own_names() { assert!(!all.contains(n.as_str()), "a name of this computer"); } round(); assert!(take().is_empty());
         // Switched off: a new mistake stays here, but the person can still send it. When the server says no it is kept, and goes later.
-        answer(&json!({ "on": false })).unwrap(); std::thread::sleep(Duration::from_millis(1100)); note("error", "Another one"); round(); assert!(take().is_empty()); code.store(503, Relaxed);
+        keep("hello", &json!(true)); answer(&json!({ "on": false })).unwrap(); again(); round(); assert_eq!(take().iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["/api/alive"], "each has its own switch"); keep("hello", &json!(false)); std::thread::sleep(Duration::from_millis(1100)); note("error", "Another one"); round(); assert!(take().is_empty()); code.store(503, Relaxed);
         let said = answer(&json!({ "send": { "topic": "slow", "note": "It is slow, write to me@example.org" } })).unwrap(); assert_eq!((said["sent"].as_bool(), said["kept"].as_bool()), (Some(false), Some(true))); assert_eq!(take()[0].1["note"], "It is slow, write to <address>");
         code.store(200, Relaxed); round(); let l = take(); assert_eq!((l.len(), l[0].1["kind"].as_str(), l[0].1["topic"].as_str()), (1, Some("person"), Some("slow"))); round(); assert!(take().is_empty()); assert_eq!(answer(&Value::Null).unwrap()["new"], 0);
         // Never more than some of them a day, however much breaks.
