@@ -48,7 +48,7 @@ https://github.com/user-attachments/assets/5d8c70d8-f28b-4205-9623-648063b78d18
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/lock.svg" width="22" height="22" alt=""></a> | **No account needed.** Your files are never sent |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/ai.svg" width="22" height="22" alt=""></a> | **AI tools can ask it,** over MCP, when you turn that on |
 
-What it writes down stays on your computer; [what can be sent, and when](docs/how-it-works.md#reports), is behind ticks of your own.
+What it writes down stays on your computer; [what can be sent, and when](docs/how-it-works.md#reports), has its switches in the settings.
 
 ## Get it
 
@@ -58,7 +58,7 @@ What it writes down stays on your computer; [what can be sent, and when](docs/ho
 | **Linux** | [`.deb` or `.rpm`](https://github.com/QudsLab/PcPiper/releases), x64 and ARM |
 | **macOS** 11 and newer | [`.dmg`](https://github.com/QudsLab/PcPiper/releases), Apple chip and Intel |
 
-**0.0.2, the version on this page, is not released yet.** Releases has 0.0.1, for Windows only. The newest build for every system lies in the last green run under [Actions](https://github.com/QudsLab/PcPiper/actions/workflows/build.yml?query=is%3Asuccess), for those signed in to GitHub, or [build it yourself](docs/install.md).
+Every file is under [Releases](https://github.com/QudsLab/PcPiper/releases), with its SHA-256. Or [build it yourself](docs/install.md).
 
 It is young and not signed yet, so Windows and macOS warn you: [what to do then](docs/install.md). The firewall and the VPN are only on Windows so far, and [these pages are where](docs/features.md#on-linux-and-macos). Next to come: [the open list](PCPIPER-GAPS.md).
 
