@@ -86,7 +86,7 @@ The speed test writes a file of up to 1 GB on the drive (or up to 256 MB or 4 GB
 
 ## Account
 
-Not needed. Without one you are a guest: the program does not talk to our server. You sign in on the website in your own browser, and the server gives the program a token, which it keeps encrypted for this person. The website can open PcPiper for that with a `pcpiper:` link. The link holds a code that works once and for a short time, never the token. PcPiper hands the code to the server, which compares the address of the internet with that of the browser. When the sign-in did not begin in PcPiper, it asks you first, because any page could open such a link. Only a token that the server knows counts. It is asked now and then whether that is still so; if not, you are a guest again.
+Not needed. Without one you are a guest, and only what stands under [Reports](#reports) can go to our server. You sign in on the website in your own browser, and the server gives the program a token, which it keeps encrypted for this person. The website can open PcPiper for that with a `pcpiper:` link. The link holds a code that works once and for a short time, never the token. PcPiper hands the code to the server, which compares the address of the internet with that of the browser. When the sign-in did not begin in PcPiper, it asks you first, because any page could open such a link. Only a token that the server knows counts. It is asked now and then whether that is still so; if not, you are a guest again.
 
 ## Screens
 
@@ -158,7 +158,7 @@ Apps that are idle and use less than 50 MB are not written to the history.
 
 PcPiper writes its own mistakes into `problems.log`, beside the history: what broke, in which file and line of the program, and what a person was told when something did not work. The file never grows over 200 KB, and one older one is kept. Before a line is written, these are taken out: the name of the person and of the computer, folders, addresses of any kind, names of servers, e-mail addresses, keys, and everything in quotes, because that is where names of apps and networks stand. So they are not in the file either.
 
-Three things can go to `https://pcpiper.qudslab.com`:
+These can go to `https://pcpiper.qudslab.com`:
 
 | What | When | With what |
 | --- | --- | --- |
@@ -166,6 +166,9 @@ Three things can go to `https://pcpiper.qudslab.com`:
 | Mistakes of PcPiper, `/api/error` | Only while "Send mistakes to the developers" is on, and only when there is a new one, at most three times a day | The same without your words |
 | That it runs, `/api/alive` | Only while the same switch is on, once a day | Version, system, kind of processor, and how many mistakes there were since yesterday |
 | You as a guest, along with it | Only after you chose a name and pressed Continue, and while the same switch is on | See below |
+| Remote monitoring, `/api/v1/remote` | Planned, and off. Only after you signed in and turned it on | See [Remote monitoring](#remote-monitoring-planned) |
+
+Every word is signed, so nobody else can write in your name and the server can turn away programs that only pretend to be PcPiper. Reports, mistakes and the daily word without a name are signed with a key that is made for that one word and thrown away. Only a guest who agreed has a key that stays, encrypted on this computer.
 
 Reports and mistakes have no name or number that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. The installer for Windows asks with the switch on, and it can be taken off there. The packages for Linux and macOS, an installation without a window (`--silent`) and one that was updated from inside leave it off until somebody turns it on. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
 
@@ -179,7 +182,30 @@ PcPiper asks once what it should call you: the name of the computer, a random on
 - **How it is set:** performance mode and who chose it, the sample rate, how long things are kept, and how much PcPiper and the whole computer used in the last hour.
 - **The record** that the server signed the last time. With it the server sees that it is the same computer, or that parts of it changed, and signs a new one.
 
-"Stop sending" in the settings, under your account, deletes name, random number and record on this computer.
+"Stop sending" in the settings, under your account, deletes name, random number, key and record on this computer. What the server has already is not deleted by that.
+
+## Remote monitoring (planned)
+
+To see on the website, in your own account, whether a server or a second computer is well. The website does not have it yet; the part in PcPiper is `native/src/remote.rs`, and it is off.
+
+- **On** only by you: sign in, then `pcpiper remote on`. For now these words are only in the Linux version. `pcpiper remote off` or signing out ends it.
+- **What goes,** about once a minute: the time, the name of the computer in your account, version and system; load of processor, graphics and disk, memory, speed of the network, the highest temperature, battery, how long it runs; name, size and free room of each volume; and the ten busiest apps with their name, processor, memory and network speed. `pcpiper remote show` prints it.
+- **What never goes this way:** servers and addresses that apps talk to, packets, files, folders, command lines, users.
+- **Nothing comes back** but the seconds until the next time, between 10 and 3600. There are no orders the server could give.
+
+The server can read these numbers. They are not encrypted from end to end.
+
+## Without a window
+
+On Linux, `pcpiper headless` counts and writes the history down without a window and without a display. It keeps AI access as it was set.
+
+```bash
+systemctl --user enable --now pcpiper   # at every start; the package brings it, but turned off
+loginctl enable-linger                  # also while you are not signed in
+pcpiper signin                          # shows a page and a code to enter there
+```
+
+Opening the window on the same computer ends the one without a window, which writes everything down first; `systemctl --user start pcpiper` brings it back.
 
 ## Suggestions
 

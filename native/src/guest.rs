@@ -19,7 +19,13 @@ fn random() -> String {
 fn numbers() -> &'static Value { static N: OnceLock<Value> = OnceLock::new(); N.get_or_init(|| json!(ids::all())) }
 
 /// What is added to the daily word. None: the person did not agree.
-pub fn told() -> Option<Value> { let s = state(); agreed(&s).then(|| all(&s)) }
+pub fn told() -> Option<Value> {
+    let mut s = state(); if !agreed(&s) { return None; }
+    // The server ties the number to the key. Without the old key, this is a new guest of the same name.
+    if sealed::renewed() { s["id"] = number()?; s["since"] = json!(now()); s["record"] = Value::Null; keep("guest", &s); }
+    Some(all(&s))
+}
+fn number() -> Option<Value> { Some(json!(fetch::random::<16>()?.iter().map(|b| format!("{b:02x}")).collect::<String>())) }
 fn all(s: &Value) -> Value {
     let mut id = numbers().clone(); id["install"] = s["id"].clone(); id["since"] = s["since"].clone();
     let f = advice::facts(); let room = f.drives as f64 / 1e9;
@@ -42,12 +48,12 @@ pub fn answer(q: &Value) -> Result<Value, String> {
     if q == "show" { let mut s = s.clone(); if s["id"].is_null() { s["id"] = json!("made when you agree"); } let mut v = report::alive(0); if !agreed(&s) { v["v"] = json!(2); for (k, x) in all(&s).as_object().into_iter().flatten() { v[k] = x.clone(); } } return Ok(json!({ "text": serde_json::to_string_pretty(&v).unwrap_or_default() })); }
     if let Some(n) = q["name"].as_str() {
         let n = neat(n); if n.is_empty() { return Err("Write a name, or take a random one.".into()); }
-        if s["id"].as_str().is_none() { s["id"] = json!(fetch::random::<16>().ok_or("The system gave no random number.")?.iter().map(|b| format!("{b:02x}")).collect::<String>()); s["since"] = json!(now()); }
+        if s["id"].as_str().is_none() { s["id"] = number().ok_or("The system gave no random number.")?; s["since"] = json!(now()); }
         s["name"] = json!(n); s["agreed"] = json!(true); keep("guest", &s); keep("reports", &json!(true)); report::again(); report::SOON.store(true, Relaxed);
     }
     if q == "later" { s["ask"] = json!(now() + 14 * 86400); keep("guest", &s); }
     // The numbers go, and the record with them. Whoever agrees again later begins anew.
-    if q == "forget" { s = json!({ "ask": now() + 366 * 86400 }); keep("guest", &s); }
+    if q == "forget" { s = json!({ "ask": now() + 366 * 86400 }); keep("guest", &s); sealed::forget(); }
     let ask = !agreed(&s) && s["ask"].as_i64().unwrap_or(0) <= now() && setting("reports") == true;
     Ok(json!({ "agreed": agreed(&s), "name": s["name"], "computer": perf::computer(), "ask": ask }))
 }
@@ -61,16 +67,19 @@ mod tests {
     /// PCPIPER_DATA=<empty folder> PCPIPER_SITE=http://127.0.0.1:<port> cargo test -p pcpiper-native -- --ignored a_guest_is_known_again
     #[test] #[ignore]
     fn a_guest_is_known_again() {
-        use std::{io::{Read, Write}, net::TcpListener, sync::Arc}; let site = std::env::var("PCPIPER_SITE").unwrap(); assert!(std::env::var_os("PCPIPER_DATA").is_some()); let host = TcpListener::bind(site.trim_start_matches("http://")).unwrap(); let got: Arc<Mutex<Vec<Value>>> = Default::default();
-        { let got = got.clone(); std::thread::spawn(move || for s in host.incoming() { let mut s = s.unwrap(); let (mut b, mut c) = (vec![], [0; 65536]); let v: Value = loop { let n = s.read(&mut c).unwrap(); b.extend(&c[..n]); if n == 0 { break Value::Null; } if let Some(v) = String::from_utf8_lossy(&b).split_once("\r\n\r\n").and_then(|x| serde_json::from_str(x.1).ok()) { break v; } }; got.lock().unwrap().push(v);
+        use std::{io::{Read, Write}, net::TcpListener, sync::Arc}; let site = std::env::var("PCPIPER_SITE").unwrap(); assert!(std::env::var_os("PCPIPER_DATA").is_some()); let host = TcpListener::bind(site.trim_start_matches("http://")).unwrap(); let got: Arc<Mutex<Vec<(Value, Value)>>> = Default::default();
+        { let got = got.clone(); std::thread::spawn(move || for s in host.incoming() { let mut s = s.unwrap(); let (mut b, mut c) = (vec![], [0; 65536]); let v: Value = loop { let n = s.read(&mut c).unwrap(); b.extend(&c[..n]); if n == 0 { break Value::Null; } if let Some(v) = String::from_utf8_lossy(&b).split_once("\r\n\r\n").and_then(|x| serde_json::from_str(x.1).ok()) { break v; } }; got.lock().unwrap().push((v["key"].clone(), sealed::opened("/api/alive", &v)));
             let a = json!({ "record": "signed.one", "advice": [{ "key": "saving", "value": "on", "why": "It ran better on others." }, { "key": "keepDays", "value": 7 }] }).to_string(); write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{a}", a.len()).unwrap(); }); }
-        let day = || { report::again(); report::round(); let mut l = std::mem::take(&mut *got.lock().unwrap()); assert_eq!(l.len(), 1); l.remove(0) };
-        // Only the switch: the version and the system, as before.
+        let signed = || { report::again(); report::round(); let mut l = std::mem::take(&mut *got.lock().unwrap()); assert_eq!(l.len(), 1); l.remove(0) }; let day = || signed().1;
+        // Only the switch: the version and the system, and a key that nobody sees twice.
+        keep("reports", &json!(true)); assert_ne!(signed().0, signed().0);
         keep("reports", &json!(true)); let v = day(); assert!(v["v"] == 1 && v["id"].is_null() && v["name"].is_null() && v["computer"].is_null()); assert!(state()["record"].is_null()); assert_eq!(answer(&Value::Null).unwrap()["ask"], true); assert_eq!(answer(&json!("later")).unwrap()["ask"], false);
         // With a name: everything, and the record comes along from then on.
         assert!(answer(&json!({ "name": "  " })).is_err()); assert_eq!(answer(&json!({ "name": "Quiet Otter 42" })).unwrap()["agreed"], true); let v = day(); assert!(v["v"] == 2 && v["name"] == "Quiet Otter 42" && v["record"].is_null() && v["computer"]["threads"].as_u64() > Some(0) && v["computer"]["memory_gb"].as_f64() > Some(0.0) && v["mode"]["saving"] == "auto", "without the numbers: {} {}", v["computer"], v["mode"]);
         println!("{:#}\n{:#}\n{:#}", v["computer"], v["mode"], v["use"]); println!("{:?}", v["id"].as_object().unwrap().iter().map(|(k, l)| (k, l.as_array().map_or(1, Vec::len))).collect::<Vec<_>>());
         let first = v["id"].clone(); assert!(first["install"].as_str().unwrap().len() == 32 && first["machine"][0].as_str().unwrap().len() == 32); let v = day(); assert!(v["record"] == "signed.one" && v["id"] == first);
+        // The same key each day. When it is lost, the guest gets a new number with the new key.
+        let (a, b) = (signed(), signed()); assert!(a.0 == b.0 && a.1["id"] == b.1["id"]); sealed::forget(); let c = signed(); assert!(c.0 != a.0 && c.1["id"]["install"] != a.1["id"]["install"] && c.1["record"].is_null()); assert_eq!(signed().0, c.0);
         // A suggestion waits for the person and changes nothing by itself.
         let t = advice::answer(&Value::Null).unwrap(); assert!(t["id"].as_str().unwrap().starts_with("server saving"), "{t}"); assert!(setting("saving").is_null()); advice::answer(&json!({ "take": t["id"] })).unwrap(); assert!(setting("saving") == "on" && setting("savingBy") == "server"); assert_eq!(advice::answer(&Value::Null).unwrap(), json!({})); assert_eq!(day()["mode"]["by"], "server");
         assert_eq!(answer(&json!("forget")).unwrap()["agreed"], false); let v = day(); assert!(v["v"] == 1 && v["id"].is_null()); assert!(state()["record"].is_null() && state()["id"].is_null());

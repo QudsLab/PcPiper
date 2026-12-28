@@ -9,6 +9,7 @@ RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=cargo --remap-path-pr
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT; root="$work/root"; mkdir -p output
 install -Dm755 target/release/pcpiper-native "$root/usr/bin/pcpiper"
 install -Dm644 packaging/linux/pcpiper.desktop "$root/usr/share/applications/pcpiper.desktop"
+install -Dm644 packaging/linux/pcpiper.service "$root/usr/lib/systemd/user/pcpiper.service"
 for n in 192 512; do install -Dm644 "brand/icon-$n.png" "$root/usr/share/icons/hicolor/${n}x$n/apps/pcpiper.png"; done
 for n in 128 256; do install -Dm644 "native/assets/icon-$n.png" "$root/usr/share/icons/hicolor/${n}x$n/apps/pcpiper.png"; done
 install -Dm644 LICENSE "$root/usr/share/doc/pcpiper/copyright"
@@ -50,6 +51,7 @@ cp -a $root/. %{buildroot}/
 %files
 /usr/bin/pcpiper
 /usr/share/applications/pcpiper.desktop
+/usr/lib/systemd/user/pcpiper.service
 /usr/share/icons/hicolor/*/apps/pcpiper.png
 %doc /usr/share/doc/pcpiper
 C

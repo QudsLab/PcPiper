@@ -1,0 +1,14 @@
+# PcPiper without a window, for a computer without a screen. Nothing starts it by itself. To turn it on for yourself:
+#   systemctl --user enable --now pcpiper
+# and, if it should also run while you are not signed in:
+#   loginctl enable-linger
+[Unit]
+Description=PcPiper without a window
+
+[Service]
+ExecStart=/usr/bin/pcpiper headless
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

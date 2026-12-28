@@ -113,6 +113,8 @@ jobs:
           curl -s --limit-rate 300k -o /dev/null 'https://speed.cloudflare.com/__down?bytes=40000000' &
           xvfb-run -a -s '-screen 0 1600x1000x24' pcpiper tour "$PWD/tour"
           python3 tools/check_tour.py tour --traffic
+          pcpiper headless > headless.log & sleep 4; kill -TERM $!; wait $!; cat headless.log; grep -q 'without a window' headless.log
+          pcpiper remote status | grep -q 'is off'; pcpiper remote show | grep -q '"processor"'; if pcpiper remote on; then exit 1; fi
           pcpiper --version; desktop-file-validate /usr/share/applications/pcpiper.desktop || true
           sudo apt-get remove -y pcpiper; test ! -e /usr/bin/pcpiper
       - uses: actions/upload-artifact@v4

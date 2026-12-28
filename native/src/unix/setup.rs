@@ -4,6 +4,9 @@ pub const LINK: &str = "pcpiper:";
 pub const WINDOW: &str = "";
 const HELP: &str = "pcpiper          open the window
 pcpiper small    open only the small window
+pcpiper headless count without a window, for a computer without a screen (Linux)
+pcpiper signin   sign in from the terminal, signout ends it (Linux)
+pcpiper remote   on, off, status or show: planned, numbers of this computer in your account (Linux)
 pcpiper mcp      for AI tools: talks to the one that runs, over stdin and stdout
 pcpiper --version";
 

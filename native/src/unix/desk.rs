@@ -31,6 +31,8 @@ pub fn listen() {
     let _ = std::fs::remove_file(door()); let Ok(l) = UnixListener::bind(door()) else { return }; { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(door(), std::fs::Permissions::from_mode(0o600)); }
     for s in l.incoming().flatten() {
         let _ = s.set_read_timeout(Some(Duration::from_secs(2))); let mut t = String::new(); if s.take(700).read_to_string(&mut t).is_err() { continue; }
+        #[cfg(target_os = "linux")] if t == "account" { account::again(); continue; }
+        #[cfg(target_os = "linux")] if headless::ON.load(Relaxed) { if t == "leave" { headless::STOP.store(true, Relaxed); } continue; }
         if t == "show" { big::go(big::To::Here); } else if t.starts_with(setup::LINK) { big::go(big::To::Account); account::link(&t); }
     }
 }
@@ -39,7 +41,7 @@ pub fn listen() {
 pub fn heed() {
     unsafe {
         let mut s: libc::sigset_t = std::mem::zeroed(); libc::sigemptyset(&mut s); for n in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] { libc::sigaddset(&mut s, n); } libc::pthread_sigmask(libc::SIG_BLOCK, &s, std::ptr::null_mut());
-        std::thread::spawn(move || { let mut n = 0; libc::sigwait(&s, &mut n); let _ = slint::invoke_from_event_loop(|| { let _ = slint::quit_event_loop(); }); std::thread::sleep(Duration::from_secs(5)); std::process::exit(0); });
+        std::thread::spawn(move || { let mut n = 0; libc::sigwait(&s, &mut n); #[cfg(target_os = "linux")] headless::STOP.store(true, Relaxed); let _ = slint::invoke_from_event_loop(|| { let _ = slint::quit_event_loop(); }); std::thread::sleep(Duration::from_secs(5)); std::process::exit(0); });
     }
 }
 /// Drawn by the processor alone: a graphics driver would take more memory than all of this program.

@@ -70,7 +70,7 @@ The real program with example data. The small window stays on top of others:
 | Firewall profiles | Yes, up to five | Premium | No |
 | Warning of ARP spoofing and evil twin networks | Yes | Premium | No |
 | Packets, taken apart and checked for trouble | Yes | Not listed | No |
-| Watching other computers | No | Yes | No |
+| Watching other computers | [Planned](#planned) | Yes | No |
 | Installer | Yes | Yes | Part of Windows |
 | Signed program | Not yet | Yes | Part of Windows |
 
@@ -134,9 +134,17 @@ Tried on real hardware so far: an NVIDIA GeForce RTX 5060 Ti on Windows and Linu
 - **Screens:** brightness, contrast, colours, sharpness, loudspeaker, preset and input of each screen, as far as it takes them. "Evening light" makes all of them warmer when the sun goes down in your country, or at your own hours. With "Stay beside the clock", an icon there has a slider for each screen. Warmth and "darker than the screen can" work on every one. The screen needs DDC/CI for the others; most have it.
 - **Speed test:** Cloudflare, Speedtest and Fast, one after another or only one of them. The average is your speed. It also tells ping, jitter, lost packets, the ping while the line is full, how even the speed is, and what the line is good enough for. Every test is written down, so you see how it was last week. It runs only when you press Start, and uses up to 2 GB for each place on a fast line.
 - **AI access:** lets AI tools on this computer ask for the numbers, over MCP or a plain local API with a key. Off until you turn it on. Who your apps talk to, with kept packets, is a switch of its own, and so is whether AI tools may change something: block an app, keep packets, performance mode and samples. They can not delete anything or end a program.
-- **Account:** not needed for anything about this computer. Without one you are a guest, and nothing of our server is used; only the free servers are missing. You sign in on the website, which opens PcPiper by itself. With one, the list of free servers comes ready from the website.
+- **Account:** not needed for anything about this computer. Without one you are a guest; only the free servers are missing. Our server hears from a guest only what you allowed, [listed here](docs/how-it-works.md#reports). You sign in on the website, which opens PcPiper by itself. With one, the list of free servers comes ready from the website.
 - **Updates:** PcPiper looks at the releases here now and then. A button at the top shows a new version, says what is better, fetches and installs it; Windows asks you to allow it. The file has to match its published SHA-256, and your history and settings stay.
 - **Small window:** speeds, processor, memory, graphics, temperatures, on top of other windows, in the same theme. Choose what it shows; its graph has its own style, colours, height and time. It can also name the busiest app; a click opens that app. It can stay open when the big one is closed.
+
+## Planned
+
+**Remote monitoring:** see on the website, in your own account, whether your server or second computer is well. The website does not have it yet. The part inside PcPiper is already in the source code, so here is what it is and what it is not:
+
+- **Off.** It works only after you sign in and turn it on with `pcpiper remote on`. No installation, no update and no server can turn it on. The window has no switch for it yet.
+- **It only sends.** Nobody can control, open or change anything on your computer through it. It takes no orders.
+- **Few numbers:** load, memory, disks, temperature, speed of the network, and the ten busiest apps by name. No servers your apps talk to, no packets, no files. `pcpiper remote show` prints all of it, [`remote.rs`](native/src/remote.rs) is the whole code, and a test fails when somebody adds to it.
 
 Not there yet: speed limits for each app, ad and tracker blocking, looking into encrypted requests, AI access from another computer, the temperature of the processor on Windows, a signed program, the missing pages on Linux and macOS, and Android. [The whole list, with a plan for each](PCPIPER-GAPS.md).
 
@@ -160,7 +168,7 @@ sudo apt install ./PcPiper-0.0.2-linux-x64.deb      # Debian, Ubuntu, Mint
 sudo dnf install ./PcPiper-0.0.2-linux-x64.rpm      # Fedora
 ```
 
-It is then among your programs, and `pcpiper` opens it too. It needs no administrator rights to run. A newer package goes over the old one; `sudo apt remove pcpiper` takes it away and leaves your history in `~/.local/share/PcPiper`.
+It is then among your programs, and `pcpiper` opens it too. On a computer without a screen, `pcpiper headless` counts and keeps the history without a window; `systemctl --user enable --now pcpiper` does that at every start. [More](docs/how-it-works.md#without-a-window). It needs no administrator rights to run. A newer package goes over the old one; `sudo apt remove pcpiper` takes it away and leaves your history in `~/.local/share/PcPiper`.
 
 ### macOS
 

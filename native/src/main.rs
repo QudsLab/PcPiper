@@ -21,13 +21,18 @@ mod guest;
 #[cfg(debug_assertions)]
 mod demo;
 mod little;
+mod remote;
 mod report;
+mod sealed;
 mod mcp;
 #[cfg_attr(windows, path = "windows/desk.rs")]
 #[cfg_attr(unix, path = "unix/desk.rs")]
 mod desk;
 #[cfg_attr(unix, path = "unix/setup.rs")]
 mod setup;
+#[cfg(target_os = "linux")]
+#[path = "unix/headless.rs"]
+mod headless;
 mod tools;
 mod tour;
 #[cfg_attr(unix, path = "unix/tray.rs")]
@@ -50,6 +55,7 @@ fn ask(q: &Request) -> whoisthere_core::Res<Reply> {
     #[cfg(debug_assertions)]
     if demo::wanted() { return demo::answer(q).ok_or("Not in the example".into()); }
     #[cfg(debug_assertions)] { static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); if *ON.get_or_init(|| std::env::var_os("PCPIPER_WATCH").is_some()) { let t = std::time::Instant::now(); let a = backend::ask(q); if t.elapsed() > Duration::from_millis(60) { let mut n = format!("{q:?}"); n.truncate(60); eprintln!("ASK {} ms {n}", t.elapsed().as_millis()); } return a; } }
+    #[cfg(target_os = "linux")] if let Some(r) = headless::plain(q) { return r; }
     backend::ask(q)
 }
 fn setting(key: &str) -> Value { match ask(&Request::Setting { key: key.into() }) { Ok(Reply::Setting(Some(s))) => serde_json::from_str(&s).unwrap_or_default(), _ => Value::Null } }
@@ -110,6 +116,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if let [_, set, key, value] = &args[..] { if set == "set" { keep(key, &serde_json::from_str(value).unwrap_or(Value::Null)); backend::close(); return Ok(()); } }
     // An AI tool started it, to talk to the one that runs.
     if args.get(1).is_some_and(|a| a == "mcp") { mcp::bridge(); return Ok(()); }
+    #[cfg(target_os = "linux")] if let Some(code) = headless::words(&args) { std::process::exit(code); }
     // The website opened it with an address of its own. The window that is open takes it.
     if let Some(l) = args.get(1).filter(|a| a.starts_with(setup::LINK)) { setup::hand_over(l); if !first(setup::WINDOW) { show_other(); return Ok(()); } return start(false); }
     report::watch(match args.get(1).map(String::as_str) { Some("background" | "collect") => "background", Some("place" | "unplace" | "remove") => "setup", _ => "window" });
@@ -124,7 +131,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let only_small = args.get(1).is_some_and(|a| a == "small"); let hidden = args.get(1).is_some_and(|a| a == "tray");
     if hidden { if !first(setup::WINDOW) { return Ok(()); } tray::HIDDEN.store(true, Relaxed); return start(false); }
     #[cfg(windows)] if !only_small && !updated { if let Some(code) = helper::run() { std::process::exit(code); } }
-    if !example() && !first(setup::WINDOW) { show_other(); return Ok(()); }
+    #[cfg(target_os = "linux")] let room = || headless::makes_room();
+    #[cfg(not(target_os = "linux"))] let room = || false;
+    if !example() && !first(setup::WINDOW) && !room() { show_other(); return Ok(()); }
     start(only_small)
 }
 fn start(only_small: bool) -> Result<(), slint::PlatformError> {
@@ -151,7 +160,7 @@ fn start(only_small: bool) -> Result<(), slint::PlatformError> {
     if let Some(dir) = tour::wanted() { let (b, s) = both.clone(); std::thread::spawn(move || tour::go(dir, b, s)); }
     std::thread::spawn(move || work_on(both.0, both.1, wake));
     std::thread::spawn(mcp::resume);
-    if !example() { std::thread::spawn(tools::resume); std::thread::spawn(update::resume); std::thread::spawn(report::resume); std::thread::spawn(setup::wait_to_close); std::thread::spawn(setup::wait_for_links); std::thread::spawn(tray::wait); }
+    if !example() { std::thread::spawn(tools::resume); std::thread::spawn(update::resume); std::thread::spawn(report::resume); std::thread::spawn(remote::resume); std::thread::spawn(setup::wait_to_close); std::thread::spawn(setup::wait_for_links); std::thread::spawn(tray::wait); }
     slint::run_event_loop_until_quit()?;
     tray::close(); mcp::stop();
     if !example() { tools::close(); tunnels::close(); }

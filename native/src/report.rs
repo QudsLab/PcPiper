@@ -5,7 +5,7 @@
 //! Once a day it also says its version and the system, and what `guest` adds to that when the person agreed. A report of the person goes whenever the person sends one.
 use crate::*;
 use std::{io::Write, net::IpAddr, path::PathBuf, sync::OnceLock, time::Instant};
-use whoisthere_core::{now, win::fetch};
+use whoisthere_core::now;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The file is cut in two when it grows over this, and only the newer part stays beside it.
@@ -130,13 +130,13 @@ fn bad(l: &Line) -> bool { matches!(l.kind.as_str(), "crash" | "error") }
 fn tail(l: &[Line]) -> Vec<String> { let mut n = 0; let mut o: Vec<String> = l.iter().rev().take(400).map(|l| { let (a, b) = l.text.split_at_checked(20).unwrap_or(("", &l.text)); format!("{a}{}", if l.kind == "crash" { b.into() } else { line(b) }) }).take_while(|s| { n += s.len(); n < SENT }).collect(); o.reverse(); o }
 
 #[cfg(windows)]
-fn system() -> String {
+pub fn system() -> String {
     use windows_sys::Win32::System::Registry::*; use whoisthere_core::win::{text, wide};
     let get = |k: &str| { let mut t = [0u16; 128]; let mut n = 256u32; unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, wide(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion").as_ptr(), wide(k).as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), t.as_mut_ptr().cast(), &mut n); } text(&t) };
     let b = get("CurrentBuildNumber"); format!("Windows {} {} ({b})", if b.parse::<u32>().unwrap_or(0) >= 22000 { 11 } else { 10 }, get("DisplayVersion"))
 }
 #[cfg(unix)]
-fn system() -> String { whoisthere_core::win::process::system() }
+pub fn system() -> String { whoisthere_core::win::process::system() }
 /// What this computer is, never whose.
 fn about() -> Value {
     static SINCE: OnceLock<Instant> = OnceLock::new(); let up = SINCE.get_or_init(Instant::now).elapsed().as_secs() / 60;
@@ -152,9 +152,8 @@ fn body(kind: &str, topic: &str, words: &str) -> Value { json!({ "v": 1, "kind":
 
 // ---------- sending
 fn send(path: &str, v: &Value) -> Result<Value, String> {
-    // A build for testing tells the website nothing, unless it has one of its own.
-    if cfg!(debug_assertions) && std::env::var_os("PCPIPER_SITE").is_none() { return Err("This is a build for testing.".into()); }
-    match fetch::ask("POST", &format!("{}/api/{path}", account::site()), "", &v.to_string()) { Ok((200..=299, t)) => Ok(serde_json::from_str(&t).unwrap_or(Value::Null)), Ok((c, _)) => Err(format!("The server answered {c}.")), Err(e) => Err(e.to_string()) }
+    // Only the daily word of a guest who agreed is signed with a key that stays.
+    sealed::post(&format!("/api/{path}"), "", v, path == "alive" && v["id"].is_object())
 }
 fn unsent() -> PathBuf { backend::data_dir().join("unsent.json") }
 fn wanted() -> bool { setting("reports") == true }
@@ -215,7 +214,7 @@ mod tests {
     fn sends_only_what_it_may() {
         use std::{io::{Read, Write}, net::TcpListener, sync::{atomic::AtomicU32, Arc}};
         let site = std::env::var("PCPIPER_SITE").unwrap(); assert!(std::env::var_os("PCPIPER_DATA").is_some() && lines().is_empty()); let host = TcpListener::bind(site.trim_start_matches("http://")).unwrap(); let code = Arc::new(AtomicU32::new(200)); let got: Arc<Mutex<Vec<(String, Value)>>> = Default::default();
-        { let (code, got) = (code.clone(), got.clone()); std::thread::spawn(move || for s in host.incoming() { let mut s = s.unwrap(); let (mut b, mut c) = (vec![], [0; 65536]); loop { let n = s.read(&mut c).unwrap(); b.extend(&c[..n]); let t = String::from_utf8_lossy(&b).into_owned(); let Some((h, body)) = t.split_once("\r\n\r\n") else { continue }; let long: usize = h.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|n| n.trim().parse().unwrap())).unwrap(); if body.len() < long { continue; } assert!(!h.to_lowercase().contains("cookie") && !h.to_lowercase().contains("authorization")); got.lock().unwrap().push((h.split(' ').nth(1).unwrap().into(), serde_json::from_str(body).unwrap())); break; } let _ = write!(s, "HTTP/1.1 {} X\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}", code.load(Relaxed)); }); }
+        { let (code, got) = (code.clone(), got.clone()); std::thread::spawn(move || for s in host.incoming() { let mut s = s.unwrap(); let (mut b, mut c) = (vec![], [0; 65536]); loop { let n = s.read(&mut c).unwrap(); b.extend(&c[..n]); let t = String::from_utf8_lossy(&b).into_owned(); let Some((h, body)) = t.split_once("\r\n\r\n") else { continue }; let long: usize = h.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|n| n.trim().parse().unwrap())).unwrap(); if body.len() < long { continue; } assert!(!h.to_lowercase().contains("cookie") && !h.to_lowercase().contains("authorization")); let path = h.split(' ').nth(1).unwrap(); got.lock().unwrap().push((path.into(), sealed::opened(path, &serde_json::from_str(body).unwrap()))); break; } let _ = write!(s, "HTTP/1.1 {} X\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}", code.load(Relaxed)); }); }
         let take = || std::mem::take(&mut *got.lock().unwrap()); watch("test");
         // Nobody allowed it: a mistake is written down, and nothing leaves.
         assert!(safely(|| { let l: Vec<u8> = vec![]; l[now() as usize % 3] }).is_none()); note("error", &format!("{}: could not be opened", std::env::current_dir().unwrap().display())); round(); assert!(take().is_empty()); assert_eq!(answer(&Value::Null).unwrap()["new"], 2);

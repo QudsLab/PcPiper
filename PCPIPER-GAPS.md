@@ -82,7 +82,9 @@ Traces: more places in `junk.rs` (recent files, thumbnails, history of the run b
 USB: the SAT and vendor commands for the common bridge chips (JMicron, ASMedia, Realtek), tried one after another, reading only. Intel RAID: its own request to the driver. Both need such disks to test with.
 
 ### Other computers, and AI from another computer
-First a way through that is encrypted from end to end: both computers make keys and show the same short number to compare. Then the same numbers as the local API, reading only, for a second PcPiper or an AI tool. Needs the account on the website.
+**Begun:** `native/src/remote.rs` can send a few numbers of a computer to the account of its owner, and `pcpiper headless` runs on a Linux server without a screen. It is off, only sends and takes no orders. Still missing: the page on the website, and a switch in the window.
+
+For more than these few numbers, and for AI: first a way through that is encrypted from end to end: both computers make keys and show the same short number to compare. Then the same numbers as the local API, reading only, for a second PcPiper or an AI tool. Needs the account on the website.
 
 ### Linux and macOS
 The two systems have their own parts in `crates/core/src/unix`, with the same names as those of Windows. Next on Linux: blocking with nftables, which needs a helper with administrator rights, then the proxy for chosen apps, then brightness over DDC/CI. On macOS, blocking and packets of each app need a network extension, which needs a paid Apple account; a signed program needs the same.

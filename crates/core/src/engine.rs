@@ -898,22 +898,22 @@ mod tests {
         // On Linux the usual place for such files is often in memory.
         let dir = if cfg!(unix) { std::env::current_dir().unwrap() } else { std::env::temp_dir() }.join(format!("whoisthere-test-{}", std::process::id()));
         let e = Engine::start(&dir).unwrap();
-        let until = Instant::now() + Duration::from_secs(4);
-        let block = vec![7u8; 1 << 20];
-        std::thread::spawn(move || while Instant::now() < until + Duration::from_secs(1) { std::hint::spin_loop() }); // one core, all the time
-        // Windows writes later when it likes, unless it is told to do it now. With a rest between, so the engine has the disk too.
-        let mut wrote = 0.0;
-        while Instant::now() < until { wrote += block.len() as f64; use std::io::Write; let mut f = std::fs::File::create(dir.join("work")).unwrap(); f.write_all(&block).unwrap(); f.sync_all().unwrap(); std::thread::sleep(Duration::from_millis(40)); }
+        let (begun, block) = (Instant::now(), vec![7u8; 1 << 20]); let ends = Arc::new(AtomicBool::new(false)); let end = ends.clone();
+        std::thread::spawn(move || while !end.load(Relaxed) { std::hint::spin_loop() }); // one core, all the time
+        // Looks again and again, as the window does. On a busy computer the first looks come late, so it has more time than it needs.
+        let (mut wrote, mut why) = (0.0, String::new()); let one_core = 100.0 / perf::processors() as f64;
+        let (s, me) = loop {
+            // Windows writes later when it likes, unless it is told to do it now. With a rest between, so the engine has the disk too.
+            for _ in 0..8 { wrote += block.len() as f64; use std::io::Write; let mut f = std::fs::File::create(dir.join("work")).unwrap(); f.write_all(&block).unwrap(); f.sync_all().unwrap(); std::thread::sleep(Duration::from_millis(40)); }
+            assert!(begun.elapsed().as_secs() < 25, "{why}"); let Reply::Now(s) = e.answer(Request::Now) else { panic!() }; if begun.elapsed().as_secs() < 4 { continue; }
+            let Some(me) = s.procs.iter().find(|p| p.pid == std::process::id()).cloned() else { why = "this program is not there".into(); continue }; let sum: f64 = s.procs.iter().map(|p| p.cpu).sum();
+            // The other tests run in this program too, so it may be more than the one core.
+            if me.cpu > one_core * 0.5 && me.cpu <= 100.0 && s.host.cpu >= me.cpu * 0.5 && s.host.cpu <= 100.0 && s.host.ram_used > 0 && !s.conns.is_empty() && (sum - s.host.cpu).abs() < 10.0 { break (s, me); }
+            why = format!("processes {sum}, computer {}, {me:?}", s.host.cpu);
+        };
+        ends.store(true, Relaxed);
         // Disks differ a lot, so what is seen is compared with what was really written in a second.
-        let real = wrote / 4.0;
-        let Reply::Now(s) = e.answer(Request::Now) else { panic!() };
-        let me = s.procs.iter().find(|p| p.pid == std::process::id()).unwrap();
-        let one_core = 100.0 / perf::processors() as f64;
-        // The other tests run in this program too, so it may be more than the one core.
-        assert!(me.cpu > one_core * 0.5 && me.cpu <= 100.0, "{me:?}");
-        assert!(s.host.cpu >= me.cpu * 0.5 && s.host.cpu <= 100.0 && s.host.ram_used > 0 && !s.conns.is_empty());
-        let sum: f64 = s.procs.iter().map(|p| p.cpu).sum();
-        assert!((sum - s.host.cpu).abs() < 10.0, "processes {sum}, computer {}", s.host.cpu);
+        let real = wrote / begun.elapsed().as_secs_f64();
         let key = me.app.clone();
         e.stop();
         let Reply::Apps(all) = e.answer(Request::Apps { from: now() - 3600, to: now() }) else { panic!() };

@@ -10,6 +10,7 @@ pub mod perf;
 pub mod process;
 pub mod proxy;
 pub mod sensors;
+pub mod sign;
 mod quic;
 pub use std::os::windows::process::CommandExt;
 pub mod sniff;

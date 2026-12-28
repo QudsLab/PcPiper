@@ -7,6 +7,9 @@
 - Suggestions: a small card says when PcPiper could be set better for your computer, also from what helped on others. Nothing changes until you press its button.
 - Packets and samples can stay for up to a year. You choose the room for packets, whether only their beginnings are kept, and how often a sample is saved.
 - AI tools can look through kept packets, and with a switch of its own block an app, keep packets and change a few settings.
+- Linux: `pcpiper headless` runs without a window, for a computer without a screen. Opening the window later takes over and shows all of it.
+- Planned: remote monitoring, your computers in your account on the website. Its part in PcPiper is there and off. It only sends, only after you sign in and turn it on in a terminal on Linux.
+- What goes to our server is signed, so nobody else can write in the name of your computer.
 - Fixed: adding an app to the firewall hid all the others. It stands first in the list now.
 - Fixed: charts of disks, heat and graphics were torn into single strokes in the first minutes after the window was opened.
 - A mistake in one part no longer takes the others along: the page says so, and the counting begins again by itself.

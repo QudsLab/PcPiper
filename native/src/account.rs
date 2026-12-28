@@ -20,6 +20,12 @@ fn unhex(s: &str) -> Vec<u8> { (0..s.len() / 2).filter_map(|i| u8::from_str_radi
 fn save(s: &State) { let key = if s.key.is_empty() { Value::Null } else { locked_for_me(s.key.as_bytes(), true).map_or(Value::Null, |k| json!(hex(&k))) }; keep("account", &json!({ "key": key, "name": s.name })); tell(s); }
 /// From time to time the server is asked whether it still knows the token. Without a token nobody is asked anything.
 pub fn resume() { state(|_| ()); std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(20)); loop { look(); std::thread::sleep(Duration::from_secs(3600)); } }); }
+/// The key of this computer in the account. Empty: nobody is signed in.
+pub fn token() -> String { state(|s| s.key.clone()) }
+pub fn name() -> String { state(|s| s.name.clone()) }
+/// A command in the terminal signed in or out.
+#[cfg(target_os = "linux")]
+pub fn again() { state(|s| s.read = false); state(|_| ()); }
 fn look() { let key = state(|s| s.key.clone()); if !key.is_empty() && matches!(known(&key), Ok(false)) { state(|s| if s.key == key { s.key.clear(); s.name.clear(); s.error = "The server ended the sign-in of this computer. You are a guest now.".into(); save(s); }); } }
 /// Whether the server gave this token: to a person, or to a computer of a person.
 fn known(key: &str) -> Result<bool, String> {
@@ -43,7 +49,7 @@ pub fn answer(q: &Value) -> Result<Value, String> {
         state(|s| { s.code = show.chars().take(20).collect(); s.url = url.into(); s.waits = true; });
         let (device, wait, until) = (device.to_string(), v["wait"].as_u64().unwrap_or(5).clamp(1, 30), Instant::now() + Duration::from_secs(900));
         std::thread::spawn(move || wait_for(turn, &device, wait, until));
-        let _ = browse();
+        if q["quiet"] != true { let _ = browse(); }
     }
     // The website began it: is it really the person at this computer?
     if q == "yes" { state(|s| if let Some((k, n, _)) = s.offer.take() { (s.key, s.name) = (k, n); s.error.clear(); save(s); }); }
@@ -55,7 +61,7 @@ pub fn answer(q: &Value) -> Result<Value, String> {
         // Here it is gone at once. When the website can not be told, the key is still in its list of computers.
         if !key.is_empty() && !matches!(call("DELETE", "session", &key, &Value::Null), Ok((200..=299 | 401, _))) { state(|s| s.error = "Signed out here. The website could not be told, so take this computer off your list there too.".into()); }
     }
-    Ok(state(|s| json!({ "linked": !s.key.is_empty(), "name": s.name, "code": s.code, "waits": s.waits, "checks": s.checks, "offer": s.offer.as_ref().map(|o| &o.2), "error": s.error, "site": site().trim_start_matches("https://") })))
+    Ok(state(|s| json!({ "linked": !s.key.is_empty(), "name": s.name, "code": s.code, "url": s.url, "waits": s.waits, "checks": s.checks, "offer": s.offer.as_ref().map(|o| &o.2), "error": s.error, "site": site().trim_start_matches("https://") })))
 }
 /// The website opened `pcpiper://signin?code=…&for=…`. The code works once and for a short time; for it the server gives
 /// this program a key of its own, and only when it is asked from the same address of the internet as the browser was.

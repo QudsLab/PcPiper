@@ -18,6 +18,7 @@ pub mod proxy;
 #[path = "../win/quic.rs"]
 mod quic;
 pub mod sensors;
+pub mod sign;
 #[path = "../win/sniff.rs"]
 pub mod sniff;
 #[cfg(target_os = "linux")]
