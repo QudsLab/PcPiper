@@ -54,6 +54,7 @@ pub fn answer(q: &Value) -> Result<Value, String> {
     // The website began it: is it really the person at this computer?
     if q == "yes" { state(|s| if let Some((k, n, _)) = s.offer.take() { (s.key, s.name) = (k, n); s.error.clear(); save(s); }); }
     if q == "no" { if let Some((k, ..)) = state(|s| s.offer.take()) { let _ = call("DELETE", "session", &k, &Value::Null); } }
+    if q == "terms" { if !cfg!(test) { desk::browse(&format!("{}/terms", site()))?; } return Ok(Value::Null); }
     if q == "open" { browse()?; }
     if q == "leave" { state(|s| { s.turn += 1; s.waits = false; }); }
     if q == "out" {

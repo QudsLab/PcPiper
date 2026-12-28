@@ -81,11 +81,13 @@ pub fn answer(q: &Value) -> Result<Value, String> {
     let mut s = state();
     if q == "random" { return Ok(json!({ "random": random() })); }
     if q == "show" || q["show"].is_object() { let mut s = s.clone(); choose(&mut s, &q["show"]); if s["id"].is_null() { s["id"] = json!("made when you agree"); } let mut v = report::alive(0); for k in ["name", "id", "record", "computer", "mode", "use"] { v.as_object_mut().unwrap().remove(k); } { v["v"] = json!(2); for (k, x) in all(&s).as_object().into_iter().flatten() { v[k] = x.clone(); } } return Ok(json!({ "text": serde_json::to_string_pretty(&v).unwrap_or_default() })); }
+    // One tick for all extra features and what they need. Without it none of them is there and nothing of this goes.
+    if let Some(on) = q["all"].as_bool() { for k in MORE.into_iter().chain(["hello"]) { keep(k, &json!(on)); } s["parts"] = json!({ "id": on, "computer": on, "use": on }); keep("guest", &s); if on && q["name"].is_null() { report::again(); report::SOON.store(true, Relaxed); } }
     if q["parts"].is_object() { choose(&mut s, &q["parts"]); keep("guest", &s); }
     if let Some(n) = q["name"].as_str() {
         let n = neat(n); if n.is_empty() { return Err("Write a name, or take a random one.".into()); }
         if s["id"].as_str().is_none() { s["id"] = number().ok_or("The system gave no random number.")?; s["since"] = json!(now()); }
-        let hello = q["hello"].as_bool().or((!agreed(&s)).then_some(true));
+        let hello = q["hello"].as_bool().or((!agreed(&s) && q["all"].is_null()).then_some(true));
         for k in MORE { if q[k].is_boolean() || !setting(k).is_boolean() { keep(k, &json!(q[k] == true)); } }
         s["name"] = json!(n); s["agreed"] = json!(true); s["met"] = json!(true); keep("guest", &s); if let Some(on) = hello { keep("hello", &json!(on)); } report::again(); report::SOON.store(true, Relaxed);
     }
@@ -93,7 +95,7 @@ pub fn answer(q: &Value) -> Result<Value, String> {
     if q == "forget" { s = json!({ "met": true, "parts": s["parts"] }); keep("guest", &s); sealed::forget(); }
     // Nobody sits in front of the tour, which opens every page by itself.
     let ask = !asked(&s) && std::env::args().nth(1).as_deref() != Some("tour"); let never = setting("hello").is_null() && setting("reports").is_null(); let you = person();
-    Ok(json!({ "agreed": agreed(&s), "name": s["name"], "you": if you.is_empty() { perf::computer() } else { you }, "ask": ask, "hello": never || report::hello(), "parts": PARTS.map(|p| goes(&s, p)), "more": MORE.map(setting) }))
+    Ok(json!({ "agreed": agreed(&s), "name": s["name"], "you": if you.is_empty() { perf::computer() } else { you }, "ask": ask, "hello": never || report::hello(), "all": if ask { never || report::hello() } else { whose::on() }, "parts": PARTS.map(|p| goes(&s, p)), "more": MORE.map(setting) }))
 }
 
 #[cfg(test)]

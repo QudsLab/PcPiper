@@ -3,11 +3,11 @@
 ## 0.0.2, not released yet
 
 - A button in the bar tells the developers what went wrong. It shows all that is sent, and names, folders and addresses are taken out before. If you allow it, PcPiper also sends its own mistakes by itself, and once a day that it runs. Each has its own tick, in the installer and in the settings.
-- You are a guest with a name: the one from your system, a random one or another. Once a day it goes to the server with numbers that stand for this computer, its hardware and the mode you use. Only after you agreed, each part has its own tick, and all of it can be read before.
+- You are a guest with a name: the one from your system, a random one or another. Once a day it goes to the server with numbers that stand for this computer, its hardware and the mode you use. Only after you agreed.
 - A version with a known problem replaces itself on Windows, without a question and without touching the history or the settings. Every other new version waits for the button "New version" at the top.
-- IP details: owner, network, place and kind of each address, in the log and under "Why this connection?". Our server looks them up when it is ticked, and never hears which app it was. This replaces the question to rdap.org. The server does not have its part yet.
-- If you tick it, the server can count this PC as in use, and ask which PC it is. Each has its own tick.
-- The first page asks what PcPiper should call you, with your name from the system in it. It is short: two ticks, and everything else behind "Choose what is shared". Who was not asked before sees it once after the update.
+- See who your apps talk to: owner, network, place and kind of each server, in the log and under "Why this connection?". Our server looks them up and never hears which app it was. This replaces the question to rdap.org. The server does not have its part yet.
+- One tick for all extra features: who your apps talk to, daily updates and tips. They use your name, PC details and the servers your apps reach. Without the tick none of them is there and nothing of this is sent.
+- The first page asks what PcPiper should call you, with your name from the system in it. It has one tick for the extra features and a button for the terms and conditions, whose page the website does not have yet. Who was not asked before sees it once after the update.
 - The installer is larger, with everything to choose in one column and a word on what each is for. "Daily security update" looks for a fix once a day and sends the version and the system.
 - "Sign up" stands at the top until you have an account.
 - Speed test: average and peak at all three places, Mbit/s or MB/s, and a list of past tests. If you tick it, they are kept on the server too, also without an account. The website does not have its part yet.

@@ -171,10 +171,10 @@ These can go to `https://pcpiper.qudslab.com`:
 | --- | --- | --- |
 | A report of your own, `/api/error` | You press the button in the bar and then "Yes, send it" | What you chose and wrote, the version, the system, the kind of processor and how many threads, how much memory, the graphics cards by model, the theme, and the end of `problems.log`, at most 48 KB. "See what is sent" shows all of it |
 | Mistakes of PcPiper, `/api/error` | Only while "Error reports" is ticked, and only when there is a new one, at most three times a day | The same without your words |
-| That it runs, `/api/alive` | Only while "Daily security update" is ticked, once a day. PcPiper then looks for a new version too | Version, system, kind of processor, and how many mistakes there were since yesterday |
-| You as a guest, along with it | Only after you chose a name and pressed Continue, and while "Daily security update" is ticked | See below |
-| Addresses that apps connect to, `/api/v1/ip` | While "IP details" is ticked, for each new address, or for one when you press "Look up this address" | See [IP details](#ip-details) |
-| Which computer this is, `/api/v1/device/facts` | Only while "Say which PC it is" is ticked, which is off at first, only with a name, only when the server asks for it, and once a day at most | The computer's own name, your name, the version and the system, and of the numbers, the record and the hardware what is ticked |
+| That it runs, `/api/alive` | Only while "Daily security update" is ticked in the installer, or the extra features are, once a day. PcPiper then looks for a new version too | Version, system, kind of processor, and how many mistakes there were since yesterday |
+| You as a guest, along with it | Only with a name and the extra features | See below |
+| Addresses that apps connect to, `/api/v1/ip` | Only with the [extra features](#your-name-as-a-guest), for each new address | See [Who your apps talk to](#who-your-apps-talk-to) |
+| Which computer this is, `/api/v1/device/facts` | Only with the extra features and a name, only when the server asks for it, and once a day at most | The computer's own name, your name, the version and the system, the numbers, the record and the hardware |
 | Your speed tests, `/api/v1/speed` | Only while "Keep my tests on the server too" is ticked, or when you press "Load from the server" | See [Speed test](#speed-test) |
 | Remote monitoring, `/api/v1/remote` | Planned, and off. Only after you signed in and turned it on | See [Remote monitoring](#remote-monitoring-planned) |
 
@@ -182,20 +182,20 @@ Every word is signed, so nobody else can write in your name and the server can t
 
 Reports and mistakes have no name or number that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. The installer for Windows shows both ticks, set, and they can be taken off there. Later they are in the settings under "Help make PcPiper better". The packages for Linux and macOS, an installation without a window (`--silent`) and one that was updated from inside leave them off until somebody sets them. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
 
-## IP details
+## Who your apps talk to
 
-Whose an address is, its network, place and kind stand beside it in the log and under "Why this connection?". Our server looks that up, because it has the lists; the country alone comes from a table inside PcPiper and needs nobody. The server does not have this part yet; until then only the country is shown.
+This is about the servers on the other side, never about your own address. Whose a server's address is, its network, place and kind stand beside it in the log and under "Why this connection?". Our server looks that up, because it has the lists; the country alone comes from a table inside PcPiper and needs nobody. The server does not have this part yet; until then only the country is shown.
 
-- **What goes:** the address, up to 50 in one message, and whether this computer may be counted. Not which app it was, not the name it asked for, not the port, and not your name or number. Each message is signed with a key of its own that is thrown away. The server still sees the address your own connection comes from, as with every website.
+- **What goes:** the address, up to 50 in one message, and that this computer may be counted as one in use. Not which app it was, not the name it asked for, not the port, and not your name or number. Each message is signed with a key of its own that is thrown away. The server still sees the address your own connection comes from, as with every website.
 - **What does not go:** addresses of your own network and others that are not on the open net.
 - **How often:** what came back is kept in the history file, so an address is asked about once a month at most. It is forgotten after 90 days without that.
-- **"Count this PC"** lets the server count it as one that is in use. If there was no new address, an empty message goes once a day for that. Without the tick the message says that it shall not be counted.
+- **Counting:** if there was no new address, an empty message goes once a day, so the server knows how many computers use PcPiper.
 
-Both ticks are on the first page and in the settings under "Help make PcPiper better". Until you press "Continue" there, nothing is asked.
+This belongs to the extra features. Without their tick no address is sent, and only the country is shown.
 
 ## Your name as a guest
 
-The first time its window opens, PcPiper asks what it should call you, before anything else. Your name from the system stands there already; it is only read on this computer, and you can write another or take a random one. Below it are two ticks, and "Choose what is shared" opens each part by itself. Who used PcPiper before there was this page sees it once after the update. After "Continue", and as long as "Daily security update" is ticked, the word that goes once a day has these too, and "See what is sent" shows them. The numbers with the record, the computer, and how it is set each have a tick of their own, there and in the settings:
+The first time its window opens, PcPiper asks what it should call you, before anything else. Your name from the system stands there already; it is only read on this computer, and you can write another or take a random one. Below it is one tick, "See who your apps talk to, updates and tips", for all extra features and what they need. Without it none of them is there, nothing listed here is sent, and the server is not told that you said no. In the settings it is called "Extra features". Who used PcPiper before there was this page sees it once after the update. After "Continue", and as long as it is ticked, the word that goes once a day has these too. "Change" beside your name, under your account, has "See what is sent", which shows them word for word:
 
 - **The name.**
 - **Numbers for this computer:** of the system's machine ID, the mainboard and its firmware, the network cards (MAC), the built-in disks and the graphics cards, a random one made for this guest, and when that was. The IDs themselves are not sent, only a SHA-256 of each, made 5000 times over. The same computer gives the same numbers after a new installation.

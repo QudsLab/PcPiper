@@ -1,9 +1,9 @@
 //! Why an app talked to an address: who asked for its name, what started the app, and whose address it is.
 use crate::{kit::*, packs::Packs, scene::*, shell::{Answer, Cx, Job}, text::*};
-use serde_json::Value;
+use serde_json::{json, Value};
 use whoisthere_model::*;
 
-pub struct Because { talk: Talk, why: Option<Why>, bad: String, closer: Option<Value>, asked: Option<(u32, i64)>, owner: Option<Result<Value, String>>, sought: bool, list: Packs }
+pub struct Because { talk: Talk, why: Option<Why>, bad: String, closer: Option<Value>, asked: Option<(u32, i64)>, owner: Option<Result<Value, String>>, sought: bool, told: bool, list: Packs }
 fn says(v: &Value, k: &str) -> Option<String> { v[k].as_str().filter(|s| !s.is_empty()).map(String::from) }
 /// Everything the server told about an address, two facts in a row. Gives back how high it is.
 fn known(ui: &mut Ui, q: R, v: &Value, land: &str, at: i64) -> f32 {
@@ -18,9 +18,9 @@ fn known(ui: &mut Ui, q: R, v: &Value, land: &str, at: i64) -> f32 {
     let from = words("sources"); if at > 0 { ui.word(c.cut_top(20.0), &format!("Looked up {}{}", day(at as f64), if from.is_empty() { String::new() } else { format!(", from {}", from.join(", ")) }), 12.0, t.faint); } c.y - q.y
 }
 impl Because {
-    pub fn new(talk: Talk) -> Because { Because { talk, why: None, bad: String::new(), closer: None, asked: None, owner: None, sought: false, list: Packs::default() } }
+    pub fn new(talk: Talk) -> Because { Because { talk, why: None, bad: String::new(), closer: None, asked: None, owner: None, sought: false, told: false, list: Packs::default() } }
     pub fn got(&mut self, what: &str, a: Answer) {
-        match (what, a) { ("why", Answer::Reply(Reply::Why(w))) => self.why = Some(w), ("why", Answer::Bad(e)) => self.bad = e, ("closer", Answer::Json(v)) => self.closer = Some(v), ("owner", Answer::Json(v)) => self.owner = Some(Ok(v)), ("owner", Answer::Bad(e)) => self.owner = Some(Err(e)), ("packets", a) => self.list.got(a), _ => {} }
+        match (what, a) { ("why", Answer::Reply(Reply::Why(w))) => self.why = Some(w), ("why", Answer::Bad(e)) => self.bad = e, ("on", _) => { self.sought = false; self.told = true; } ("closer", Answer::Json(v)) => self.closer = Some(v), ("owner", Answer::Json(v)) => self.owner = Some(Ok(v)), ("owner", Answer::Bad(e)) => self.owner = Some(Err(e)), ("packets", a) => self.list.got(a), _ => {} }
     }
     /// True: it is closed.
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) -> bool {
@@ -40,12 +40,13 @@ impl Because {
             let c = q.cut_top(28.0); ui.title(c, "Whose address is it", ""); let c = q.cut_top(26.0); ui.place(&k.country, c.x, c.mid(), 24.0); ui.word(r(c.x + 34.0, c.y, c.w - 34.0, c.h), name_of(&k.country), 14.0, t.ink);
             if k.country.len() == 2 {
                 let h = ui.para(r(q.x, q.y + 2.0, q.w, 0.0), "The country is where the computer with this address stands. Large services rent computers all over the world and answer from one that is near or free, so it says little about who you talk to.", 13.0, t.soft); q.cut_top(h + 10.0);
-                // The server is asked by itself when that is ticked, otherwise for this one address when the button is pressed.
-                if !self.sought { self.sought = true; cx.job("why", "owner", Job::Owner(k.ip.clone(), false)); }
+                // The server is asked only with the extra features.
+                if self.told { self.told = false; cx.stale("tips", "guest"); } if !self.sought { self.sought = true; cx.job("why", "owner", Job::Owner(k.ip.clone(), false)); }
                 match self.owner.clone() {
                     Some(Ok(v)) if v["data"].is_object() => { let h = known(ui, q, &v["data"], &k.country, v["at"].as_i64().unwrap_or(0)); q.cut_top(h + 12.0); }
+                    Some(Ok(v)) if v["on"] != true => { let c = q.cut_top(44.0); let words = "See who this is"; let wide = Ui::press_width(words, ""); if ui.press(id("owner on", 0), r(c.x, c.y + 4.0, wide, 32.0), words, "", How::Main) { self.owner = None; cx.job("why", "on", Job::Tool(json!({ "guest": { "all": true } }))); } ui.word(r(c.x + wide + 12.0, c.y + 4.0, c.w - wide - 12.0, 32.0), "Uses your name, PC details and the servers your apps reach", 12.5, t.soft); }
                     None => { let c = q.cut_top(44.0); ui.word(c, "Looking it up", 13.0, t.soft); }
-                    o => { let c = q.cut_top(44.0); let asked = matches!(&o, Some(Ok(v)) if v["asked"] == true); let words = if asked || matches!(&o, Some(Err(_))) { "Ask again" } else { "Look up this address" }; let wide = Ui::press_width(words, ""); if ui.press(id("owner", 0), r(c.x, c.y + 4.0, wide, 32.0), words, "", How::Plain) { self.owner = None; cx.job("why", "owner", Job::Owner(k.ip.clone(), true)); } ui.word(r(c.x + wide + 12.0, c.y + 4.0, c.w - wide - 12.0, 32.0), &match &o { Some(Err(e)) => e.clone(), _ if asked => "The server is still looking. Try again in a few minutes.".into(), _ => "Our server gets only this address. The settings can do it for all.".into() }, 12.5, t.soft); }
+                    o => { let c = q.cut_top(44.0); let words = "Ask again"; let wide = Ui::press_width(words, ""); if ui.press(id("owner", 0), r(c.x, c.y + 4.0, wide, 32.0), words, "", How::Plain) { self.owner = None; cx.job("why", "owner", Job::Owner(k.ip.clone(), true)); } ui.word(r(c.x + wide + 12.0, c.y + 4.0, c.w - wide - 12.0, 32.0), &match &o { Some(Err(e)) => e.clone(), _ => "The server is still looking. Try again in a few minutes.".into() }, 12.5, t.soft); }
                 }
             }
             // What runs, and what started it.
