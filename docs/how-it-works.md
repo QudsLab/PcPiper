@@ -47,7 +47,7 @@ None of them is part of PcPiper or of its build. When a profile needs one, the p
 
 ## Free servers
 
-Only with an account, and only when you press Find. The list comes from the PcPiper website, already tested. When the website does not answer, the program reads public lists and tries up to 600 addresses, 16 at a time, until 24 work. The log shows these connections under the name "Free servers". A server is offered only when it leaves encrypted connections alone. Whoever runs it still sees which sites you visit and everything that is not encrypted.
+Only with an account. The list comes from the PcPiper website, already tested: when you sign in, and again every half hour while the VPN page is open. The times beside the servers were measured by the website. When the website has none and you press "Search public lists" or "Look again", the program reads public lists itself and tries up to 600 addresses, 16 at a time, until 24 work. The log shows these connections under the name "Free servers". A server is offered only when it leaves encrypted connections alone. Whoever runs it still sees which sites you visit and everything that is not encrypted.
 
 ## Packets
 
@@ -97,7 +97,7 @@ The speed test writes a file of up to 1 GB on the drive (or up to 256 MB or 4 GB
 
 ## Account
 
-Not needed. Without one you are a guest, and only what stands under [Reports](#reports) can go to our server. You sign in on the website in your own browser, and the server gives the program a token, which it keeps encrypted for this person. The website can open PcPiper for that with a `pcpiper:` link. The link holds a code that works once and for a short time, never the token. PcPiper hands the code to the server, which compares the address of the internet with that of the browser. When the sign-in did not begin in PcPiper, it asks you first, because any page could open such a link. Only a token that the server knows counts. It is asked now and then whether that is still so; if not, you are a guest again.
+Not needed. Without one you are a guest, and only what stands under [Reports](#reports) can go to our server. You sign in on the website in your own browser, and the server gives the program a token, which it keeps encrypted for this person. So you know the computer again in your account, its name, its system, the version of PcPiper and a sum that stands for this installation of the system go along when you sign in, and once a day after that. The sum can not be turned back into the number it was made of. One computer may be in several accounts. The website can open PcPiper for that with a `pcpiper:` link. The link holds a code that works once and for a short time, never the token. PcPiper hands the code to the server, which compares the address of the internet with that of the browser. When the sign-in did not begin in PcPiper, it asks you first, because any page could open such a link. Only a token that the server knows counts. It is asked now and then whether that is still so; if not, you are a guest again.
 
 ## Screens
 

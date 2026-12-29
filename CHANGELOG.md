@@ -7,6 +7,8 @@
 - The first page asks only for a name; the button for a random one and the list of what is sent are gone from it. Server details and tips are on, with a switch in the settings.
 - What a speed test sends and receives stands under "Internet speed test" in every list, no longer under PcPiper. Tests from before are moved there too.
 - Your profile has a button of its own at the top: account, name, and what comes with it. It is out of the settings.
+- Free VPN servers stand first on the VPN page, by country, and one press connects. With an account the tested list of the website is there at once; nothing is searched on your computer any more.
+- When you sign in, your account shows this computer by its name, system and version of PcPiper. One computer may be in several accounts.
 - Packets: a conversation is put together in order and can be saved. "Timeline" draws it, "Files" takes out pages, pictures and downloads that came without encryption, and "Answer times" shows where waiting comes from.
 - Packets: the right mouse button lists only an app or server, or leaves it out. The list can be saved as a table.
 - Notices and settings say what they do in fewer and simpler words, and the cards of the settings stand even.

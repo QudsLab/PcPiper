@@ -24,11 +24,11 @@ pub struct Source { pub repo: String, pub kinds: Vec<&'static str>, /** Addresse
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Server { pub kind: Kind, pub host: String, pub port: u16, pub country: String, pub ms: u32, /** The whole file, of an OpenVPN server. */ pub config: Option<String> }
 #[derive(Serialize, Clone, Debug, Default)]
-pub struct State { #[serde(skip)] pub sources: Vec<Source>, /** "lists", "tests" or nothing. */ pub now: &'static str, pub found: usize, pub done: usize, pub total: usize, pub good: Vec<Server>, pub when: i64 }
+pub struct State { #[serde(skip)] pub sources: Vec<Source>, /** "site", "lists", "tests" or nothing. */ pub now: &'static str, pub found: usize, pub done: usize, pub total: usize, pub good: Vec<Server>, pub when: i64, /** Why the website gave no list. */ pub error: String }
 
 type Key = (u8, Ipv4Addr, u16);
 #[derive(Default)]
-struct All { state: State, /** In how many lists each one is. */ seen: HashMap<Key, u16>, files: HashMap<Key, String>, fetched: i64 }
+struct All { state: State, /** In how many lists each one is. */ seen: HashMap<Key, u16>, files: HashMap<Key, String>, fetched: i64, /** When the website was asked last. */ asked: i64 }
 static ALL: Mutex<Option<All>> = Mutex::new(None);
 /// Where the list of the website is, and the key it is asked with, when an account is linked.
 pub static SITE: Mutex<Option<(String, String)>> = Mutex::new(None);
@@ -42,10 +42,11 @@ const KINDS: [(&str, Kind); 4] = [("http", Kind::Http), ("socks4", Kind::Socks4)
 
 pub fn answer(d: Do) -> State {
     match d {
-        Do::State => {}
+        // Whoever looks at the page finds the list of the website there, without pressing anything.
+        Do::State => if with(|a| a.state.now.is_empty() && now() - a.asked > if a.state.good.is_empty() { 60 } else { AGAIN }) { load(); },
         Do::Stop => STOP.store(true, Relaxed),
         // Only with an account: without one there is no list, and the page says so.
-        Do::Find => if SITE.lock().unwrap_or_else(|e| e.into_inner()).is_some() && with(|a| { let free = a.state.now.is_empty(); if free { (a.state.now, a.state.done, a.state.total) = ("lists", 0, 0); a.state.good.clear(); } free }) {
+        Do::Find => if SITE.lock().unwrap_or_else(|e| e.into_inner()).is_some() && with(|a| { let free = a.state.now.is_empty(); if free { (a.state.now, a.state.done, a.state.total) = ("site", 0, 0); } free }) {
             STOP.store(false, Relaxed);
             std::thread::spawn(|| { find(); with(|a| { a.state.now = ""; a.state.when = now(); }); });
         },
@@ -60,9 +61,29 @@ fn many<T: Send + Sync>(l: &[T], threads: usize, each: impl Fn(&T) -> bool + Syn
         let _ = std::thread::Builder::new().stack_size(256 * 1024).spawn_scoped(s, || while !over.load(Relaxed) && !STOP.load(Relaxed) { let Some(t) = l.get(next.fetch_add(1, Relaxed)) else { break }; if !each(t) { over.store(true, Relaxed); } });
     });
 }
+/// The list of the website is asked for again after so many seconds.
+const AGAIN: i64 = 1800;
+/// Somebody signed in or out. The list is fetched at once, so it is there before the page is opened.
+pub fn site(to: Option<(String, String)>) {
+    { let mut s = SITE.lock().unwrap_or_else(|e| e.into_inner()); if *s == to { return; } *s = to.clone(); }
+    with(|a| { a.asked = 0; a.state.good.clear(); a.state.when = 0; a.state.error.clear(); }); if to.is_some() { load(); }
+}
+/// Only the website, never the public lists: those are looked through when the person presses for it.
+fn load() {
+    if SITE.lock().unwrap_or_else(|e| e.into_inner()).is_none() || !with(|a| { let free = a.state.now.is_empty(); if free { a.state.now = "site"; a.asked = now(); } free }) { return; }
+    std::thread::spawn(|| { from_account(); with(|a| a.state.now = ""); });
+}
+/// Asks the website with the key of the account. True: its list is here.
+fn from_account() -> bool {
+    let site = || SITE.lock().unwrap_or_else(|e| e.into_inner()).clone(); let Some(was) = site() else { return false };
+    let (l, why) = match fetch::ask("GET", &was.0, &was.1, "") { Ok((200, t)) => (from_site(&t), "The website has no servers at the moment."), Ok((401, _)) => (vec![], "The website does not know this sign-in any more. Sign in again."), _ => (vec![], "The website does not answer at the moment.") };
+    // Meanwhile somebody signed out, or in as another one.
+    if site().as_ref() != Some(&was) { with(|a| a.asked = 0); return false; }
+    with(|a| { a.asked = now(); if l.is_empty() { a.state.error = why.into(); return false; } a.state.error.clear(); (a.state.done, a.state.total, a.state.found) = (l.len(), l.len(), l.len()); a.state.good = l; a.state.when = now(); true })
+}
 fn find() {
-    let site = SITE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(l) = site.and_then(|(url, key)| fetch::ask("GET", &url, &key, "").ok()).filter(|a| a.0 == 200).map(|a| from_site(&a.1)).filter(|l| !l.is_empty()) { with(|a| { (a.state.done, a.state.total, a.state.found) = (l.len(), l.len(), l.len()); a.state.good = l; }); return; }
+    if from_account() { return; }
+    with(|a| { a.state.now = "lists"; a.state.good.clear(); });
     if with(|a| now() - a.fetched > FRESH || a.seen.is_empty()) {
         with(|a| { a.seen.clear(); a.files.clear(); a.state.found = 0; for s in &mut a.state.sources { (s.count, s.error) = (None, String::new()); } });
         let l: Vec<_> = lines().enumerate().collect();
