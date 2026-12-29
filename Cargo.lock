@@ -4043,7 +4043,7 @@ dependencies = [
 
 [[package]]
 name = "pcpiper-native"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "arboard",
  "fontique",
@@ -4062,7 +4062,7 @@ dependencies = [
 
 [[package]]
 name = "pcpiper-ui"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "image",
  "serde",
@@ -6780,7 +6780,7 @@ dependencies = [
 
 [[package]]
 name = "whoisthere-app"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "png 0.17.16",
  "serde",
@@ -6794,7 +6794,7 @@ dependencies = [
 
 [[package]]
 name = "whoisthere-core"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "aes",
  "flate2",
@@ -6813,7 +6813,7 @@ dependencies = [
 
 [[package]]
 name = "whoisthere-model"
-version = "0.0.2"
+version = "0.0.3"
 dependencies = [
  "serde",
 ]

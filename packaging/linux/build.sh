@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds PcPiper-<version>-linux-<x64|arm64>.deb and .rpm into ./output, on the kind of computer they are for.
+# Builds PcPiper-linux-<version>-<x64|arm64>.deb and .rpm into ./output, on the kind of computer they are for.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -33,7 +33,7 @@ Homepage: https://github.com/QudsLab/PcPiper
 Description: $text
  $more
 C
-dpkg-deb --root-owner-group --build "$deb_root" "output/PcPiper-$version-linux-$chip.deb"
+dpkg-deb --root-owner-group --build "$deb_root" "output/PcPiper-linux-$version-$chip.deb"
 
 cat > "$work/pcpiper.spec" <<C
 Name: pcpiper
@@ -57,5 +57,5 @@ cp -a $root/. %{buildroot}/
 %doc /usr/share/doc/pcpiper
 C
 rpmbuild -bb --target "$rpm" --define "_topdir $work/rpm" --define "_build_id_links none" --define "__strip /bin/true" --buildroot "$work/rpmroot" "$work/pcpiper.spec" > "$work/rpm.log" 2>&1 || { cat "$work/rpm.log"; exit 1; }
-cp "$work"/rpm/RPMS/*/*.rpm "output/PcPiper-$version-linux-$chip.rpm"
+cp "$work"/rpm/RPMS/*/*.rpm "output/PcPiper-linux-$version-$chip.rpm"
 ls -l output

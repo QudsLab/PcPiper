@@ -6,6 +6,7 @@
 #[cfg(not(all(any(windows, target_os = "linux", target_os = "macos"), target_pointer_width = "64")))]
 compile_error!("Only 64-bit Windows, Linux and macOS are supported. A new platform needs its own version of the `win` module.");
 
+pub mod deep;
 pub mod disk;
 pub mod engine;
 pub mod free;
@@ -26,6 +27,7 @@ pub mod record;
 pub mod relay;
 pub mod same;
 pub mod store;
+pub mod tested;
 pub mod tor;
 pub mod vpn;
 #[cfg(windows)]

@@ -1,5 +1,17 @@
 # Changes
 
+## 0.0.3, 29 December 2026
+
+- PcPiper updates itself on Windows: it looks when it starts and when you open it, and installs a new version once its window is closed. Your history and settings stay. Settings has a switch for it, and "Update now" does not wait.
+- Files are named after their system: `PcPiper-win`, `PcPiper-mac` and `PcPiper-linux`, then the version and the processor.
+- The first page asks only for a name; the button for a random one and the list of what is sent are gone from it. Server details and tips are on, with a switch in the settings.
+- What a speed test sends and receives stands under "Internet speed test" in every list, no longer under PcPiper. Tests from before are moved there too.
+- Your profile has a button of its own at the top: account, name, and what comes with it. It is out of the settings.
+- Packets: a conversation is put together in order and can be saved. "Timeline" draws it, "Files" takes out pages, pictures and downloads that came without encryption, and "Answer times" shows where waiting comes from.
+- Packets: the right mouse button lists only an app or server, or leaves it out. The list can be saved as a table.
+- Notices and settings say what they do in fewer and simpler words, and the cards of the settings stand even.
+- Fixed: a whole address in the filter, such as `ip:1.2.3.4`, also found 1.2.3.40.
+
 ## 0.0.2, 29 December 2026
 
 - Whoever changes PcPiper and passes it on keeps the credit to it and gives the new program its own name and logo. The terms are in NOTICE.md; the license stays the GPL-3.0.

@@ -5,7 +5,7 @@ use whoisthere_model::*;
 
 /// What a line of the menu does.
 #[derive(Clone, Debug)]
-pub enum Act { /** The sheet of an app. */ Open(String), Why(Talk), Copy(String), /** In the program of the system for files. */ Show(String), Block(String, String, bool), /** Number, when it began, name. */ End(u32, i64, String), Land(String), /** App and address. */ Packets(String, String), Work(&'static str, String, Job), Page(usize), /** The own place on the map. */ Home(Option<String>) }
+pub enum Act { /** The sheet of an app. */ Open(String), Why(Talk), Copy(String), /** In the program of the system for files. */ Show(String), Block(String, String, bool), /** Number, when it began, name. */ End(u32, i64, String), Land(String), /** App and address. */ Packets(String, String), /** What the page of the packets does itself. */ Pack(&'static str, String), Work(&'static str, String, Job), Page(usize), /** The own place on the map. */ Home(Option<String>) }
 #[derive(Clone, Debug)]
 pub struct Item { pub sign: &'static str, pub text: String, pub act: Act, /** Can not be taken back, so it is asked once more. */ pub sure: bool, /** A line stands above it. */ pub apart: bool }
 pub fn item(sign: &'static str, text: impl Into<String>, act: Act) -> Item { Item { sign, text: text.into(), act, sure: false, apart: false } }

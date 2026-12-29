@@ -32,7 +32,7 @@ https://github.com/user-attachments/assets/5d8c70d8-f28b-4205-9623-648063b78d18
 | :---: | --- | --- |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/map.svg" width="22" height="22" alt=""></a> | **Who is online right now?** | A live map and graph of every app, server and country, and a history as long as you want |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/traffic.svg" width="22" height="22" alt=""></a> | **What made it slow at 3 o'clock?** | Click that moment: processor, memory, graphics, disk and network, app by app |
-| <a href="https://pcpiper.qudslab.com"><img src="docs/icons/packets.svg" width="22" height="22" alt=""></a> | **Why does this app talk to that server?** | The name it asked for, who owns the address, and the packets themselves in plain words |
+| <a href="https://pcpiper.qudslab.com"><img src="docs/icons/packets.svg" width="22" height="22" alt=""></a> | **Why does this app talk to that server?** | The name it asked for, who owns the address, and the packets themselves in plain words, with the files and answer times in them |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/firewall.svg" width="22" height="22" alt=""></a> | **Can I stop it?** | One switch for each app, one red button for everything |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/vpn.svg" width="22" height="22" alt=""></a> | **Can only my browser use Tor?** | Yes. Tor, WireGuard, OpenVPN or a proxy, for the apps you choose |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/disk.svg" width="22" height="22" alt=""></a> | **Where did my disk go?** | The whole drive as a map, copies found, junk cleaned |
@@ -52,11 +52,14 @@ What it writes down stays on your computer; [what can be sent, and when](docs/ho
 
 ## Get it
 
-| System | File |
-| --- | --- |
-| **Windows** 10, 11 | [`PcPiper-…-setup.exe`](https://github.com/QudsLab/PcPiper/releases), also for ARM |
-| **Linux** | [`.deb` or `.rpm`](https://github.com/QudsLab/PcPiper/releases), x64 and ARM |
-| **macOS** 11 and newer | [`.dmg`](https://github.com/QudsLab/PcPiper/releases), Apple chip and Intel |
+| System | Intel, AMD | ARM, Apple chip |
+| --- | --- | --- |
+| **Windows** 10, 11 | [`PcPiper-win-…-x64.exe`](https://github.com/QudsLab/PcPiper/releases/latest) | [`PcPiper-win-…-arm64.exe`](https://github.com/QudsLab/PcPiper/releases/latest) |
+| **macOS** 11 and newer | [`PcPiper-mac-…-x64.dmg`](https://github.com/QudsLab/PcPiper/releases/latest) | [`PcPiper-mac-…-arm64.dmg`](https://github.com/QudsLab/PcPiper/releases/latest) |
+| **Debian, Ubuntu, Mint** | [`PcPiper-linux-…-x64.deb`](https://github.com/QudsLab/PcPiper/releases/latest) | [`PcPiper-linux-…-arm64.deb`](https://github.com/QudsLab/PcPiper/releases/latest) |
+| **Fedora, openSUSE** | [`PcPiper-linux-…-x64.rpm`](https://github.com/QudsLab/PcPiper/releases/latest) | [`PcPiper-linux-…-arm64.rpm`](https://github.com/QudsLab/PcPiper/releases/latest) |
+
+On Windows it keeps itself up to date after that.
 
 Every file is under [Releases](https://github.com/QudsLab/PcPiper/releases), with its SHA-256. Or [build it yourself](docs/install.md).
 

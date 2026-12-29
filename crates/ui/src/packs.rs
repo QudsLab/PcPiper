@@ -30,14 +30,14 @@ fn row(ui: &mut Ui, cx: &mut Cx, names: &Names, c: R, k: &Packet, one: bool, on:
 
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
-pub struct Said { out: bool, text: String }
+pub struct Said { out: bool, text: String, /** So many bytes behind it are no text. */ rest: u64, /** And so many were not kept. */ gone: u64 }
 /// Text, when most of it is text.
 fn readable(d: &[u8]) -> Option<String> { let good = d.iter().filter(|b| matches!(b, 9 | 10 | 13 | 32..=126)).count(); (d.len() > 3 && good * 10 >= d.len() * 9).then(|| String::from_utf8_lossy(d).replace('\r', "")) }
 /// The open packet: which part of it is shown, and which field was pressed.
 #[derive(Default)]
-struct View { part: usize, mark: Option<usize>, /** The conversation is still being read. */ wait: bool }
+struct View { part: usize, mark: Option<usize>, /** The conversation is still being read. */ wait: bool, /** It lies on the disk, so all of it can be saved. */ kept: bool }
 #[derive(PartialEq)]
-enum Did { No, Shut, Follow }
+enum Did { No, Shut, Follow, Save }
 /// All of its bytes as numbers and letters. `mark`: these are lit.
 fn dump(ui: &mut Ui, key: Id, p: R, b: &[u8], mark: Option<(usize, usize)>) {
     let t = ui.t; let one = wide("0", 12.0, N); let each = if p.w > 48.0 + one * 66.0 + 12.0 { 16 } else { 8 }; let letters = 44.0 + one * (each as f32 * 3.0 + 1.0);
@@ -50,14 +50,15 @@ fn dump(ui: &mut Ui, key: Id, p: R, b: &[u8], mark: Option<(usize, usize)>) {
 }
 /// One packet taken apart. A press on a field lights its bytes.
 #[allow(clippy::too_many_arguments)]
-fn open(ui: &mut Ui, cx: &mut Cx, to: &'static str, c: R, names: &Names, k: &Packet, v: &mut View, said: Option<&[Said]>, gap: Option<f64>) -> Did {
+fn open(ui: &mut Ui, cx: &mut Cx, to: &'static str, c: R, names: &Names, k: &Packet, v: &mut View, said: Option<(&[Said], &[tell::Step])>, gap: Option<f64>) -> Did {
     let t = ui.t; let mut did = Did::No; ui.rect(c, t.inner(), t.hair2, 9.0); let mut p = c.inset(14.0, 10.0); let small = c.h < 260.0; let mut h = p.cut_top(34.0);
     let x = h.cut_right(28.0); if ui.spot(id(to, "packet close"), r(x.x, x.mid() - 14.0, 28.0, 28.0), "Close", 7.0, 0, t.raise).click { did = Did::Shut; } ui.sign("close", x.x + 8.0, x.mid() - 6.0, 12.0, t.soft);
-    let narrow = p.w < 620.0; let mut tabs = vec!["Packet", "Bytes"]; if said.is_some() { tabs.push("Conversation"); } let v_part = v.part.min(tabs.len() - 1);
+    let narrow = p.w < 620.0; let mut tabs = vec!["Packet", "Bytes"]; if said.is_some() { tabs.extend([if narrow { "Talk" } else { "Conversation" }, "Timeline"]); } let v_part = v.part.min(tabs.len() - 1);
     let path = cx.path_of(&k.app); let name = host(cx, names, &k.ip).unwrap_or(k.ip.clone()); let title = format!("{} {} {name}", if k.title.is_empty() { "Unknown" } else { &k.title }, if k.out { "to" } else { "from" });
     let mut bar = if narrow && !small { p.cut_top(38.0) } else { let w = Ui::pick_width(&tabs) + 160.0; h.cut_right(w.min(h.w * 0.6)) };
     cx.icon(ui, &path, h.x, h.mid(), 20.0); ui.text(r(h.x + 30.0, h.y, h.w - 30.0, h.h), &title, 14.0, t.ink, B, AL); if let Some(i) = ui.pick_l(&format!("{to} packet part"), &mut bar, &tabs, v_part) { v.part = i; }
-    if said.is_some() && k.port != 0 && ui.press_r(id(to, "follow"), &mut bar, "Follow", "find", How::Plain) { did = Did::Follow; } p.cut_top(if small { 4.0 } else { 8.0 });
+    let small_press = |ui: &mut Ui, bar: &mut R, key: &str, sign: &str, say: &str| { let c = bar.cut_right(32.0); bar.cut_right(8.0); let c = r(c.x, c.mid() - 16.0, 32.0, 32.0); let hit = ui.spot(id(to, key), c, say, 8.0, 0, t.raise); ui.rect(c, 0, t.hair2, 8.0); ui.sign(sign, c.x + 8.0, c.y + 8.0, 16.0, t.ink); if hit.over { ui.tip(&[(say.into(), 0, false)]); } hit.click };
+    if said.is_some() && k.port != 0 && small_press(ui, &mut bar, "follow", "find", "List only this conversation") { did = Did::Follow; } if said.is_some() && !k.udp && k.port != 0 && !v.wait && v.kept && small_press(ui, &mut bar, "save talk", "save", "Save what was said as a file") { did = Did::Save; } p.cut_top(if small { 4.0 } else { 8.0 });
     let all = apart::whole(k); let l = apart::fields(k); let mark = v.mark.and_then(|i| l.get(i)).map(|f| f.at);
     match v_part {
         0 => {
@@ -74,10 +75,23 @@ fn open(ui: &mut Ui, cx: &mut Cx, to: &'static str, c: R, names: &Names, k: &Pac
             if let Some(c) = low { ui.line(c.x, c.y - 7.0, c.w); dump(ui, id(to, "bytes low"), c, &all, mark); }
         }
         1 => dump(ui, id(to, "bytes"), p, &all, mark),
-        _ => { let l = said.unwrap_or(&[]); if v.wait { ui.loads(p, "Reading the conversation"); return did; } if l.is_empty() { ui.none(p, match tell::seal(k.port, k.udp, &k.data) { tell::SEALED => "It is encrypted, so only the two ends can read what they say.", tell::EMPTY => "Nothing that can be read was kept of it.", _ => "It is not text, and not in a language that PcPiper knows." }); } ui.flow(id(to, "said"), p, |ui, p| { let mut y = p.y; for s in l { ui.sign(if s.out { "up" } else { "in" }, p.x, y + 4.0, 12.0, if s.out { t.tx } else { t.rx }); for line in s.text.lines().take(60) { let h = ui.para(r(p.x + 22.0, y, p.w - 40.0, 0.0), &line.chars().take(400).collect::<String>(), 12.5, if s.out { t.ink } else { t.body }); y += h; } y += 8.0; } y - p.y }); }
+        3 => { let l = said.map_or(&[][..], |s| s.1); if v.wait { ui.loads(p, "Reading the conversation"); return did; } steps(ui, id(to, "steps"), p, k, l, &name); }
+        _ => { let l = said.map_or(&[][..], |s| s.0); if v.wait { ui.loads(p, "Reading the conversation"); return did; } if l.is_empty() { ui.none(p, match tell::seal(k.port, k.udp, &k.data) { tell::SEALED => "It is encrypted, so only the two ends can read what they say.", tell::EMPTY => "Nothing that can be read was kept of it.", _ => "It is not text, and not in a language that PcPiper knows." }); } ui.flow(id(to, "said"), p, |ui, p| { let mut y = p.y; for s in l { ui.sign(if s.out { "up" } else { "in" }, p.x, y + 4.0, 12.0, if s.out { t.tx } else { t.rx }); for line in s.text.lines().take(60) { let h = ui.para(r(p.x + 22.0, y, p.w - 40.0, 0.0), &line.chars().take(400).collect::<String>(), 12.5, if s.out { t.ink } else { t.body }); y += h; } let more = match (s.rest, s.gone) { (0, 0) => String::new(), (0, g) => format!("{} of it were not kept", bytes(g as f64)), (n, _) => format!("then {} that are no text", bytes(n as f64)) }; if !more.is_empty() { ui.word(r(p.x + 22.0, y, p.w - 40.0, 20.0), &more, 12.0, t.faint); y += 20.0; } y += 8.0; } y - p.y }); }
     } did
 }
 
+/// A conversation as a ladder: this computer on the left, the other side on the right, and each packet a line between them.
+fn steps(ui: &mut Ui, key: Id, mut p: R, k: &Packet, l: &[tell::Step], name: &str) {
+    const EACH: f32 = 34.0; let t = ui.t; if l.is_empty() { return ui.none(p, "Nothing of it was kept."); } let h = p.cut_top(24.0); let (a, z) = (p.x + 74.0, p.right() - 74.0); let half = (z - a) / 2.0 - 8.0;
+    ui.text(r(a - 4.0, h.y, half, h.h), "This computer", 12.5, t.soft, B, AL); ui.text(r(a + 100.0, h.y, z - a - 96.0, h.h), name, 12.5, t.soft, B, AR); let first = l[0].ts;
+    ui.scroll(key, p, l.len() as f32 * EACH + 6.0, |ui, q| for (i, s) in l.iter().enumerate() {
+        let c = r(q.x, q.y + i as f32 * EACH, q.w - 10.0, EACH); if !ui.seen(c) { continue; } let ink = if s.out { t.tx } else { t.rx }; let on = (s.ts - k.ts).abs() < 1e-6 && s.out == k.out; if on { ui.rect(c, t.lit(), 0, 5.0); } ui.rect(r(a, c.y, 1.0, EACH), t.hair2, 0, 0.0); ui.rect(r(z, c.y, 1.0, EACH), t.hair2, 0, 0.0);
+        let after = (s.ts - first) * 1000.0; let say = if after < 1000.0 { format!("{after:.1} ms") } else { format!("{:.2} s", after / 1000.0) }; ui.num(r(c.x, c.y + 13.0, 66.0, 18.0), &say, 11.0, t.faint); if s.size > 0 { ui.num(r(z + 6.0, c.y + 13.0, c.right() - z - 8.0, 18.0), &bytes(s.size as f64), 11.0, t.faint); }
+        ui.text(r(a + 8.0, c.y + 3.0, z - a - 16.0, 19.0), &s.does, 12.5, if s.size > 0 || !matches!(s.does.as_str(), "Got it") { t.ink } else { t.faint }, W, AC); ui.rect(r(a + 4.0, c.y + 24.0, z - a - 7.0, 1.5), thin(ink, if s.size > 0 { 1.0 } else { 0.5 }), 0, 0.0); ui.dot(if s.out { z } else { a + 0.5 }, c.y + 24.75, 7.0, ink);
+        // A long silence is said, because that is mostly what one looks for.
+        if let Some(b) = i.checked_sub(1).map(|b| l[b].ts) { if s.ts - b > 1.0 { ui.rect(r(a - 2.5, c.y, 6.0, 2.0), t.bad, 0, 1.0); ui.rect(r(z - 2.5, c.y, 6.0, 2.0), t.bad, 0, 1.0); } }
+    });
+}
 /// What came last, for as long as somebody looks.
 #[derive(Default)]
 pub struct Packs { l: VecDeque<Packet>, last: u64, error: String, still: bool, names: Names, /** The one that is open. It stays, also when the list has gone on without it. */ on: Option<Packet>, view: View }
@@ -126,6 +140,25 @@ struct Trouble { what: String, about: String, grade: u8, n: u64, at: Vec<Spot> }
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 struct Spot { ts: f64, app: String, ip: String, port: u16, local: u16, say: String }
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+struct Item { key: String, ts: f64, app: String, title: String, host: String, name: String, kind: String, size: u64, whole: bool, ip: String, port: u16, local: u16 }
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+struct Files { list: Vec<Item>, more: bool }
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+struct Wait { what: String, about: String, n: u64, middle: f64, slow: f64, steps: [u64; 6], at: Vec<Late> }
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+struct Late { ts: f64, ms: f64, app: String, title: String, ip: String, port: u16, local: u16, say: String }
+#[derive(Clone)]
+enum Dug { Files(Files), Waits(Vec<Wait>), Bad(String) }
+/// What was found by looking deeper, and for which choice.
+#[derive(Default)]
+struct Dig { /** One is on its way: for this choice. */ out: Option<String>, got: Option<(String, Rc<Dug>)> }
+const DIGS: [[&str; 2]; 2] = [["files", "files file"], ["waits", "waits file"]];
+fn ms(v: f64) -> String { if v < 10.0 { format!("{v:.1} ms") } else if v < 1000.0 { format!("{v:.0} ms") } else { format!("{:.1} s", v / 1000.0) } }
 const KEEP: [(u32, &str); 5] = [(30, "30 min"), (1440, "24 hours"), (10080, "Week"), (43200, "Month"), (525600, "Year")];
 /// How long packets stay: to choose from.
 pub fn keeps() -> [&'static str; 5] { KEEP.map(|k| k.1) }
@@ -144,21 +177,29 @@ const FINDS: [&str; 3] = ["", "find", "find file"];
 
 /// The page.
 #[derive(Default)]
-pub struct Packets { /** They should stay for less time, but then older ones go. */ fewer: Option<u32>, live: Packs, part: usize, pub state: Recording, known: bool, found: [Option<Rc<Found>>; 3], bad: String, want: Want, /** The lists beside it as they were before one of them was chosen, so another one can be chosen at once. */ before: [Vec<Part>; 4], pull: Option<(f32, f32)>, on: [Option<Packet>; 3], view: View, side: usize, whole: Option<Packet>, said: Option<Vec<Said>>, asked: [String; 3], /** What the question on its way is about, and what the numbers on the page are about. */ sent: [String; 3], has: [String; 3], /** Since when the page waits for others. */ since: Option<f64>, stamp: u64, saving: bool, file: Option<(String, u64, u64)>, opening: bool, check: [Option<Result<Vec<Trouble>, String>>; 3], checking: bool, /** One of the troubles is unfolded. */ seen: Option<usize>, help: bool }
+pub struct Packets { /** They should stay for less time, but then older ones go. */ fewer: Option<u32>, live: Packs, part: usize, pub state: Recording, known: bool, found: [Option<Rc<Found>>; 3], bad: String, want: Want, /** The lists beside it as they were before one of them was chosen, so another one can be chosen at once. */ before: [Vec<Part>; 4], pull: Option<(f32, f32)>, on: [Option<Packet>; 3], view: View, side: usize, whole: Option<Packet>, said: Option<Vec<Said>>, asked: [String; 3], /** What the question on its way is about, and what the numbers on the page are about. */ sent: [String; 3], has: [String; 3], /** Since when the page waits for others. */ since: Option<f64>, stamp: u64, saving: bool, file: Option<(String, u64, u64)>, opening: bool, check: [Option<Result<Vec<Trouble>, String>>; 3], checking: bool, /** One of the troubles is unfolded. */ seen: Option<usize>, help: bool, /** All together, files, answer times. */ tab: usize, digs: [[Dig; 2]; 2], steps: Vec<tell::Step>, /** To be put into the search. */ look: Option<String> }
 impl Packets {
     /// For pictures: the kept ones, and only the last seconds of them.
     pub fn show(&mut self, last: Option<f64>) { self.part = KEPT; self.want.span = last.zip(self.found[KEPT].as_ref()).map(|(s, f)| (f.last - s, f.last)); }
     /// Only those of an app, or of its talk with one address.
     pub fn only(&mut self, app: String, ip: String) { self.want = Want { app, ip, ..Default::default() }; self.before = Default::default(); self.part = usize::from(self.state.on); }
+    /// What the menu of a packet or of the saving asks for.
+    pub fn does(&mut self, cx: &mut Cx, what: &'static str, s: String) {
+        match what { "app" => { self.want.app = s; self.before[0].clear(); } "ip" => { self.want.ip = s; self.before[1].clear(); } "look" => self.look = Some(s), _ => { self.saving = true; let q = serde_json::from_str::<serde_json::Value>(&s).unwrap_or_default(); cx.job("packs", what, Job::Tool(json!({ "packets": q }))); } }
+    }
     pub fn got(&mut self, cx: &mut Cx, what: &str, a: Answer) {
+        if let Some((d, side)) = DIGS.iter().enumerate().find_map(|(d, w)| w.iter().position(|w| *w == what).map(|s| (d, s))) {
+            let g = &mut self.digs[d][side]; let Some(key) = g.out.take() else { return }; let v = match a { Answer::Json(v) if d == 0 => serde_json::from_value(v).map(Dug::Files).unwrap_or_else(|e| Dug::Bad(e.to_string())), Answer::Json(v) => serde_json::from_value(v).map(Dug::Waits).unwrap_or_else(|e| Dug::Bad(e.to_string())), Answer::Bad(e) => Dug::Bad(e), _ => return }; g.got = Some((key, Rc::new(v))); return;
+        }
         match (what, a) {
+            ("saved", Answer::Json(v)) => { self.saving = false; if let Some(n) = v["size"].as_f64() { cx.say(if v["cut"] == true { format!("Only the first {} were saved, there is more than that.", bytes(n)) } else { format!("{} saved.", bytes(n)) }); } } ("saved", Answer::Bad(e)) => { self.saving = false; cx.say(e); }
             ("packets", a) => self.live.got(a), ("record", Answer::Reply(Reply::Record(s))) => { if !self.known && s.on { self.part = KEPT; } self.known = true; self.state = s; }
             ("find", Answer::Json(v)) => { self.bad.clear(); self.has[KEPT] = self.sent[KEPT].clone(); self.found[KEPT] = serde_json::from_value(v).ok().map(Rc::new); } ("find file", Answer::Json(v)) => { self.bad.clear(); self.has[FILE] = self.sent[FILE].clone(); self.found[FILE] = serde_json::from_value(v).ok().map(Rc::new); } ("find" | "find file", Answer::Bad(e)) => { let i = if what == "find" { KEPT } else { FILE }; self.has[i] = self.sent[i].clone(); self.bad = e; }
-            ("whole", Answer::Bad(e)) => { self.said = Some(vec![]); cx.say(e); }
-            ("whole", Answer::Json(v)) => { self.whole = serde_json::from_value(v["packet"].clone()).ok(); self.said = Some(serde_json::from_value(v["said"].clone()).unwrap_or_default()); }
+            ("whole", Answer::Bad(e)) => { self.said = Some(vec![]); self.steps.clear(); cx.say(e); }
+            ("whole", Answer::Json(v)) => { self.whole = serde_json::from_value(v["packet"].clone()).ok(); self.said = Some(serde_json::from_value(v["said"].clone()).unwrap_or_default()); self.steps = serde_json::from_value(v["steps"].clone()).unwrap_or_default(); }
             ("check" | "check file", a) => { self.checking = false; self.check[if what == "check" { KEPT } else { FILE }] = match a { Answer::Json(v) => Some(serde_json::from_value(v).map_err(|e| e.to_string())), Answer::Bad(e) => Some(Err(e)), _ => None }; }
             ("open", Answer::Json(v)) => { self.opening = false; if let Some(n) = v["name"].as_str() { self.bad.clear(); self.side = 1; self.file = Some((n.into(), v["n"].as_u64().unwrap_or(0), v["other"].as_u64().unwrap_or(0))); (self.found[FILE], self.on[FILE], self.check[FILE], self.want, self.before) = Default::default(); self.asked[FILE].clear(); cx.stale("packs", "find file"); } } ("open", Answer::Bad(e)) => { self.opening = false; self.file = None; self.found[FILE] = None; cx.say(e); }
-            ("pcap", Answer::Json(v)) => { self.saving = false; if let Some(n) = v["n"].as_u64() { cx.say(format!("{} packets saved. Wireshark and others can open the file.", count(n))); } } ("pcap", Answer::Bad(e)) => { self.saving = false; cx.say(e); }
+            ("pcap", Answer::Json(v)) => { self.saving = false; if let Some(n) = v["n"].as_u64() { cx.say(format!("{} packets saved.", count(n))); } } ("csv", Answer::Json(v)) => { self.saving = false; if let Some(n) = v["n"].as_u64() { cx.say(format!("{} packets saved as a table.", count(n))); } } ("pcap" | "csv", Answer::Bad(e)) => { self.saving = false; cx.say(e); }
             _ => {}
         }
     }
@@ -171,7 +212,8 @@ impl Packets {
         else { let on = self.state.on; if ui.press_r(id("packs record", 0), &mut bar, if on { "Stop keeping" } else { "Keep packets" }, if on { "pause" } else { "record" }, if on { How::Red } else { How::Main }) { if !cx.counted() && !on { cx.count(); } else { self.state.on = !on; cx.ask("packs", "record", Request::Record { on: Some(!on), minutes: None, clear: false }); if !on { self.part = KEPT; } } } }
         let find = id("pack find", 0);
         if part == LIVE { let s = self.live.still; if ui.press_r(id("packs still", 0), &mut bar, if s { "Resume" } else { "Pause" }, if s { "play" } else { "pause" }, if s { How::Red } else { How::Plain }) { self.live.still = !s; } if ui.press_r(id("packs clear", 0), &mut bar, "Clear", "", How::Plain) { self.live.l.clear(); self.stamp = 0; } }
-        else { let some = self.found[part].as_ref().is_some_and(|f| f.n > 0); if ui.press_r(id("packs pcap", 0), &mut bar, if self.saving { "Saving…" } else { "Save as pcap" }, "save", if some && !self.saving { How::Plain } else { How::Off }) { self.saving = true; let w = self.want.json(&ui.typed(find).trim().to_lowercase(), 1); cx.job("packs", "pcap", Job::Tool(json!({ "packets": { "pcap": w, "file": part == FILE } }))); } }
+        else { let some = self.found[part].as_ref().is_some_and(|f| f.n > 0); if ui.press_r(id("packs pcap", 0), &mut bar, if self.saving { "Saving…" } else { "Save" }, "save", if some && !self.saving { How::Plain } else { How::Off }) { use crate::menu::{item, Act}; let w = self.want.json(&ui.typed(find).trim().to_lowercase(), 1); let q = |k: &str| json!({ k: w, "file": part == FILE }).to_string(); cx.menu(ui.mouse, vec![item("packets", "Packets as pcap, for any analyser", Act::Pack("pcap", q("pcap"))), item("log", "List as a table (CSV)", Act::Pack("csv", q("csv")))]); } }
+        if let Some(s) = self.look.take() { let was = ui.typed(find); let was = was.trim(); ui.put(find, &if was.is_empty() { s } else { was.split(" or ").map(|w| format!("{} {s}", w.trim())).collect::<Vec<_>>().join(" or ") }); ui.again(0.008); }
         let q = bar.cut_right(32.0); if ui.spot_on(id("packs help", 0), r(q.x, q.mid() - 16.0, 32.0, 32.0), "What can be looked for", 8.0, if self.help { t.lit() } else { 0 }, t.raise, self.help).click { self.help = !self.help; } ui.sign("why", q.x + 8.0, q.mid() - 8.0, 16.0, t.soft); bar.cut_right(6.0); let w = bar.w.min(420.0); let q = ui.find_r(find, &mut bar, "chrome, port:443, size>1000, not dns", w);
         ui.rect(r(at.x + 1.0, p.y - 1.0, at.w - 2.0, 1.0), t.hair2, 0, 0.0);
         if self.help { const HELP: [(&str, &str); 8] = [("chrome", "an app, a server or a text inside"), ("app:chrome", "only the app"), ("server:example.com", "only the server or its address"), ("port:443", "a port on either side"), ("size>1000", "larger ones, also size<100"), ("tcp udp dns http tls ping", "the protocol"), ("in out readable encrypted", "the way, and what is inside"), ("not dns, a or b", "leave out, one or the other")]; let n = if p.w > 1100.0 { 4 } else { 2 }; let c = p.cut_top(8.0 + (8 / n) as f32 * 42.0); for (i, (a, b)) in HELP.iter().enumerate() { let e = r(c.x, c.y + 8.0 + (i / n) as f32 * 42.0, c.w, 38.0).col(i % n, n, 14.0); if ui.spot(id("packs example", i), r(e.x - 6.0, e.y, e.w, 38.0), a, 6.0, 0, t.raise).click { ui.put(find, ["chrome", "app:chrome", "server:example.com", "port:443", "size>1000", "dns", "encrypted", "not dns"][i]); } ui.text(r(e.x, e.y + 1.0, e.w, 18.0), a, 12.5, t.ink, N, AL); ui.word(r(e.x, e.y + 18.0, e.w, 18.0), b, 12.0, t.soft); } ui.line(p.x, p.y, p.w); }
@@ -194,8 +236,9 @@ impl Packets {
         self.parts(ui, cx, left, &f); if late { let mut c = p; c.cut_top(38.0); ui.loads(c, "Reading the packets of this choice"); } self.list(ui, cx, p, part, &f, late, low.as_ref().map(|k| (k.n, k.local)), !q.is_empty());
         let Some(pane) = pane else { return }; let Some(k) = low else { return self.whole_view(ui, cx, pane, part, &f) };
         let gap = f.list.iter().rev().find(|p| p.ts < k.ts && (&p.ip, p.port, p.local) == (&k.ip, k.port, k.local)).map(|p| k.ts - p.ts);
-        let (full, said) = if part == LIVE { let mut l: Vec<Said> = vec![]; for p in self.live.l.iter().filter(|p| (&p.ip, p.port, p.local) == (&k.ip, k.port, k.local)) { if let Some(s) = readable(&p.data) { match l.last_mut() { Some(x) if x.out == p.out => x.text += &s, _ => l.push(Said { out: p.out, text: s }) } } } (k.clone(), l) } else { (self.whole.clone().filter(|w| w.ts == k.ts).unwrap_or(k.clone()), self.said.clone().unwrap_or_default()) };
-        self.view.wait = part != LIVE && self.said.is_none(); match open(ui, cx, "packs", pane, &f.names, &full, &mut self.view, Some(&said), gap) { Did::Shut => self.on[part] = None, Did::Follow => self.want.talk = Some((k.ip.clone(), k.port, k.local)), Did::No => {} }
+        let (full, said) = if part == LIVE { let mut l: Vec<Said> = vec![]; for p in self.live.l.iter().filter(|p| (&p.ip, p.port, p.local) == (&k.ip, k.port, k.local)) { if let Some(s) = readable(&p.data) { match l.last_mut() { Some(x) if x.out == p.out => x.text += &s, _ => l.push(Said { out: p.out, text: s, ..Default::default() }) } } } (k.clone(), l) } else { (self.whole.clone().filter(|w| w.ts == k.ts).unwrap_or(k.clone()), self.said.clone().unwrap_or_default()) };
+        let ladder: Vec<tell::Step> = if part == LIVE { self.live.l.iter().filter(|p| (&p.ip, p.port, p.local) == (&k.ip, k.port, k.local)).map(tell::step).collect() } else { self.steps.clone() };
+        (self.view.wait, self.view.kept) = (part != LIVE && self.said.is_none(), part != LIVE); match open(ui, cx, "packs", pane, &f.names, &full, &mut self.view, Some((&said, &ladder)), gap) { Did::Save => { self.saving = true; cx.job("packs", "saved", Job::Tool(json!({ "packets": { "file": part == FILE, "talk": { "from": k.ts, "to": k.ts, "ip": k.ip, "port": k.port, "local": k.local } } }))); } Did::Shut => self.on[part] = None, Did::Follow => self.want.talk = Some((k.ip.clone(), k.port, k.local)), Did::No => {} }
     }
     /// How much there is, and how long it stays.
     fn about(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, part: usize, f: &Found, late: bool) {
@@ -262,14 +305,16 @@ impl Packets {
         if late { return; }
         let h = p.cut_top(24.0); let k = cols(p.w, false); for (x, w, s) in [(8.0, 90.0, "Time"), (k.app + if k.way - k.app > 60.0 { 24.0 } else { 0.0 }, k.way - k.app, "App"), (k.with, 120.0, "With"), (k.says + 26.0, 120.0, "What it says")] { ui.word(r(h.x + x, h.y, w, h.h), s, 12.0, t.faint); } ui.text(r(h.x + k.size, h.y, 62.0, h.h), "Size", 12.0, t.faint, W, AR); ui.line(p.x, p.y, p.w - 4.0);
         if f.list.is_empty() { if self.found[part].is_none() || part == LIVE && l.is_empty() && self.live.error.is_empty() { ui.loads(p, if part == LIVE { "Listening. Packets appear here as they come" } else { "Reading the packets" }); } else { ui.none(p, if l.is_empty() { "Nothing goes over the line now. Packets appear here as they come." } else { "No packet fits this choice." }); } }
-        let mut pick = None; ui.scroll(id("packs list", part), r(p.x - 4.0, p.y, p.w + 8.0, p.h), f.list.len() as f32 * ROW, |ui, q| for (i, k) in f.list.iter().rev().enumerate() { let c = r(q.x + 4.0, q.y + i as f32 * ROW, q.w - 16.0, ROW); if !ui.seen(c) { continue; } let hit = row(ui, cx, &f.names, c, k, false, on == Some((k.n, k.local))); if hit.click { pick = Some(k.clone()); } if hit.right { let m = cx.packet_items(k); cx.menu(ui.mouse, m); } });
+        let mut pick = None; ui.scroll(id("packs list", part), r(p.x - 4.0, p.y, p.w + 8.0, p.h), f.list.len() as f32 * ROW, |ui, q| for (i, k) in f.list.iter().rev().enumerate() { let c = r(q.x + 4.0, q.y + i as f32 * ROW, q.w - 16.0, ROW); if !ui.seen(c) { continue; } let hit = row(ui, cx, &f.names, c, k, false, on == Some((k.n, k.local))); if hit.click { pick = Some(k.clone()); } if hit.right { use crate::menu::{item, Act}; let name = host(cx, &f.names, &k.ip).unwrap_or(k.ip.clone()); let mut m = vec![]; if !k.title.is_empty() { m.push(item("find", format!("Only {}", k.title), Act::Pack("app", k.app.clone()))); } m.push(item("find", format!("Only {name}"), Act::Pack("ip", k.ip.clone()))); if !k.title.is_empty() { m.push(item("blocked", format!("Leave out {}", k.title), Act::Pack("look", format!("not app:\"{}\"", k.title.to_lowercase().replace('"', ""))))); } m.push(item("blocked", format!("Leave out {name}"), Act::Pack("look", format!("not ip:{}", k.ip)))); let mut l = cx.packet_items(k); if let Some(i) = l.first_mut() { i.apart = true; } m.extend(l); cx.menu(ui.mouse, m); } });
         // The arrows go through the list, also while a packet is open.
         if pick.is_none() { if let (Some(on), true) = (on, matches!(ui.keys.as_str(), "\u{f700}" | "\u{f701}")) { if let Some(i) = f.list.iter().position(|k| (k.n, k.local) == on) { let to = if ui.keys == "\u{f700}" { i + 1 } else { i.wrapping_sub(1) }; pick = f.list.get(to).cloned(); if pick.is_some() { let y = (f.list.len() - 1 - to) as f32 * ROW; ui.scroll_to(id("packs list", part), y - p.h / 2.0); } } } }
         if let Some(k) = pick { self.view.mark = None; if on == Some((k.n, k.local)) { self.on[part] = None; } else { self.whole = None; self.said = None; if part != LIVE { cx.job("packs", "whole", Job::Tool(json!({ "packets": { "file": part == FILE, "whole": { "from": k.ts - 0.0005, "to": k.ts + 0.0005, "ip": k.ip, "port": k.port, "local": k.local, "most": 1 } } }))); } self.on[part] = Some(k); } }
     }
     /// All of them together, for as long as none is open: how much could be read by others, and what went wrong.
     fn whole_view(&mut self, ui: &mut Ui, cx: &mut Cx, c: R, part: usize, f: &Found) {
-        let t = ui.t; ui.rect(c, t.inner(), t.hair2, 9.0); let mut p = c.inset(16.0, 12.0); ui.text(p.cut_top(24.0), "All of them together", 15.0, t.ink, B, AL); ui.word(p.cut_top(22.0), "Press a packet to take it apart here.", 13.0, t.soft); p.cut_top(8.0);
+        let t = ui.t; ui.rect(c, t.inner(), t.hair2, 9.0); let mut p = c.inset(16.0, 12.0);
+        if part != LIVE { let mut h = p.cut_top(34.0); if let Some(i) = ui.pick_l("packs deep", &mut h, &["Overview", "Files", "Answer times"], self.tab) { self.tab = i; self.seen = None; } p.cut_top(8.0); if self.tab > 0 { return self.dig(ui, cx, p, part, f); } }
+        ui.text(p.cut_top(24.0), "All of them together", 15.0, t.ink, B, AL); ui.word(p.cut_top(22.0), "Press a packet to take it apart here.", 13.0, t.soft); p.cut_top(8.0);
         let ink = [t.faint, t.fresh, if t.dark { 0xff4cc38a } else { 0xff1c8a56 }, t.soft]; let all = f.seals.iter().map(|s| s[1]).sum::<u64>().max(1) as f32; let b = p.cut_top(10.0); let mut x = b.x; ui.rect(b, t.grid, 0, 3.0); for i in [2, 1, 3, 0] { let w = b.w * f.seals[i][1] as f32 / all; if w > 1.0 { ui.rect(r(x, b.y, (w - 1.5).max(1.0), b.h), ink[i], 0, 2.0); } x += w; } p.cut_top(8.0);
         for i in [2usize, 1, 3, 0] { if f.seals[i][0] == 0 { continue; } let q = p.cut_top(27.0); let key = i as u8 + 1; let on = self.want.seal == key; let hit = ui.spot_on(id("packs share", i), r(q.x - 6.0, q.y, q.w + 12.0, q.h), tell::SEALS[i], 6.0, if on { thin(t.bad, 0.24) } else { 0 }, t.raise, on); ui.dot(q.x + 4.0, q.mid(), 8.0, ink[i]); ui.word(r(q.x + 18.0, q.y, 160.0, q.h), tell::SEALS[i], 13.0, t.body); ui.num(q, &format!("{} · {}", count(f.seals[i][0]), bytes(f.seals[i][1] as f64)), 12.5, t.soft); if hit.click { self.want.seal = if on { 0 } else { key }; } }
         p.cut_top(6.0); let q = p.cut_top(42.0); for (i, (n, v)) in [("Received", bytes(f.ways[0] as f64)), ("Sent", bytes(f.ways[1] as f64)), ("Average size", bytes(f.bytes as f64 / f.n.max(1) as f64))].into_iter().enumerate() { let q = q.col(i, 3, 10.0); ui.word(r(q.x, q.y, q.w, 18.0), n, 12.0, t.soft); ui.text(r(q.x, q.y + 18.0, q.w, 20.0), &v, 14.0, [t.rx, t.tx, t.ink][i], N, AL); }
@@ -281,6 +326,37 @@ impl Packets {
             let c = r(q.x - 6.0, y, q.w + 8.0, 32.0); let on = self.seen == Some(i); if ui.spot_on(id("packs trouble", i), c, &x.what, 6.0, if on { t.lit() } else { 0 }, t.raise, on).click { self.seen = if on { None } else { Some(i) }; } ui.dot(q.x + 4.0, c.mid(), 8.0, [t.soft, t.fresh, t.bad][x.grade.min(2) as usize]); ui.word(r(q.x + 18.0, c.y, q.w - 90.0, c.h), &x.what, 13.5, t.ink); ui.num(r(q.right() - 80.0, c.y, 76.0, c.h), &count(x.n), 13.0, t.soft); y += 34.0;
             if on { let h = ui.para(r(q.x + 18.0, y, q.w - 24.0, 0.0), &x.about, 12.5, t.soft); y += h + 6.0; for (j, s) in x.at.iter().enumerate() { let c = r(q.x + 12.0, y, q.w - 14.0, 26.0); if ui.spot(id("packs spot", (i, j)), c, "Show this conversation", 5.0, 0, t.raise).click { follow = Some((s.ip.clone(), s.port, s.local)); } let name = host(cx, &f.names, &s.ip).unwrap_or(s.ip.clone()); ui.text(r(c.x + 6.0, c.y, 66.0, c.h), &second(s.ts), 12.0, t.faint, N, AL); ui.word(r(c.x + 76.0, c.y, c.w * 0.5 - 40.0, c.h), &format!("{} · {name}", if s.app.is_empty() { "Unknown" } else { &s.app }), 12.5, t.body); ui.text(r(c.x + c.w * 0.5 + 42.0, c.y, c.w * 0.5 - 48.0, c.h), &s.say, 12.5, t.soft, W, AR); y += 26.0; } y += 8.0; }
         } y - q.y }); if follow.is_some() { self.want.talk = follow; }
+    }
+}
+impl Packets {
+    /// Files that went over the line, or how long each answer took: read when somebody looks, and again for another choice.
+    fn dig(&mut self, ui: &mut Ui, cx: &mut Cx, mut p: R, part: usize, f: &Found) {
+        let t = ui.t; let (d, side) = (self.tab - 1, usize::from(part == FILE)); let key = format!("{}{}", self.asked[part], self.file.as_ref().map_or("", |f| &f.0)); let what = DIGS[d][side]; let w = self.want.json(&ui.typed(id("pack find", 0)).trim().to_lowercase(), 1);
+        let g = &mut self.digs[d][side]; let fresh = g.got.as_ref().is_some_and(|g| g.0 == key); if !fresh && g.out.is_none() { g.out = Some(key); cx.job("packs", what, Job::Tool(json!({ "packets": { (["files", "waits"][d]): w.clone(), "file": part == FILE } }))); }
+        let Some(got) = g.got.clone().filter(|_| fresh).map(|g| g.1) else { return ui.loads(p, if d == 0 { "Looking for files" } else { "Measuring the answers" }) }; let mut follow = None;
+        let mut h = p.cut_top(34.0); if ui.press_r(id("packs again", d), &mut h, "Look again", "", How::Plain) { self.digs[d][side].got = None; }
+        match &*got {
+            Dug::Bad(e) => { ui.para(r(p.x, p.y, p.w, 0.0), e, 13.0, t.bad); }
+            Dug::Files(l) => {
+                ui.text(h, &if l.list.len() == 1 { "1 file".to_string() } else { format!("{} files", count(l.list.len() as u64)) }, 14.0, t.ink, B, AL); let y = ui.para(r(p.x, p.y, p.w, 0.0), if l.list.is_empty() { "No page, picture or download went over the line without encryption. That is how it should be." } else { "Pages, pictures and downloads that came without encryption. Press one to see its conversation, or save it." }, 12.5, t.soft); p.cut_top(y + 8.0); if l.more { let y = ui.para(r(p.x, p.y, p.w, 0.0), "There is more. Draw over a part of the time to look there.", 12.5, t.fresh); p.cut_top(y + 6.0); }
+                ui.scroll(id("packs files", side), r(p.x - 6.0, p.y, p.w + 14.0, p.h), l.list.len() as f32 * 50.0, |ui, q| for (i, x) in l.list.iter().enumerate() {
+                    let c = r(q.x, q.y + i as f32 * 50.0, q.w - 10.0, 48.0); if !ui.seen(c) { continue; } let hit = ui.spot(id("packs file", &x.key), c, &x.name, 7.0, 0, t.raise); let path = cx.path_of(&x.app); cx.icon(ui, &path, c.x + 8.0, c.mid(), 20.0);
+                    let b = r(c.right() - 40.0, c.mid() - 16.0, 32.0, 32.0); if ui.spot(id("packs take", &x.key), b, "Save this file", 7.0, 0, t.chosen).click { self.saving = true; cx.job("packs", "saved", Job::Tool(json!({ "packets": { "take": w.clone(), "key": x.key, "file": part == FILE } }))); } else if hit.click { follow = Some((x.ip.clone(), x.port, x.local)); } ui.sign("save", b.x + 8.0, b.y + 8.0, 16.0, t.soft);
+                    ui.word(r(c.x + 38.0, c.y + 5.0, c.w - 160.0, 20.0), &x.name, 13.5, t.ink); ui.word(r(c.x + 38.0, c.y + 25.0, c.w - 90.0, 18.0), &format!("{}{}", x.host, if x.whole { "" } else { ", a part is missing" }), 12.0, if x.whole { t.soft } else { t.fresh }); ui.num(r(c.right() - 122.0, c.y + 5.0, 74.0, 20.0), &bytes(x.size as f64), 12.0, t.soft);
+                    if hit.over { ui.tip(&[(x.name.clone(), 0, false), (format!("{}, {}", if x.kind.is_empty() { "Unknown kind" } else { &x.kind }, second(x.ts)), 0, true), (if x.title.is_empty() { "Unknown".into() } else { x.title.clone() }, 0, false)]); }
+                });
+            }
+            Dug::Waits(l) => {
+                ui.text(h, "How fast others answer", 14.0, t.ink, B, AL); if l.is_empty() { ui.para(r(p.x, p.y, p.w, 0.0), "No connection was opened in this part of the time, so there is nothing to measure.", 13.0, t.soft); return; }
+                ui.flow(id("packs waits", side), r(p.x - 6.0, p.y, p.w + 14.0, p.h), |ui, q| { let q = r(q.x + 6.0, q.y, p.w - 4.0, 0.0); let mut y = q.y + 4.0; for (i, x) in l.iter().enumerate() {
+                    let on = self.seen == Some(i); let c = r(q.x - 6.0, y, q.w + 8.0, 104.0); let hit = ui.spot_on(id("packs wait", i), c, &x.what, 8.0, if on { t.lit() } else { 0 }, t.raise, on); if hit.click { self.seen = if on { None } else { Some(i) }; }
+                    let ink = |v: f64| if v <= 100.0 { t.ink } else if v <= 300.0 { t.fresh } else { t.bad }; ui.text(r(q.x + 4.0, c.y + 6.0, q.w - 150.0, 20.0), &x.what, 13.5, t.ink, B, AL); ui.word(r(q.x + 4.0, c.y + 25.0, q.w - 150.0, 18.0), &x.about, 12.0, t.soft); ui.text(r(q.right() - 146.0, c.y + 5.0, 140.0, 22.0), &ms(x.middle), 16.0, ink(x.middle), N, AR); ui.text(r(q.right() - 146.0, c.y + 26.0, 140.0, 18.0), &format!("half of {} are faster", count(x.n)), 11.5, t.faint, W, AR);
+                    let g = r(q.x + 4.0, c.y + 50.0, q.w - 10.0, 26.0); let top = x.steps.iter().max().copied().unwrap_or(1).max(1) as f32; for (j, n) in x.steps.iter().enumerate() { let b = g.col(j, 6, 4.0); let v = if *n > 0 { ((*n as f32 / top).sqrt() * b.h).max(2.0) } else { 1.0 }; ui.rect(r(b.x, b.low() - v, b.w, v), if *n == 0 { t.grid } else if j < 3 { t.rx } else if j == 3 { t.fresh } else { t.bad }, 0, if v > 4.0 { 2.0 } else { 0.0 }); ui.text(r(b.x - 4.0, b.low() + 3.0, b.w + 8.0, 16.0), ["10 ms", "30", "100", "300", "1 s", "more"][j], 11.0, t.faint, N, AC); } y += 108.0;
+                    if on { ui.word(r(q.x + 6.0, y, q.w - 10.0, 22.0), &format!("One in twenty takes longer than {}. The slowest:", ms(x.slow)), 12.5, t.soft); y += 24.0; for (j, s) in x.at.iter().enumerate() { let c = r(q.x, y, q.w - 2.0, 26.0); if ui.spot(id("packs late", (i, j)), c, "Show this conversation", 5.0, 0, t.raise).click { follow = Some((s.ip.clone(), s.port, s.local)); } let name = if s.say.is_empty() { host(cx, &f.names, &s.ip).unwrap_or(s.ip.clone()) } else { s.say.clone() }; ui.text(r(c.x + 6.0, c.y, 66.0, c.h), &second(s.ts), 12.0, t.faint, N, AL); ui.word(r(c.x + 76.0, c.y, c.w - 154.0, c.h), &format!("{} · {name}", if s.title.is_empty() { "Unknown" } else { &s.title }), 12.5, t.body); ui.num(r(c.right() - 76.0, c.y, 70.0, c.h), &ms(s.ms), 12.0, ink(s.ms)); y += 26.0; } y += 8.0; }
+                } y - q.y });
+            }
+        }
+        if follow.is_some() { self.want.talk = follow; self.tab = 0; }
     }
 }
 fn bars(l: &[[u64; 2]], top: f64, size: (f32, f32), k: f32, c: u32, grid: u32) -> Image {

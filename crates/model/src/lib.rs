@@ -432,6 +432,8 @@ pub enum Request {
     RecordRoom { room: Option<u32>, short: Option<bool> },
     /// These addresses are servers of strangers that this program only tries.
     Tries { ips: Vec<String> },
+    /// A speed test of this program goes to these addresses now.
+    Tests { ips: Vec<String> },
     /// What every disk writes down about itself.
     Health,
     Setting { key: String },

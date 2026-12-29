@@ -50,7 +50,7 @@ fn talk(f: File, engine: &Engine) -> Res<()> {
         // The window asks for the answer in a packed form: each second it gets all processes and connections.
         let small = line.starts_with(SMALL as char); let answer = match serde_json::from_str(line.trim_start_matches(SMALL as char)) {
             // What is inside the packets of others is only for administrators: this program shows it to the one who allowed it.
-            Ok(Request::Packets { on: true, .. } | Request::Record { .. } | Request::Tries { .. }) if !ours(&to) => Reply::Error("only PcPiper itself may see packets".into()),
+            Ok(Request::Packets { on: true, .. } | Request::Record { .. } | Request::Tries { .. } | Request::Tests { .. }) if !ours(&to) => Reply::Error("only PcPiper itself may see packets".into()),
             // The rights stay for as long as the computer runs, so nobody else may use them to change anything.
             Ok(q) if changes(&q) && !ours(&to) => Reply::Error("only PcPiper itself may change this".into()),
             Ok(q) => engine.answer(q), Err(e) => Reply::Error(format!("not a question I know: {e}")) };

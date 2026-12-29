@@ -108,7 +108,7 @@ pub struct Found { pub list: Vec<Packet>, pub n: u64, pub bytes: u64, /** All th
 
 /// An address of IPv6 is too long for the list. A number stands there, and the file with the names says which it is.
 fn short(ip: &str) -> u32 { ip.bytes().fold(0x811c_9dc5, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193)) }
-struct Line { ts: f64, pid: u32, at: u32, size: u32, /** Its address is only a number so far. */ six: bool, ip: IpAddr, port: u16, local: u16, out: bool, udp: bool, seal: u8, flags: u8 }
+pub(crate) struct Line { pub ts: f64, pid: u32, at: u32, pub size: u32, /** Its address is only a number so far. */ six: bool, pub ip: IpAddr, pub port: u16, pub local: u16, pub out: bool, pub udp: bool, pub seal: u8, pub flags: u8 }
 fn line(l: &[u8]) -> Line { let n = |i: usize| u32::from_le_bytes([l[i], l[i + 1], l[i + 2], l[i + 3]]); let s = |i: usize| u16::from_le_bytes([l[i], l[i + 1]]); Line { ts: f64::from_le_bytes(l[..8].try_into().unwrap()), pid: n(8), at: n(12), size: n(16), six: l[28] & 4 != 0, ip: [l[20], l[21], l[22], l[23]].into(), port: s(24), local: s(26), out: l[28] & 1 != 0, udp: l[28] & 2 != 0, seal: l[29], flags: l[30] } }
 /// The names of addresses that the packets themselves told, and the files they stand in.
 fn names(dir: &Path, l: &[i64]) -> HashMap<String, String> { l.iter().flat_map(|f| fs::read_to_string(dir.join(format!("{f}.who"))).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<(String, String)>(l).ok()).collect::<Vec<_>>()).collect() }
@@ -118,7 +118,7 @@ fn chosen(dir: &Path, w: &Want) -> (Vec<i64>, bool) {
     if w.look == 0 { return (l, false); } let mut room = 0; let n = l.iter().rev().take_while(|f| { room += fs::metadata(dir.join(format!("{f}.idx"))).map_or(0, |m| m.len()); room <= w.look }).count().max(1); let cut = l.len().saturating_sub(n); l.drain(..cut); (l, cut > 0)
 }
 /// Goes through all that fits. `each` gets the line, the app, and a way to the bytes.
-fn walk(dir: &Path, w: &Want, mut each: impl FnMut(&Line, &[String; 3], &mut dyn FnMut() -> Vec<u8>)) {
+pub(crate) fn walk(dir: &Path, w: &Want, mut each: impl FnMut(&Line, &[String; 3], &mut dyn FnMut() -> Vec<u8>)) {
     let want = tell::query(&w.text); let names = if want.is_empty() { HashMap::new() } else { names(dir, &chosen(dir, w).0) }; let nobody: [String; 3] = ["".into(), "Unknown".into(), "".into()];
     let ip: Option<IpAddr> = w.ip.parse().ok(); if !w.ip.is_empty() && ip.is_none() { return; }
     for f in chosen(dir, w).0 {

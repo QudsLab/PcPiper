@@ -56,13 +56,19 @@ fn run(turn: u32, list: &[String]) {
     std::thread::spawn(move || { let p = provider(); if on() { state(|s| if p.is_some() { s.provider = p; }); } });
     for (i, place) in list.iter().enumerate() {
         if !on() { return; } state(|s| if on() { (s.at, s.phase, s.since, s.now, s.mean, s.peak) = (i, "ping", Some(Instant::now()), 0.0, 0.0, 0.0); });
-        let r = find(place).and_then(|p| measure(turn, i, &p)); if !on() { return; }
+        belongs(&["speed.cloudflare.com", "www.speedtest.net", "fast.com", "api.fast.com"].map(String::from));
+        let r = find(place).and_then(|p| { belongs(&p.down.iter().chain(p.up.iter().map(|u| &u.0)).chain([&p.ping]).map(|u| u.split("://").last().unwrap_or("").split('/').next().unwrap_or("").to_string()).collect::<Vec<_>>()); measure(turn, i, &p) }); if !on() { return; }
         state(|s| { s.results.insert(place.clone(), match r { Ok(v) => v, Err(e) => json!({ "error": e.to_string() }) }); });
     }
     let new = state(|s| { if !on() { return None; } (s.on, s.phase, s.now) = (false, "", 0.0); let m = middle(&s.results); (m["down"].is_number() || m["up"].is_number()).then(|| records::of(now(), &m, &s.results)) });
     if let Some(t) = new { change(|l| l.push(t)); let _ = records::send(); }
 }
 
+/// What goes to these hosts now is a speed test, and stands in every list under that name instead of ours.
+fn belongs(hosts: &[String]) {
+    use std::net::ToSocketAddrs; let mut ips: Vec<String> = hosts.iter().flat_map(|h| { let h = h.trim(); if h.rsplit(':').next().is_some_and(|p| p.parse::<u16>().is_ok()) { h.to_socket_addrs() } else { format!("{h}:443").to_socket_addrs() }.into_iter().flatten().map(|a| a.ip().to_string()).collect::<Vec<_>>() }).collect();
+    ips.sort(); ips.dedup(); let _ = ask(&Request::Tests { ips });
+}
 /// The addresses of one place.
 #[derive(Debug, Default)]
 struct Place { name: String, ping: String, down: Vec<String>, up: Vec<(String, u32)> }

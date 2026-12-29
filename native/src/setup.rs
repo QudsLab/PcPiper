@@ -47,18 +47,28 @@ pub fn waiting() -> PathBuf { home().join("update") }
 /// Tests do not have an hour.
 pub fn hurry() -> bool { test_place().is_some() }
 const UPDATES: &str = if DEV { "Local\\PcPiper-updates-dev" } else { "Local\\PcPiper-updates" };
-const BUSY: &str = if DEV { "Local\\PcPiper-busy-dev" } else { "Local\\PcPiper-busy" };
+/// What the window tells the part with the rights: apps go through its proxy, it is seen, only the small one is seen, the person wants the new version now. The last one is said by that part: it could not do it.
+#[derive(Clone, Copy)]
+pub enum Sign { Busy, Seen, Small, Now, Failed }
+fn sign(s: Sign) -> String { format!("Local\\PcPiper-{}{}", ["busy", "seen", "small", "now", "failed"][s as usize], if DEV { "-dev" } else { "" }) }
+pub fn shows(s: Sign) -> bool { runs(&sign(s)) }
 /// A newer version takes the place of this one in a few minutes.
 pub fn soon() -> bool { runs(UPDATES) }
 pub fn announce() { let _ = first(UPDATES); }
 pub fn open_now() -> bool { runs(WINDOW) }
 /// The window leads apps through a proxy, Tor or a VPN just now. Nobody takes that away from under them.
-pub fn busy() -> bool { runs(BUSY) }
-pub fn set_busy(on: bool) { static HELD: Mutex<Option<usize>> = Mutex::new(None); let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner()); unsafe { if on && h.is_none() { *h = Some(CreateMutexW(std::ptr::null(), 0, wide(BUSY).as_ptr()) as usize); } else if !on { if let Some(x) = h.take() { CloseHandle(x as HANDLE); } } } }
+pub fn busy() -> bool { shows(Sign::Busy) }
+pub fn show(s: Sign, on: bool) { static HELD: Mutex<[Option<usize>; 5]> = Mutex::new([None; 5]); let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner()); let h = &mut h[s as usize]; unsafe { if on && h.is_none() { *h = Some(CreateMutexW(std::ptr::null(), 0, wide(&sign(s)).as_ptr()) as usize); } else if !on { if let Some(x) = h.take() { CloseHandle(x as HANDLE); } } } }
 /// Only the installed program, and only with the rights, looks after its own replacement.
 fn guard(who: String) { static ONE: std::sync::Once = std::sync::Once::new(); if installed() && (process::me().1 || hurry()) { ONE.call_once(|| { std::thread::spawn(move || update::guard(&who)); }); } }
+/// The part with the rights runs, and is the installed one.
+pub fn helped() -> bool { installed() && runs(HELPER) }
+/// How the window comes back after an update: as the small one, or only beside the clock. Explorer passes no words on, so they lie in a file for a moment.
+fn as_file() -> PathBuf { backend::data_dir().join("as") }
+pub fn as_before() -> Option<String> { let f = as_file(); let s = std::fs::read_to_string(&f).ok()?; let new = std::fs::metadata(&f).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|t| t < Duration::from_secs(90)); let _ = std::fs::remove_file(f); Some(s).filter(|s| new && matches!(s.as_str(), "small" | "tray")) }
 /// The counting goes on, and a window that was open comes back. Explorer opens it, so it has no rights that it should not have.
-fn again(open: bool) {
+fn again(open: bool, how: &str) {
+    if open && !how.is_empty() { let _ = std::fs::write(as_file(), how); }
     if hurry() { let _ = Command::new(exe()).arg("background").current_dir(home()).spawn(); return; }
     for _ in 0..5 { let _ = schtasks(&["/run", "/tn", TASK]); std::thread::sleep(Duration::from_secs(2)); if runs(HELPER) { break; } }
     if open { if let Some(w) = system_folder().parent() { let _ = Command::new(w.join("explorer.exe")).arg(exe()).spawn(); } }
@@ -76,16 +86,16 @@ pub fn run(args: &[String]) -> Result<Option<i32>, slint::PlatformError> {
     }
     // The part with the rights fetched this newer version, because the one that is here has a known problem.
     if word == "replace" {
-        let open = runs(WINDOW); let r = place(&me, args.get(2).map_or("", |s| s.as_str())); if let Err(e) = &r { report::note("error", e); }
+        let open = runs(WINDOW); let how = if shows(Sign::Seen) { "" } else if shows(Sign::Small) { "small" } else { "tray" }; let r = place(&me, args.get(2).map_or("", |s| s.as_str())); if let Err(e) = &r { report::note("error", e); }
         // Whatever came of it, it goes on as before.
-        again(open); return Ok(Some(r.is_err() as i32));
+        again(open, how); return Ok(Some(r.is_err() as i32));
     }
     // The part without a window that Windows starts.
     if word == "background" {
         // Turned off under "Startup apps" of Windows: then only an open window needs it.
         if tray::denied() && !runs(WINDOW) || !first(HELPER) { return Ok(Some(0)); }
         guard(process::me().0);
-        return Ok(Some(helper::background(&backend::data_dir(), CLOSE_HELPER, || runs(WINDOW)).is_err() as i32));
+        let r = helper::background(&backend::data_dir(), CLOSE_HELPER, || runs(WINDOW)); if matches!(r, Ok(true)) { update::leave(); } return Ok(Some(r.is_err() as i32));
     }
     // Windows starts this with the person, and shows it under "Startup apps". It only sees to it that the part above runs.
     if word == "start" { if there { awake(); } return Ok(Some(0)); }

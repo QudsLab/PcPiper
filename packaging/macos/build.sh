@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds PcPiper-<version>-macos-<x64|arm64>.dmg into ./output, on the kind of Mac it is for.
+# Builds PcPiper-mac-<version>-<x64|arm64>.dmg into ./output, on the kind of Mac it is for.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -19,5 +19,5 @@ iconutil -c icns "$work/PcPiper.iconset" -o "$app/Resources/PcPiper.icns"
 # A signature without a name: Apple Silicon starts nothing without one. It does not tell macOS who made it.
 codesign --force --sign - "$work/PcPiper/PcPiper.app"; codesign --verify --strict "$work/PcPiper/PcPiper.app"
 ln -s /Applications "$work/PcPiper/Applications"
-for try in 1 2 3; do hdiutil create -volname PcPiper -srcfolder "$work/PcPiper" -ov -format UDZO "output/PcPiper-$version-macos-$chip.dmg" && break; sleep 5; done
+for try in 1 2 3; do hdiutil create -volname PcPiper -srcfolder "$work/PcPiper" -ov -format UDZO "output/PcPiper-mac-$version-$chip.dmg" && break; sleep 5; done
 ls -l output

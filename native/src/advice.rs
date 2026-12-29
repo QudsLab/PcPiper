@@ -32,24 +32,24 @@ fn tip(id: &str, title: &str, why: String, does: &str, key: &str, value: Value, 
 pub fn size(days: i64, secs: f64) -> f64 { days as f64 * DAY as f64 * EACH / if secs < 1.0 { 0.5 } else { secs } }
 fn own(f: &Facts) -> Vec<Tip> {
     let mut l = vec![];
-    if f.saving == "off" && f.weak { l.push(tip("lag", "Your PC may lag with this", "It is a small computer, and now everything is shown whatever it costs. Automatic is lighter, and the numbers stay the same.".into(), "Use Automatic", "saving", json!("auto"), true)); }
-    if f.record && f.free < u64::MAX && (f.room as f64) * 1073741824.0 > f.free as f64 * 0.5 && f.room > 1 { let to = ((f.free as f64 / 1073741824.0 * 0.25) as u32).clamp(1, f.room - 1); l.push(tip("room", "Kept packets could fill your drive", format!("They may take {} GB and only {} are free. With {to} GB the oldest are deleted earlier.", f.room, bytes(f.free as f64)), &format!("Use {to} GB"), "packetRoom", json!(to), true)); }
-    if f.record && !f.short && f.minutes > 7 * 1440 { l.push(tip("short", "Make kept packets smaller", "You keep them for a long time. With only the beginning of each packet they last much longer in the same room, and you still see who, when and how much.".into(), "Keep beginnings", "packetShort", json!(true), true)); }
-    if f.secs < 5.0 && (f.days >= 30 || size(f.days, f.secs) > f.free as f64 * 0.05) { l.push(tip("samples", "Save fewer samples", format!("{} days take about {} like this. One sample every 5 seconds takes {}, so it lasts long in your storage.", f.days, bytes(size(f.days, f.secs)), bytes(size(f.days, 5.0))), "Every 5 seconds", "sampleSecs", json!(5), true)); }
-    if !f.light && f.measured >= 20.0 && f.own > 4.0 { l.push(tip("heavy", "PcPiper takes too much of your PC", format!("In the last hour it used {:.1} % of the processor. Performance mode needs much less.", f.own), "Turn it on", "saving", json!("on"), false)); }
-    if f.weak && f.saving == "auto" && f.measured >= 50.0 && f.own < 1.0 && f.cpu < 35.0 && f.ram < 70.0 { l.push(tip("fine", "Your PC is faster than we thought", "Performance mode is on because it is small, but it has much to spare. You could show everything.".into(), "Show everything", "saving", json!("off"), false)); } l
+    if f.saving == "off" && f.weak { l.push(tip("lag", "Make PcPiper lighter", "Automatic suits this PC better. You see the same numbers.".into(), "Use Automatic", "saving", json!("auto"), true)); }
+    if f.record && f.free < u64::MAX && (f.room as f64) * 1073741824.0 > f.free as f64 * 0.5 && f.room > 1 { let to = ((f.free as f64 / 1073741824.0 * 0.25) as u32).clamp(1, f.room - 1); l.push(tip("room", "Keep your drive free", format!("{} is free, and packets may fill {} GB of it. {to} GB is a good size for this PC.", bytes(f.free as f64), f.room), &format!("Use {to} GB"), "packetRoom", json!(to), true)); }
+    if f.record && !f.short && f.minutes > 7 * 1440 { l.push(tip("short", "Save space on packets", "Keep only the first part of each. You still see who, when and how much.".into(), "Save space", "packetShort", json!(true), true)); }
+    if f.secs < 5.0 && (f.days >= 30 || size(f.days, f.secs) > f.free as f64 * 0.05) { l.push(tip("samples", "Save space on your history", format!("One number every 5 seconds is enough: {} instead of {}.", bytes(size(f.days, 5.0)), bytes(size(f.days, f.secs))), "Save space", "sampleSecs", json!(5), true)); }
+    if !f.light && f.measured >= 20.0 && f.own > 4.0 { l.push(tip("heavy", "Make PcPiper lighter", format!("It used {:.1}% of your processor in the last hour. Performance mode needs much less.", f.own), "Make it lighter", "saving", json!("on"), false)); }
+    if f.weak && f.saving == "auto" && f.measured >= 50.0 && f.own < 1.0 && f.cpu < 35.0 && f.ram < 70.0 { l.push(tip("fine", "Your PC can do more", "It has power to spare. Turn on the full look?".into(), "Turn it on", "saving", json!("off"), false)); } l
 }
 /// Only these settings, only these values, and none that deletes something. The words on the button are always ours.
 fn allowed(key: &str, v: &Value) -> Option<(&'static str, String)> {
     Some(match key {
-        "saving" => match v.as_str()? { "on" => ("Turn on performance mode", "Turn it on".into()), "off" => ("Turn off performance mode", "Turn it off".into()), "auto" => ("Let performance mode decide by itself", "Use Automatic".into()), _ => return None },
-        "sampleSecs" => { let n = v.as_i64().filter(|n| [0, 1, 5, 30].contains(n))?; ("Another number of samples", match n { 0 => "Two a second".into(), 1 => "One a second".into(), n => format!("Every {n} seconds") }) }
-        "packetShort" => ("Another size of kept packets", if v.as_bool()? { "Keep beginnings".into() } else { "Keep all of them".into() }), _ => return None })
+        "saving" => match v.as_str()? { "on" => ("Make PcPiper lighter", "Make it lighter".into()), "off" => ("Your PC can do more", "Turn it on".into()), "auto" => ("Let PcPiper choose what suits your PC", "Use Automatic".into()), _ => return None },
+        "sampleSecs" => { let n = v.as_i64().filter(|n| [0, 1, 5, 30].contains(n))?; (if n == 0 || n == 1 { "See more detail in your history" } else { "Save space on your history" }, match n { 0 => "Two a second".into(), 1 => "One a second".into(), n => format!("Every {n} seconds") }) }
+        "packetShort" => if v.as_bool()? { ("Save space on packets", "Save space".into()) } else { ("See whole packets", "Keep all of it".into()) }, _ => return None })
 }
 fn of_server(v: &Value, f: &Facts) -> Vec<Tip> {
     v.as_array().into_iter().flatten().take(5).filter_map(|a| { let (key, value) = (a["key"].as_str()?, &a["value"]); let (title, does) = allowed(key, value)?;
         let has = match key { "saving" => json!(f.saving), "sampleSecs" => json!(f.secs as i64), _ => json!(f.short) }; if has == *value || key == "packetShort" && !f.record { return None; }
-        let why: String = a["why"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(180).collect(); let why = format!("The PcPiper server suggests it for computers like yours. {}", why.trim()); Some(tip(&format!("server {key} {value}"), title, why.trim().into(), &does, key, value.clone(), false)) }).collect()
+        let why: String = a["why"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(180).collect(); let why = format!("This works well on PCs like yours. {}", why.trim()); Some(tip(&format!("server {key} {value}"), title, why.trim().into(), &does, key, value.clone(), false)) }).collect()
 }
 /// What the server suggests is kept until the person decided.
 pub fn heard(v: &Value) { if v.is_array() { keep("suggested", &json!(v.as_array().unwrap().iter().take(5).filter(|a| a["key"].as_str().is_some_and(|k| allowed(k, &a["value"]).is_some())).map(|a| json!({ "key": a["key"], "value": a["value"], "why": a["why"].as_str().unwrap_or("").chars().take(180).collect::<String>() })).collect::<Vec<_>>())); } }

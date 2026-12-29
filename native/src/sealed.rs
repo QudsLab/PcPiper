@@ -1,6 +1,6 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Every word to our server is signed, so nobody else can write in the name of this computer, and the server can turn
-//! away who only plays PcPiper. The text itself stays readable: it is exactly what "See what is sent" shows.
+//! away who only plays PcPiper. The text itself stays readable.
 //!
 //! Only a guest who agreed has a key that stays, kept locked for this person. Everything else is signed with a key that is made
 //! for that one word and thrown away, so two reports still can not be told to come from the same computer.

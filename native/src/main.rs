@@ -113,7 +113,7 @@ fn work(big: slint::Weak<BigWindow>, small: slint::Weak<SmallWindow>, wake: &mps
 
 fn main() -> Result<(), slint::PlatformError> {
     // For tests: pcpiper-native set <key> <value>
-    let args: Vec<String> = std::env::args().collect(); #[cfg(unix)] desk::heed();
+    #[allow(unused_mut)] let mut args: Vec<String> = std::env::args().collect(); #[cfg(windows)] if args.len() == 1 && setup::installed() { args.extend(setup::as_before()); } #[cfg(unix)] desk::heed();
     if let [_, set, key, value] = &args[..] { if set == "set" { keep(key, &serde_json::from_str(value).unwrap_or(Value::Null)); backend::close(); return Ok(()); } }
     // An AI tool started it, to talk to the one that runs.
     if args.get(1).is_some_and(|a| a == "mcp") { mcp::bridge(); return Ok(()); }

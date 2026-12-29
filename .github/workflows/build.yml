@@ -45,7 +45,7 @@ jobs:
         run: sleep 8; for f in ~/Library/Logs/DiagnosticReports/*.ips; do echo "== $f"; python3 -c "import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; r=json.loads(t); print(r.get('exception'), r.get('asi')); [print(i, x.get('symbol'), r['usedImages'][x['imageIndex']].get('name')) for i,x in enumerate(r['threads'][r.get('faultingThread',0)]['frames'][:30])]" "$f"; done
 
   windows:
-    strategy: {fail-fast: false, matrix: {include: [{on: windows-latest, chip: x64, file: setup}, {on: windows-11-arm, chip: arm64, file: arm64-setup}]}}
+    strategy: {fail-fast: false, matrix: {include: [{on: windows-latest, chip: x64}, {on: windows-11-arm, chip: arm64}]}}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
@@ -71,7 +71,7 @@ jobs:
       - name: Install it, open every page, remove it
         shell: pwsh
         run: |
-          $setup = Get-ChildItem output/*-${{ matrix.file }}.exe | Select-Object -First 1
+          $setup = Get-ChildItem output/PcPiper-win-*-${{ matrix.chip }}.exe | Select-Object -First 1
           $p = Start-Process $setup.FullName '--silent' -Wait -PassThru; if ($p.ExitCode -ne 0) { throw "The installer ended with $($p.ExitCode)" }
           $exe = "$env:ProgramFiles\PcPiper\PcPiper.exe"; if (-not (Test-Path $exe)) { throw 'It was not installed' }
           # Something has to go over the line, else there is nothing to count.

@@ -38,6 +38,15 @@ pub fn names(p: &Packet) -> Vec<(String, String)> {
     p.says.split_once(" is at ").map_or(vec![], |(n, l)| l.split(", ").filter(|a| a.parse::<std::net::IpAddr>().is_ok()).map(|a| (a.to_string(), n.to_string())).collect())
 }
 
+/// What one packet of a conversation did, for a drawing of it.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Step { pub ts: f64, pub out: bool, pub does: String, pub size: u32 }
+pub fn step(p: &Packet) -> Step {
+    let (f, n) = (flags(p), (p.size as usize).saturating_sub(p.head.len()) as u32);
+    let does = if !p.udp && p.port != 0 { if f & 2 != 0 { if f & 16 != 0 { "Takes the connection" } else { "Asks for a connection" } } else if f & 4 != 0 { "Breaks off" } else if n == 0 || p.data.is_empty() { if f & 1 != 0 { "Says goodbye" } else { "Got it" } } else { "" } } else { "" };
+    Step { ts: p.ts, out: p.out, does: if !does.is_empty() { does.into() } else if p.says.is_empty() { "Data".into() } else { p.says.clone() }, size: n }
+}
+
 /// What is known of a packet when it is looked at.
 pub struct Look<'a> { pub app: &'a str, pub ip: &'a str, pub name: &'a str, pub port: u16, pub local: u16, pub udp: bool, pub out: bool, pub size: u32, pub flags: u8, pub seal: u8 }
 #[derive(Clone, Debug, PartialEq)]
@@ -72,7 +81,7 @@ impl Query {
     /// `inside` says whether a text is in what the packet carries. It is asked last, because it takes longest.
     pub fn fits(&self, p: &Look, mut inside: impl FnMut(&str) -> bool) -> bool {
         self.0.is_empty() || self.0.iter().any(|l| [false, true].iter().all(|late| l.iter().filter(|t| matches!(t.1, Test::Text(_)) == *late).all(|(not, t)| *not != match t {
-            Test::App(s) => p.app.to_lowercase().contains(s.as_str()), Test::Ip(s) => p.ip.starts_with(s.as_str()) || p.name.to_lowercase().contains(s.as_str()), Test::Port(n) => p.port == *n || p.local == *n, Test::More(n) => p.size > *n, Test::Less(n) => p.size < *n,
+            Test::App(s) => p.app.to_lowercase().contains(s.as_str()), Test::Ip(s) => (if s.parse::<std::net::IpAddr>().is_ok() { p.ip == *s } else { p.ip.starts_with(s.as_str()) }) || p.name.to_lowercase().contains(s.as_str()), Test::Port(n) => p.port == *n || p.local == *n, Test::More(n) => p.size > *n, Test::Less(n) => p.size < *n,
             Test::Udp(u) => p.udp == *u && (*u || p.port != 0), Test::Out(o) => p.out == *o, Test::Seal(s) => p.seal == *s, Test::Flag(f) => p.flags & f != 0, Test::Kind(k) => kind(p.port, p.udp) == *k, Test::Six(s) => p.ip.contains(':') == *s,
             Test::Text(s) => p.app.to_lowercase().contains(s.as_str()) || p.ip.contains(s.as_str()) || p.name.to_lowercase().contains(s.as_str()) || p.port.to_string() == *s || inside(s) })))
     }
@@ -81,8 +90,8 @@ impl Query {
 #[test]
 fn looks_for_packets() {
     let p = Look { app: "Google Chrome", ip: "1.2.3.4", name: "cdn.example.com", port: 443, local: 5000, udp: false, out: true, size: 900, flags: 18, seal: SEALED }; let is = |q: &str| query(q).fits(&p, |s| "secret word".contains(s));
-    for q in ["", "ipv4", "chrome", "app:chrome port:443", "tcp.port == 443", "ip.addr==1.2.3", "size>800 size<1000", "not dns", "-udp syn encrypted", "dns or tls", "\"secret word\"", "server:example", "443", "frame contains secret", "!rst && out"] { assert!(is(q), "{q}"); }
-    for q in ["udp", "ipv6", "mdns", "firefox", "port:80", "size>900", "not chrome", "in", "readable", "dns or http", "\"other word\"", "ip:2.", "chrome udp"] { assert!(!is(q), "{q}"); }
+    for q in ["", "ipv4", "chrome", "app:chrome port:443", "tcp.port == 443", "ip.addr==1.2.3", "size>800 size<1000", "not dns", "-udp syn encrypted", "dns or tls", "\"secret word\"", "server:example", "443", "frame contains secret", "!rst && out", "ip:1.2.3.4", "not app:\"google earth\" app:\"google chrome\""] { assert!(is(q), "{q}"); }
+    for q in ["udp", "ipv6", "mdns", "firefox", "port:80", "size>900", "not chrome", "in", "readable", "dns or http", "\"other word\"", "ip:2.", "ip:1.2.3.40", "not app:\"google chrome\"", "chrome udp"] { assert!(!is(q), "{q}"); }
     for q in ["\"", ":", "port:", "a:b:c", "not", "or or", "size>x", "- !", "é\"ö", "== =="] { let _ = is(q); } assert!(query(" and or ").is_empty());
 }
 #[test]

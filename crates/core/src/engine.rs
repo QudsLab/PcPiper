@@ -1,6 +1,6 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Looks at the computer twice a second, at its processes once, turns counters into rates, and hands them to the history.
-use crate::{geo, model::*, moment, near, now, ovpn, record, store::*, vpn, win::{lan, net, wifi, perf, process, sensors, sniff::Sniff, trace, wall::{self, Wall}}, relay::{chosen, family}, Res};
+use crate::{geo, model::*, moment, near, now, ovpn, record, store::*, tested, vpn, win::{lan, net, wifi, perf, process, sensors, sniff::Sniff, trace, wall::{self, Wall}}, relay::{chosen, family}, Res};
 use std::{collections::{HashMap, HashSet, VecDeque}, net::IpAddr, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicI64, Ordering::Relaxed}, Arc, Mutex, MutexGuard, Weak}, thread::JoinHandle, time::{Duration, Instant}};
 
 const LIVE_SECS: i64 = 600;
@@ -99,7 +99,7 @@ impl Engine {
     /// `dir` is where the history is kept.
     pub fn start(dir: &Path) -> Res<Engine> {
         std::fs::create_dir_all(dir)?;
-        let store = Store::open(&dir.join("whoisthere.db"))?;
+        let mut store = Store::open(&dir.join("whoisthere.db"))?; if let Err(e) = store.sort_out() { crate::note(&format!("The old speed tests were not sorted out: {e}")); }
         let was: Option<(bool, u32)> = store.setting("record").ok().flatten().and_then(|s| serde_json::from_str(&s).ok());
         let (room, short): (u32, bool) = store.setting(ROOMS).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or((record::ROOM, false)); let (on, minutes) = was.unwrap_or((false, 30));
         let rec = Rec { state: Recording { on, minutes, room, short, ..Default::default() }, next: None };
@@ -211,6 +211,7 @@ impl Engine {
                 Reply::Record(if state.on { r.state.clone() } else { state })
             }
             Request::Health => Reply::Health(crate::win::sensors::health()),
+            Request::Tests { ips } => { tested::at(ips.iter().take(200).filter_map(|i| i.parse().ok())); Reply::Done }
             Request::Tries { ips } => { trace::call(ips.iter().take(2000).filter_map(|i| i.parse().ok()), "Free servers"); Reply::Done }
             Request::Setting { key } if key.starts_with(OWN) => Reply::Error("this setting is not for you".into()),
             Request::Set { key, .. } if key.starts_with(OWN) || ["pause", "ask", "born", "record", ROOMS, LASTS, PROFILES, WIFI, WIFI_KNOWN].contains(&key.as_str()) => Reply::Error("this setting is not for you".into()),
@@ -441,6 +442,8 @@ struct Watch {
     each: Vec<Point>,
     names: HashMap<String, Arc<str>>,
     sensors: sensors::Sensors,
+    /// This program, and when a speed test of it moved something last.
+    me: String, tested: Option<Instant>,
     /// The process with the relay, and what it moved since the last look.
     relay: Option<(u32, Vec<Carried>)>,
     listener: Option<trace::Listener>, heard: Instant,
@@ -495,7 +498,7 @@ impl Watch {
     fn new(known: HashMap<String, Known>, quiet_until: i64) -> Watch {
         let (listener, traffic) = listen();
         Watch {
-            counters: perf::Counters::new(), pulse: perf::Pulse::new(), beats: vec![], each: vec![], names: HashMap::new(), sensors: sensors::Sensors::start(), relay: None, listener, heard: Instant::now(), traffic, before: HashMap::new(), at: Instant::now(), whose: HashMap::new(), last_whose: HashMap::new(), 
+            counters: perf::Counters::new(), pulse: perf::Pulse::new(), beats: vec![], each: vec![], names: HashMap::new(), sensors: sensors::Sensors::start(), me: std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), tested: None, relay: None, listener, heard: Instant::now(), traffic, before: HashMap::new(), at: Instant::now(), whose: HashMap::new(), last_whose: HashMap::new(),
             services: process::services(), asked_services: Instant::now(), volumes: vec![], asked_volumes: None, talks: HashMap::new(), seen: HashSet::new(), windows: [(FINE, Window::default()), (COARSE, Window::default())],
             lines: Lines::new(), fresh: Lines::new(), quiet_until, known, times: HashMap::new(), parts: Default::default(), news: vec![], who: HashMap::new(), wrote_lines: now(), cleaned: 0,
         }
@@ -603,7 +606,9 @@ impl Watch {
 
         let whole = perf::processors() as f64 * secs * 1e7;
         let mut bytes: HashMap<u32, (u64, u64)> = HashMap::new();
-        for (f, v) in &flows { let b = bytes.entry(f.pid).or_default(); b.0 += v.0; b.1 += v.1; }
+        let mut test = (0, 0); let own: HashSet<trace::Flow> = flows.keys().filter(|f| self.is_test(f.pid, &f.ip)).cloned().collect();
+        for (f, v) in &flows { let b = if own.contains(f) { &mut test } else { bytes.entry(f.pid).or_default() }; b.0 += v.0; b.1 += v.1; }
+        if test.0 + test.1 > 0 { self.tested = Some(Instant::now()); }
         for c in &carried { let b = bytes.entry(c.pid).or_default(); b.0 += c.rx; b.1 += c.tx; }
         let (mut procs, mut before, mut idle) = (vec![], HashMap::new(), None);
         for r in &raw {
@@ -628,7 +633,7 @@ impl Watch {
         for (f, v) in &flows {
             let k = self.talks.entry(f.clone()).or_insert(Partner { rx: 0, tx: 0, last: t });
             (k.rx, k.tx, k.last) = (k.rx + v.0, k.tx + v.1, t);
-            let who = self.last_whose.get(&f.pid).cloned().unwrap_or_else(ended);
+            let who = if own.contains(f) { tested::app() } else { self.last_whose.get(&f.pid).cloned().unwrap_or_else(ended) };
             let others = f.port == 0 && f.ip.is_unspecified();
             let line = Line { app: who.key.clone(), remote: trace::name_of(&f.ip).unwrap_or_else(|| if others { "others".into() } else { f.ip.to_string() }), ip: if others { String::new() } else { f.ip.to_string() }, port: server_port(f.port), udp: f.udp };
             for all in [&mut self.lines, &mut self.fresh] { let s = all.entry(line.clone()).or_default(); (s.0, s.1) = (s.0 + v.0 as f64, s.1 + v.1 as f64); }
@@ -652,7 +657,7 @@ impl Watch {
                 let line = Line { app: c.app.clone(), remote: c.host.clone().unwrap_or(c.remote.clone()), ip: c.remote.clone(), port: server_port(c.remote_port), udp: false };
                 self.lines.entry(line.clone()).or_default();
                 self.fresh.entry(line).or_default();
-                if let Some(a) = self.last_whose.get(&c.pid).cloned().filter(|_| !ip_is_near(&ip)) { self.on_network(&a); }
+                if let Some(a) = if c.app == tested::KEY { Some(tested::app()) } else { self.last_whose.get(&c.pid).cloned() }.filter(|_| !ip_is_near(&ip)) { self.on_network(&a); }
             }
             seen.insert((c.pid, ip, c.remote_port));
         }
@@ -668,6 +673,9 @@ impl Watch {
         }
         for q in &procs { if !self.who.contains_key(&q.app) { self.who.insert(q.app.clone(), self.last_whose.get(&q.pid).cloned().unwrap_or_default()); } }
         if self.last_whose.len() > 20_000 { self.last_whose.retain(|p, _| self.before.contains_key(p)); }
+
+        // It stays in the lists for a moment, so it does not come and go.
+        if self.tested.is_some_and(|t| t.elapsed().as_secs() < 20) { let a = tested::app(); procs.push(Proc { name: a.title.clone(), app: a.key.clone(), title: a.title.clone(), path: a.path.clone(), rx: test.0 as f64 / secs, tx: test.1 as f64 / secs, ..Default::default() }); self.who.entry(a.key.clone()).or_insert(a); }
 
         // Bytes of processes that have already gone still count for their app.
         for (pid, (rx, tx)) in bytes {
@@ -706,20 +714,22 @@ impl Watch {
     fn connections(&mut self) -> Vec<Conn> {
         self.talks.retain(|_, t| t.last.elapsed().as_secs() < 3600);
         let sockets = net::sockets();
-        let who = |pid: u32| self.last_whose.get(&pid).cloned().unwrap_or_else(ended);
+        let who = |pid: u32, to: Option<IpAddr>| if to.is_some_and(|ip| self.is_test(pid, &ip)) { tested::app() } else { self.last_whose.get(&pid).cloned().unwrap_or_else(ended) };
         let show = |(ip, port): (IpAddr, u16)| std::net::SocketAddr::new(ip, port).to_string();
         let mut out: Vec<Conn> = sockets.iter().filter(|s| s.pid != 0).map(|s| {
-            let a = who(s.pid);
+            let a = who(s.pid, s.remote.map(|r| r.0));
             let t = s.remote.and_then(|(ip, port)| self.talks.get(&trace::Flow { pid: s.pid, udp: s.udp, ip, port }));
             Conn { pid: s.pid, app: a.key, title: a.title, udp: s.udp, local: show(s.local), remote: s.remote.map_or(String::new(), |r| r.0.to_string()), remote_port: s.remote.map_or(0, |r| r.1), host: s.remote.and_then(|r| trace::name_of(&r.0)), country: s.remote.map_or("", |r| geo::country(r.0)).into(), state: s.state.into(), rx: t.map_or(0, |t| t.rx), tx: t.map_or(0, |t| t.tx) }
         }).collect();
         for (f, t) in self.talks.iter().filter(|(f, t)| f.udp && t.last.elapsed() < UDP_OPEN && !f.ip.is_unspecified()) {
-            let a = who(f.pid);
+            let a = who(f.pid, Some(f.ip));
             out.push(Conn { pid: f.pid, app: a.key, title: a.title, udp: true, local: String::new(), remote: f.ip.to_string(), remote_port: f.port, host: trace::name_of(&f.ip), country: geo::country(f.ip).into(), state: "Active".into(), rx: t.rx, tx: t.tx });
         }
         out
     }
 
+    /// A speed test, and not something PcPiper needs for itself.
+    fn is_test(&self, pid: u32, ip: &IpAddr) -> bool { self.last_whose.get(&pid).is_some_and(|a| a.path.eq_ignore_ascii_case(&self.me)) && tested::is(ip, trace::name_of(ip).as_deref()) }
     fn on_network(&mut self, a: &AppId) {
         let k = self.known.entry(a.key.clone()).or_default();
         if k.first_net.is_none() { k.first_net = Some(now()); self.news.push((EventKind::FirstNetwork, a.clone(), String::new())); }

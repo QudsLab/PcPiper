@@ -94,7 +94,7 @@ impl Traffic {
             let rows = items.iter().take(60).map(|i| {
                 let (code, windows) = (i.country.as_str(), i.path.is_empty() || i.path.to_lowercase().get(1..11) == Some(":\\windows\\"));
                 let picture = match col { 0 => self.icons.get(&i.path), 2 => None, _ => self.flags.get(code) }.cloned();
-                let sign = match (col, &picture) { (2, _) | (_, Some(_)) => 0, (0, None) => if windows { 1 } else { 2 }, _ if code == "LAN" => 3, _ => 0 };
+                let sign = match (col, &picture) { (2, _) | (_, Some(_)) => 0, (0, None) => if i.path == "speed test" { 4 } else if windows { 1 } else { 2 }, _ if code == "LAN" => 3, _ => 0 };
                 let waves = col == 0 && self.counted;
                 let wave = if !waves { Image::default() } else { let (v, small, c) = (self.waves.get(&i.key), self.small, self.colours); self.pictures.entry(i.key.clone()).or_insert_with(|| chart::wave(v.map_or(&[], |v| v), WAVE, scale, small, c)).clone() };
                 Row {
@@ -108,7 +108,7 @@ impl Traffic {
     }
     /// The programs and countries whose pictures are missing.
     pub fn missing(&self) -> (HashSet<String>, HashSet<String>) {
-        (self.talks.iter().map(|t| t.path.clone()).filter(|p| !p.is_empty() && !self.icons.contains_key(p)).collect(), self.talks.iter().map(|t| t.country.clone()).filter(|c| c.len() == 2 && !self.flags.contains_key(c)).collect())
+        (self.talks.iter().map(|t| t.path.clone()).filter(|p| !p.is_empty() && p != "speed test" && !self.icons.contains_key(p)).collect(), self.talks.iter().map(|t| t.country.clone()).filter(|c| c.len() == 2 && !self.flags.contains_key(c)).collect())
     }
     pub fn narrow(&mut self, w: &BigWindow, col: usize, key: String) { self.newest = col; let o = &mut self.only[col]; *o = if o.as_ref() == Some(&key) { None } else { Some(key) }; self.fill(w); }
 

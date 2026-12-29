@@ -53,21 +53,25 @@ Only with an account, and only when you press Find. The list comes from the PcPi
 
 "Why this connection?" can show the packets of one connection while you watch. It needs administrator rights and works for IPv4 and IPv6. The Packets page shows those of all apps.
 
-**Keep packets** writes them to `%LocalAppData%\PcPiper\packets`, off until you turn it on. This is what your apps send and receive, so anybody who can read that folder can read whatever was not encrypted. They stay for 30 minutes, or as long as you choose, up to a year, and never take more room than you allow: 2 GB, or anything from 1 to 500 GB. When it is full the oldest go first. When keeping is off, what is older than your choice, and than a day, is deleted once an hour. Searching looks through the newest 128 MB of the lists at once; for older ones draw over a part of the time. "Save as pcap" writes a file that Wireshark and others open. Encrypted content can not be read, so only the first 64 bytes of it are kept, with the real size; what names the server, and everything readable, is kept whole. That makes the files several times smaller. "Only the beginning of packets" does the same with everything else, except the names of servers. Nobody looking, they are written every 20 seconds in one piece.
+**Keep packets** writes them to `%LocalAppData%\PcPiper\packets`, off until you turn it on. This is what your apps send and receive, so anybody who can read that folder can read whatever was not encrypted. They stay for 30 minutes, or as long as you choose, up to a year, and never take more room than you allow: 2 GB, or anything from 1 to 500 GB. When it is full the oldest go first. When keeping is off, what is older than your choice, and than a day, is deleted once an hour. Searching looks through the newest 128 MB of the lists at once; for older ones draw over a part of the time. "Save" writes them as pcap, which Wireshark and others open, or as a table. Encrypted content can not be read, so only the first 64 bytes of it are kept, with the real size; what names the server, and everything readable, is kept whole. That makes the files several times smaller. "Save space on packets" does the same with everything else, except the names of servers. Nobody looking, they are written every 20 seconds in one piece.
 
 **Files of other programs** (pcap, pcapng) are copied into `%LocalAppData%\PcPiper\opened` while they are open and deleted when you close them. Packets that are neither IPv4 nor IPv6 are counted and left out. Such a file does not know the apps.
+
+**Conversations, files and answer times** are made from what was kept, on this computer. A conversation takes the TCP numbers to put its parts in order; what was not kept is said. Files are looked for in web traffic without encryption, up to 192 MB of it at once, and unpacked when they came as gzip or deflate. What was cut off by "Save space on packets" is missing in them.
 
 **Words for the filter:** `app:`, `server:` or `ip:`, `port:`, `size>1000`, `size<100`, `tcp`, `udp`, `in`, `out`, `readable`, `encrypted`, `empty`, `syn`, `fin`, `rst`, `dns`, `http`, `tls`, `quic`, `ping`, `ssh`, `smb`, `ntp`, `rdp`, `dhcp`, `mdns`, `ssdp`, `ipv4`, `ipv6`. Several words must all fit; `or` and `not` work too. Any other word is looked for in the app, the server and the text inside.
 
 ## AI access
 
-Off until you turn it on. The program then listens on `127.0.0.1`, port 41878, and answers only programs that know the key; web pages are refused. Which servers apps talk to, and what was found in kept packets, is told only when you allow that too; what is inside of packets is never told. A third switch lets AI tools block an app or let it in again, begin or stop keeping packets, and change performance mode, the sample rate and "Only the beginning of packets". They can not delete anything or end a program. `PcPiper.exe mcp` is the same for tools that start a program themselves.
+Off until you turn it on. The program then listens on `127.0.0.1`, port 41878, and answers only programs that know the key; web pages are refused. Which servers apps talk to, and what was found in kept packets, is told only when you allow that too; what is inside of packets is never told. A third switch lets AI tools block an app or let it in again, begin or stop keeping packets, and change performance mode, the sample rate and "Save space on packets". They can not delete anything or end a program. `PcPiper.exe mcp` is the same for tools that start a program themselves.
 
 ## Updates
 
-Shortly after its start and then once an hour the program asks `api.github.com` for the list of releases of this repository. Nothing else is sent. When you press Update, it fetches the file from the releases here, compares it with `SHA256SUMS.txt` and with the sum GitHub lists, and starts it. It is an installer: Windows asks you to allow it, it closes PcPiper, takes its place and opens it again. The history is not touched. Without a match nothing is changed.
+Shortly after its start, when you open its window, and once an hour the program asks `api.github.com` for the list of releases of this repository. Nothing else is sent.
 
-**A version with a known problem does not wait for the button.** When the notes of a newer release say `Every version before 0.0.4 updates itself to this one.`, older ones do that on Windows. The part with administrator rights looks once an hour, fetches the file, checks it the same way, keeps it in Program Files, where only administrators can write, and starts it. Windows does not ask, because that part has the rights already. An open window says so and gets five minutes; while a VPN, Tor or a proxy of PcPiper is on, it waits. Then the window and the counting begin again. Only the program changes: the history, settings and profiles lie in another folder. Without the administrator rights, and on Linux and macOS, the window asks you to update instead. This can not be switched off.
+**On Windows it then updates by itself.** The part with administrator rights fetches the file from the releases here, compares it with `SHA256SUMS.txt` and with the sum GitHub lists, and keeps it in Program Files, where only administrators can write. When the large window has been closed for ten seconds and no VPN, Tor or proxy of PcPiper is on, it starts it. That file is an installer: it closes PcPiper, takes its place and begins to count again. Windows does not ask, because that part has the rights already. Only the program changes: the history, settings and profiles lie in another folder. Without a match nothing is changed. "Update now" does the same at once and opens the window again. "Update automatically" in the settings turns it off; then only the button is left. Without the administrator rights the button asks Windows for them, and on Linux and macOS it opens the page with the file.
+
+**A version with a known problem does not wait for the window to be closed.** When the notes of a newer release say `Every version before 0.0.4 updates itself to this one.`, older ones do that on Windows. An open window says so and gets five minutes; while a VPN, Tor or a proxy of PcPiper is on, it waits. Then the window and the counting begin again. With the switch off, without the administrator rights, and on Linux and macOS, the window asks you to update instead.
 
 ## Speed test
 
@@ -172,15 +176,15 @@ These can go to `https://pcpiper.qudslab.com`:
 | A report of your own, `/api/error` | You press the button in the bar and then "Yes, send it" | What you chose and wrote, the version, the system, the kind of processor and how many threads, how much memory, the graphics cards by model, the theme, and the end of `problems.log`, at most 48 KB. "See what is sent" shows all of it |
 | Mistakes of PcPiper, `/api/error` | Unless you turn off "Error reports", and only when there is a new one, at most three times a day | The same without your words |
 | That it runs, `/api/alive` | Unless you turn off "Daily security update", once a day. PcPiper then looks for a new version too | Version, system, kind of processor, and how many mistakes there were since yesterday |
-| You as a guest, along with it | Only with a name and the extra features | See below |
-| Addresses that apps connect to, `/api/v1/ip` | Only with the [extra features](#your-name-as-a-guest), for each new address | See [Who your apps talk to](#who-your-apps-talk-to) |
-| Which computer this is, `/api/v1/device/facts` | Only with the extra features and a name, only when the server asks for it, and once a day at most | The computer's own name, your name, the version and the system, the numbers, the record and the hardware |
+| You as a guest, along with it | Only with a name, and while "Server details and tips" is on | See below |
+| Addresses that apps connect to, `/api/v1/ip` | Only while "Server details and tips" is on, for each new address | See [Who your apps talk to](#who-your-apps-talk-to) |
+| Which computer this is, `/api/v1/device/facts` | Only with a name and while "Server details and tips" is on, only when the server asks for it, and once a day at most | The computer's own name, your name, the version and the system, the numbers, the record and the hardware |
 | Your speed tests, `/api/v1/speed` | Only while "Keep my tests on the server too" is ticked, or when you press "Load from the server" | See [Speed test](#speed-test) |
 | Remote monitoring, `/api/v1/remote` | Planned, and off. Only after you signed in and turned it on | See [Remote monitoring](#remote-monitoring-planned) |
 
 Every word is signed, so nobody else can write in your name and the server can turn away programs that only pretend to be PcPiper. Reports, mistakes, addresses and the daily word without a name are signed with a key that is made for that one word and thrown away. Only a guest who agreed, and who keeps speed tests on the server, has a key that stays, encrypted on this computer.
 
-Reports and mistakes have no name or number that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. Error reports and the daily security update are on from the start; the first page of the window says so, and each has its switch in the settings. None of it goes by itself before "Continue" was pressed on that page. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
+Reports and mistakes have no name or number that would tell two of them come from the same computer. Like every website, the server sees the address the connection comes from. Error reports and the daily security update are on from the start, and each has its switch in the settings. None of it goes by itself before "Continue" was pressed on that page. When the server does not answer, a report of your own waits in `unsent.json` for up to 14 days.
 
 ## Who your apps talk to
 
@@ -191,11 +195,11 @@ This is about the servers on the other side, never about your own address. Whose
 - **How often:** what came back is kept in the history file, so an address is asked about once a month at most. It is forgotten after 90 days without that.
 - **Counting:** if there was no new address, an empty message goes once a day, so the server knows how many computers use PcPiper.
 
-This belongs to the extra features. Without their tick no address is sent, and only the country is shown.
+This is on from the start. "Server details and tips" in the settings turns it off; then no address is sent, and only the country is shown.
 
 ## Your name as a guest
 
-The first time its window opens, PcPiper asks what it should call you, before anything else. Your name from the system stands there already; it is only read on this computer, and you can write another or take a random one. Below it is one tick, "See who your apps talk to, and get tips", for all extra features and what they need. Without it none of them is there, nothing listed here is sent, and the server is not told that you said no. In the settings it is called "Extra features". Who used PcPiper before there was this page sees it once after the update. After "Continue", and as long as it is ticked, the word that goes once a day has these too. "Change" beside your name, under your account, has "See what is sent", which shows them word for word:
+The first time its window opens, PcPiper asks what it should call you, before anything else. Your name from the system stands there already; it is only read on this computer, and you can write another. A line below it says that server details and tips use your name and PC details. "Server details and tips" in the settings turns them off; then nothing listed here is sent, and the server is not told that you said no. Who used PcPiper before there was this page sees it once after the update. After "Continue", and as long as that is on, the word that goes once a day has these too:
 
 - **The name.**
 - **Numbers for this computer:** of the system's machine ID, the mainboard and its firmware, the network cards (MAC), the built-in disks and the graphics cards, a random one made for this guest, and when that was. The IDs themselves are not sent, only a SHA-256 of each, made 5000 times over. The same computer gives the same numbers after a new installation.
@@ -203,7 +207,7 @@ The first time its window opens, PcPiper asks what it should call you, before an
 - **How it is set:** performance mode and who chose it, the sample rate, how long things are kept, and how much PcPiper and the whole computer used in the last hour.
 - **The record** that the server signed the last time. With it the server sees that it is the same computer, or that parts of it changed, and signs a new one.
 
-"Stop sending" in the settings, under your account, deletes name, random number, key and record on this computer. What the server has already is not deleted by that.
+"Remove" beside your name, in your profile, deletes name, random number, key and record on this computer. What the server has already is not deleted by that.
 
 ## Remote monitoring (planned)
 
@@ -230,7 +234,7 @@ Opening the window on the same computer ends the one without a window, which wri
 
 ## Suggestions
 
-A card in the corner says when something could be set better, at most one a day unless it is about what you just changed: performance mode is off on a small computer, PcPiper needs much of the processor, many samples are kept for long, or packets may take more than the drive has free. The server may suggest something out of what helped on computers like yours, but only performance mode, the sample rate, and "Only the beginning of packets"; anything else is thrown away. Nothing changes before you press the button. "Not now" is quiet for 14 days, "Never" for good.
+A card in the corner says when something could be set better, at most one a day unless it is about what you just changed: performance mode is off on a small computer, PcPiper needs much of the processor, many samples are kept for long, or packets may take more than the drive has free. The server may suggest something out of what helped on computers like yours, but only performance mode, the sample rate, and "Save space on packets"; anything else is thrown away. Nothing changes before you press the button. "Not now" is quiet for 14 days, "Never" for good.
 
 ## Samples
 

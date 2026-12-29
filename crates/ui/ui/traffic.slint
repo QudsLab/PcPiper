@@ -16,7 +16,7 @@ component Line inherits Rectangle {
     if it.picture.width > 0: Image { x: 8px; y: root.middle - self.height / 2; width: it.flag ? 24px : 21px; height: it.flag ? 18px : 21px; source: it.picture; image-fit: contain; image-rendering: smooth;
         if it.flag: Rectangle { border-width: 1px; border-color: Look.hair; } }
     if it.sign > 0: Rectangle { x: 8px; y: root.middle - 10.5px; width: 21px; height: 21px; border-radius: 5px; background: it.sign == 3 ? transparent : Look.raise;
-        Image { width: it.sign == 3 ? 19px : 13px; height: self.width; colorize: Look.ink; source: it.sign == 1 ? @image-url("../icons/windows.svg") : it.sign == 2 ? @image-url("../icons/program.svg") : @image-url("../icons/router.svg"); } }
+        Image { width: it.sign == 3 ? 19px : 13px; height: self.width; colorize: Look.ink; source: it.sign == 1 ? @image-url("../icons/windows.svg") : it.sign == 2 ? @image-url("../icons/program.svg") : it.sign == 4 ? @image-url("../icons/speed.svg") : @image-url("../icons/router.svg"); } }
     Word { x: root.left; y: 0px; height: 2 * root.middle; width: max(0px, (it.waves ? parent.width - 94px - root.wide : parent.width - amount.preferred-width - 18px) - self.x); text: it.name; font-size: 14px; color: Look.ink; overflow: elide; }
     // Where it is narrow, the name matters more than the oldest part of the chart.
     property <length> wide: self.width < 290px ? 44px : 84px;

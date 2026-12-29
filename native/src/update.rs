@@ -21,10 +21,10 @@ struct New { version: String, notes: Vec<String>, name: String, file: String, su
 /// The file for this computer.
 fn asset(v: &str) -> String {
     let chip = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
-    if cfg!(target_os = "macos") { format!("PcPiper-{v}-macos-{chip}.dmg") } else if cfg!(unix) { format!("PcPiper-{v}-linux-{chip}.deb") } else if chip == "arm64" { format!("PcPiper-{v}-arm64-setup.exe") } else { format!("PcPiper-{v}-setup.exe") }
+    if cfg!(target_os = "macos") { format!("PcPiper-mac-{v}-{chip}.dmg") } else if cfg!(unix) { format!("PcPiper-linux-{v}-{chip}.deb") } else { format!("PcPiper-win-{v}-{chip}.exe") }
 }
 #[derive(Default)]
-struct State { new: Option<New>, /** get, check, swap or nothing */ phase: &'static str, part: f64, error: String, /** GitHub has answered at least once. */ asked: bool }
+struct State { new: Option<New>, /** get, check, swap, wait or nothing */ phase: &'static str, part: f64, error: String, /** GitHub has answered at least once. */ asked: bool }
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 fn state<T>(f: impl FnOnce(&mut State) -> T) -> T { f(STATE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default()) }
 
@@ -60,29 +60,49 @@ fn look() -> Result<(), String> {
 pub fn today(day: i64) { static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0); if LAST.swap(day, std::sync::atomic::Ordering::Relaxed) != day { let _ = look(); } }
 /// Now and then, as long as the program is open.
 pub fn resume() {
-    #[cfg(windows)] std::thread::spawn(|| loop { setup::set_busy(tunnels::busy()); std::thread::sleep(Duration::from_secs(5)); });
+    #[cfg(windows)] std::thread::spawn(|| loop { use setup::{show, Sign}; let big = SEEN.big.load(Relaxed); show(Sign::Busy, tunnels::busy()); show(Sign::Seen, big); show(Sign::Small, !big && SEEN.small.load(Relaxed)); std::thread::sleep(Duration::from_secs(2)); });
     std::thread::sleep(Duration::from_secs(4)); loop { let _ = look(); std::thread::sleep(OFTEN); }
 }
-/// In the part with the rights: a version with a known problem is replaced without anybody having to do something. All
-/// other new versions wait for the button. Only the program changes; the history and the settings lie somewhere else.
+/// New versions come by themselves, unless the person turned that off.
+#[cfg(windows)]
+fn by_itself() -> bool { use whoisthere_core::store::Store; Store::open(&backend::data_dir().join("whoisthere.db")).ok().and_then(|s| s.setting("autoUpdate").ok().flatten()).as_deref() != Some("false") }
+/// What waits in the folder of the updates to take the place of this one, and for whom.
+#[cfg(windows)]
+static READY: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
+/// In the part with the rights: looks for a new version when Windows starts, when the window opens and once an hour. It
+/// is fetched and checked at once, and takes the place of this one as soon as nobody looks at the large window. One with
+/// a known problem does not wait for that longer than some minutes. A VPN is never cut off. Only the program changes;
+/// the history and the settings lie somewhere else.
 #[cfg(windows)]
 pub fn guard(who: &str) {
-    let wait = |s: u64| std::thread::sleep(if setup::hurry() { Duration::from_millis(s * 10) } else { Duration::from_secs(s) });
-    wait(60); let _ = std::fs::remove_dir_all(setup::waiting());
+    let secs = |s: u64| if setup::hurry() { Duration::from_millis(s * 10) } else { Duration::from_secs(s) }; let wait = |s: u64| std::thread::sleep(secs(s));
+    use setup::{shows, Sign}; let _ = std::fs::remove_dir_all(setup::waiting()); wait(20);
+    let (mut looked, mut opened, mut left, mut told) = (None::<Instant>, false, Instant::now(), None::<Instant>);
     loop {
-        let bad = look().is_ok().then(|| state(|s| s.new.clone())).flatten().filter(|n| n.must);
-        if let Some(new) = bad { let e = replace(&new, who, wait); report::note("error", &format!("The update by itself: {e}")); state(|s| s.phase = ""); wait(5 * 3600); } wait(3600);
+        let (open, now) = (shows(Sign::Seen), shows(Sign::Now)); if open { left = Instant::now(); } let past = |t: Option<Instant>, s: u64| t.is_none_or(|t| t.elapsed() > secs(s));
+        if past(looked, 3600) || open && !opened && past(looked, 300) || now && state(|s| s.new.is_none()) && past(looked, 10) { looked = Some(Instant::now()); let _ = look(); } opened = open;
+        if let Some(new) = state(|s| s.new.clone()).filter(|_| now || by_itself()) {
+            let mut e = None; let have = READY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|r| r.0.ends_with(&new.name));
+            if !have { e = ready(&new, who).err(); }
+            else if now || !setup::busy() && !carries() && (!open && left.elapsed() > secs(10) || new.must && told.is_some_and(|t| t.elapsed() > secs(300))) { e = Some(swap().map_or("The new version could not take its place.".into(), |e| e.to_string())); }
+            else if new.must && told.is_none() { setup::announce(); told = Some(Instant::now()); }
+            if let Some(e) = e { report::note("error", &format!("The update by itself: {e}")); state(|s| s.phase = ""); READY.lock().unwrap_or_else(|e| e.into_inner()).take(); let _ = std::fs::remove_dir_all(setup::waiting()); setup::show(Sign::Failed, true); wait(5 * 3600); setup::show(Sign::Failed, false); looked = None; }
+        }
+        wait(3);
     }
 }
-/// It only comes back when it did not work: the new version closes this one.
+/// Fetched, checked, and kept where only administrators can write.
 #[cfg(windows)]
-fn replace(new: &New, who: &str, wait: impl Fn(u64)) -> String {
-    let b = match fetched(new) { Ok(b) => b, Err(e) => return e }; let dir = setup::waiting(); let file = dir.join(&new.name);
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, b)) { return format!("The new version could not be kept: {e}"); }
-    // Whoever looks at the window is told, and gets some minutes. A VPN is never cut off.
-    setup::announce(); if setup::open_now() { wait(300); } while setup::busy() || carries() { wait(30); }
-    let r = std::process::Command::new(&file).args(["replace", who]).current_dir(&dir).status(); let _ = std::fs::remove_dir_all(&dir); match r { Ok(_) => "The new version could not take its place.".into(), Err(e) => format!("The new version did not start: {e}") }
+fn ready(new: &New, who: &str) -> Result<(), String> {
+    let b = fetched(new)?; let dir = setup::waiting(); let file = dir.join(&new.name); let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, b)).map_err(|e| format!("The new version could not be kept: {e}"))?; *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some((file, who.into())); Ok(())
 }
+/// The new version closes this one, so this only comes back when it did not work.
+#[cfg(windows)]
+fn swap() -> Option<std::io::Error> { let (file, who) = READY.lock().unwrap_or_else(|e| e.into_inner()).clone()?; std::process::Command::new(&file).args(["replace", &who]).current_dir(file.parent()?).status().err() }
+/// This part ends together with the window, because nothing is wanted in the background. Then the new version takes over right now.
+#[cfg(windows)]
+pub fn leave() { if by_itself() && !setup::open_now() { if let Some((file, who)) = READY.lock().unwrap_or_else(|e| e.into_inner()).take() { if file.is_file() { let _ = std::process::Command::new(&file).args(["replace", &who]).spawn(); } } } }
 /// A tunnel of this part is up.
 #[cfg(windows)]
 fn carries() -> bool {
@@ -99,11 +119,16 @@ pub fn answer(q: &Value) -> Result<Value, String> {
     }
     Ok(tell())
 }
-fn tell() -> Value { state(|s| json!({ "mine": MINE, "new": s.new.as_ref().map(|n| &n.version), "notes": s.new.as_ref().map(|n| &n.notes), "phase": s.phase, "part": s.part, "error": s.error, "asked": s.asked, "must": s.new.as_ref().is_some_and(|n| n.must), "soon": soon() })) }
+fn tell() -> Value { state(|s| json!({ "mine": MINE, "new": s.new.as_ref().map(|n| &n.version), "notes": s.new.as_ref().map(|n| &n.notes), "phase": s.phase, "part": s.part, "error": s.error, "asked": s.asked, "must": s.new.as_ref().is_some_and(|n| n.must), "soon": soon(), "alone": alone() })) }
 #[cfg(windows)]
 fn soon() -> bool { setup::soon() }
+/// It updates without anybody doing something.
+#[cfg(windows)]
+fn alone() -> bool { setup::helped() }
 #[cfg(unix)]
 fn soon() -> bool { false }
+#[cfg(unix)]
+fn alone() -> bool { false }
 
 #[cfg(any(windows, test))]
 fn beside(exe: &Path, end: &str) -> PathBuf { exe.with_extension(end) }
@@ -120,6 +145,8 @@ fn take(new: &New) -> Result<(), String> { let r = desk::browse(&new.page); std:
 /// The new file is an installer: it closes this program, takes its place and opens it again. Windows asks for the rights.
 #[cfg(windows)]
 fn take(new: &New) -> Result<(), String> {
+    // The part with the rights does it without a question of Windows. When it does not come around to it, Windows is asked.
+    if setup::helped() { setup::show(setup::Sign::Now, true); state(|s| s.phase = "wait"); for _ in 0..600 { if !setup::helped() || setup::shows(setup::Sign::Failed) { break; } std::thread::sleep(Duration::from_millis(500)); } setup::show(setup::Sign::Now, false); state(|s| s.phase = "get"); }
     let began = Instant::now(); let b = fetched(new)?; let dir = kept(); let file = dir.join(&new.name); let no = |e: std::io::Error| format!("The new version could not be kept: {e}");
     std::fs::create_dir_all(&dir).map_err(no)?; std::fs::write(&file, b).map_err(no)?; state(|s| (s.phase, s.part) = ("swap", 1.0));
     // Time to read what is new.
@@ -163,9 +190,9 @@ mod tests {
     /// A small GitHub on this computer: the right file is taken, a wrong one is not.
     #[test]
     fn takes_only_what_was_published() {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap(); let base = format!("http://{}", l.local_addr().unwrap()); let sum = fetch::sha256(b"MZ new"); let sums = format!("{}  other.zip\r\n{sum}  PcPiper-9.0.0-setup.exe\r\n", "0".repeat(64));
+        let l = TcpListener::bind("127.0.0.1:0").unwrap(); let base = format!("http://{}", l.local_addr().unwrap()); let sum = fetch::sha256(b"MZ new"); let sums = format!("{}  other.zip\r\n{sum}  PcPiper-win-9.0.0-x64.exe\r\n", "0".repeat(64));
         std::thread::spawn(move || for mut c in l.incoming().flatten() { let mut b = [0u8; 2048]; let n = c.read(&mut b).unwrap_or(0); let t = String::from_utf8_lossy(&b[..n]).into_owned(); let body: &[u8] = if t.contains("/sums") { sums.as_bytes() } else if t.contains("/bad") { b"MZ bad" } else { b"MZ new" }; let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()); let _ = c.write_all(body); });
-        let new = |f: &str, d: &str| New { version: "9.0.0".into(), name: "PcPiper-9.0.0-setup.exe".into(), file: format!("{base}/{f}"), sums: format!("{base}/sums"), digest: d.into(), ..Default::default() };
+        let new = |f: &str, d: &str| New { version: "9.0.0".into(), name: "PcPiper-win-9.0.0-x64.exe".into(), file: format!("{base}/{f}"), sums: format!("{base}/sums"), digest: d.into(), ..Default::default() };
         assert_eq!(fetched(&new("good", "")).unwrap(), b"MZ new"); assert!(fetched(&new("bad", "")).is_err() && fetched(&new("good", "ff")).is_err());
     }
     #[test]

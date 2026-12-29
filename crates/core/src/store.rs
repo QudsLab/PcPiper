@@ -64,6 +64,8 @@ const FINE_PARTS: i64 = 400;
 /// What was told about an address is asked anew after a month; after this long without that it is forgotten.
 const KEEP_WHOSE: i64 = 90 * 86400;
 impl Store {
+    /// The speed tests of earlier versions get a line of their own.
+    pub fn sort_out(&mut self) -> Res<usize> { crate::tested::sort_out(&mut self.db) }
     pub fn open(file: &Path) -> Res<Store> { Store::with(Connection::open(file)?) }
     fn with(db: Connection) -> Res<Store> {
         db.busy_timeout(std::time::Duration::from_secs(5))?;

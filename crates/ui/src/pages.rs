@@ -20,7 +20,7 @@ impl Ai {
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
         cx.every("ai", "state", 2.0, || Job::Ai(Value::Null)); ui.again(1.0); let t = ui.t; let v = self.v.clone(); let on = v["on"] == true;
         head(ui, p, "ai", "AI access"); let h = ui.para(r(p.x, p.y, p.w, 0.0), "Claude, Codex, Cursor and others can ask PcPiper what makes your computer slow. What they may do is up to you, and only programs on this computer get in.", 13.0, t.soft); p.cut_top(h + 10.0);
-        for (i, (name, about, now, key, can)) in [("Let AI programs ask", "With a key that only you have.", on, "on", true), ("They may see the network", "Which app talked to which server, and why.", v["network"] == true, "network", on), ("They may change things", "Block an app, keep packets, performance mode. Never delete or end anything.", v["acts"] == true, "acts", on)].into_iter().enumerate() { let c = row(ui, p, name, about, can, 50.0); if ui.toggle(id("ai set", i), c.right(), c.mid(), now, can, name) { self.v[key] = json!(!now); cx.job("ai", "set", Job::Ai(json!({ key: !now }))); } }
+        for (i, (name, about, now, key, can)) in [("Let AI programs ask", "With a key that only you have.", on, "on", true), ("They may see the network", "Which app talked to which server, and why.", v["network"] == true, "network", on), ("They may change things", "Block an app, keep packets, performance mode. Never delete anything.", v["acts"] == true, "acts", on)].into_iter().enumerate() { let c = row(ui, p, name, about, can, 50.0); if ui.toggle(id("ai set", i), c.right(), c.mid(), now, can, name) { self.v[key] = json!(!now); cx.job("ai", "set", Job::Ai(json!({ key: !now }))); } }
         if !on { return; }
         let (port, key, exe) = (v["port"].as_u64().unwrap_or(0), v["key"].as_str().unwrap_or("").to_string(), v["exe"].as_str().unwrap_or("").to_string());
         for (i, (name, about, text)) in [("Claude Code", "One line for the terminal", format!("claude mcp add --transport http pcpiper http://127.0.0.1:{port}/mcp --header \"Authorization: Bearer {key}\"")), ("Other AI programs", "The part for their MCP settings", serde_json::to_string_pretty(&json!({ "mcpServers": { "pcpiper": { "command": exe, "args": ["mcp"] } } })).unwrap_or_default()), ("Your own programs", "The same as a plain local API", format!("curl -H \"Authorization: Bearer {key}\" http://127.0.0.1:{port}/api/now"))].into_iter().enumerate() {
@@ -37,15 +37,15 @@ pub struct Account { v: Value, bad: String, asks: bool }
 impl Account {
     pub fn got(&mut self, _: &mut Cx, a: Answer) { self.asks = false; match a { Answer::Json(v) => { self.bad.clear(); self.v = v; } Answer::Bad(e) => self.bad = e, _ => {} } }
     fn does(&mut self, cx: &mut Cx, v: Value) { self.asks = true; self.bad.clear(); cx.job("account", "does", Job::Tool(json!({ "account": v }))); }
-    /// Whoever has no account yet is offered one at the top of the window.
-    pub fn wanted(&self, cx: &mut Cx) -> bool { cx.every("account", "state", 5.0, || Job::Tool(json!({ "account": null }))); self.v["linked"] == false }
+    /// The words on the button at the top of the window: the offer of an account, or whose it is. None: not known yet.
+    pub fn button(&self, cx: &mut Cx, name: &str) -> Option<String> { cx.every("account", "state", 5.0, || Job::Tool(json!({ "account": null }))); if self.v["linked"] == false { return Some("Sign up".into()); } self.linked().then(|| { let n = if name.is_empty() { "Profile" } else { name }; if n.chars().count() > 18 { n.chars().take(17).collect::<String>() + "…" } else { n.into() } }) }
     pub fn linked(&self) -> bool { self.v["linked"] == true }
     pub fn begin(&mut self, cx: &mut Cx) { if self.v["waits"] != true && self.v["offer"].is_null() && !self.asks { self.does(cx, json!({ "link": "My computer" })); } }
-    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, tips: Option<&mut crate::tips::Tips>) {
+    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, tips: &mut crate::tips::Tips) {
         let v = self.v.clone(); let waits = v["waits"] == true; cx.every("account", "state", if waits || v["checks"] == true { 1.0 } else { 5.0 }, || Job::Tool(json!({ "account": null }))); if waits { ui.again(0.5); }
-        let t = ui.t; let linked = v["linked"] == true; let site = v["site"].as_str().unwrap_or("pcpiper.qudslab.com").to_string(); let mut c = head(ui, p, "account", &match &tips { _ if linked => "Signed in".into(), None => "Your account".to_string(), Some(t) if t.name.is_empty() => "Guest".into(), Some(t) => t.name.clone() });
+        let t = ui.t; let linked = v["linked"] == true; let site = v["site"].as_str().unwrap_or("pcpiper.qudslab.com").to_string(); let mut c = head(ui, p, "account", if tips.name.is_empty() { "Your profile" } else { &tips.name });
         if linked { if ui.press_r(id("account out", 0), &mut c, "Sign out", "", How::Plain) { self.does(cx, json!("out")); } } else if !waits && ui.press_r(id("account in", 0), &mut c, if self.asks { "Asking the server…" } else { "Sign up or in" }, "open", if self.asks { How::Off } else { How::Main }) { self.does(cx, json!({ "link": "My computer" })); }
-        let h = ui.para(r(p.x, p.y + 4.0, p.w, 0.0), &if linked { format!("{site} knows this computer as “{}”.", v["name"].as_str().unwrap_or("")) } else { "Everything about this computer works without an account. It is free, and adds this:".into() }, 13.0, t.soft); p.cut_top(h + 12.0);
+        let h = ui.para(r(p.x, p.y + 4.0, p.w, 0.0), &if linked { format!("{site} knows this computer as “{}”.", v["name"].as_str().unwrap_or("")) } else { "A free account gives you more:".into() }, 13.0, t.soft); p.cut_top(h + 12.0);
         if waits {
             let c = p.cut_top(96.0); ui.rect(c, t.inner(), t.hair2, 10.0); ui.word(r(c.x + 14.0, c.y + 8.0, c.w - 28.0, 20.0), "Go on in your browser. If it asks for a code, it is this:", 13.0, t.soft); ui.text(r(c.x + 14.0, c.y + 34.0, c.w - 28.0, 50.0), v["code"].as_str().unwrap_or(""), 30.0, t.ink, N, AL);
             p.cut_top(10.0); let mut c = p.cut_top(42.0); if ui.press_l(id("account open", 0), &mut c, "Open the website", "open", How::Main) { self.does(cx, json!("open")); } if ui.press_l(id("account copy", 0), &mut c, "Copy the code", "copy", How::Plain) { cx.job("", "", Job::Copy(v["code"].as_str().unwrap_or("").into())); cx.say("Copied."); } if ui.press_l(id("account leave", 0), &mut c, "Cancel", "", How::Plain) { self.does(cx, json!("leave")); }
@@ -55,18 +55,19 @@ impl Account {
             let c = p.cut_top(92.0); ui.rect(c, t.inner(), t.soft, 10.0); ui.text(r(c.x + 14.0, c.y + 8.0, c.w - 28.0, 22.0), &format!("Sign in as {who}?"), 14.5, t.ink, B, AL); ui.word(r(c.x + 14.0, c.y + 29.0, c.w - 28.0, 18.0), &format!("{site} asks for this. Say yes only when it was you."), 12.5, t.soft);
             let mut b = r(c.x + 14.0, c.y + 50.0, c.w - 28.0, 36.0); if ui.press_l(id("account yes", 0), &mut b, "Yes, it is me", "", How::Main) { self.does(cx, json!("yes")); } if ui.press_l(id("account no", 0), &mut b, "No", "", How::Plain) { self.does(cx, json!("no")); } p.cut_top(6.0);
         }
-        for (sign, name, about, ready) in [("vpn", "Free servers that were tried", "The VPN page has them at once.", true), ("ai", "AI access from another place", "Encrypted from end to end. It is not ready yet.", false)] {
+        for (sign, name, about, ready) in [("vpn", "Free VPN servers, already tested", "Ready on the VPN page, no searching.", true), ("ai", "Ask your PC from anywhere", "Through your AI app, encrypted from end to end.", false)] {
             let c = p.cut_top(50.0); ui.line(c.x, c.y, c.w); ui.sign(sign, c.x + 1.0, c.mid() - 8.0, 16.0, t.soft); ui.word(r(c.x + 32.0, c.y + 6.0, c.w - 90.0, 20.0), name, 13.5, t.ink); ui.word(r(c.x + 32.0, c.y + 26.0, c.w - 90.0, 18.0), about, 12.0, t.soft);
-            let on = linked && ready; let b = r(c.right() - 44.0, c.mid() - 11.0, 44.0, 22.0); ui.rect(b, if on { t.rx } else { 0 }, if on { 0 } else { t.hair2 }, 11.0); ui.text(b, if on { "On" } else { "Off" }, 12.0, if on { t.on_rx() } else { t.soft }, B, AC);
+            // Before that nothing is on or off: these begin with the account.
+            if !ready || linked { let b = r(c.right() - 56.0, c.mid() - 11.0, 56.0, 22.0); ui.rect(b, if ready { t.rx } else { 0 }, if ready { 0 } else { t.hair2 }, 11.0); ui.text(b, if ready { "Active" } else { "Soon" }, 12.0, if ready { t.on_rx() } else { t.soft }, B, AC); }
         }
-        if let Some(tips) = tips { tips.row(ui, cx, p); }
+        tips.row(ui, cx, p);
         let e = if self.bad.is_empty() { v["error"].as_str().unwrap_or("").to_string() } else { self.bad.clone() }; if !e.is_empty() { p.cut_top(8.0); let h = ui.para(r(p.x, p.y, p.w, 0.0), &e, 13.0, t.bad); p.cut_top(h); }
     }
 }
 
 /// New versions of the program itself.
 #[derive(Default)]
-pub struct Update { pub v: Value, /** Asked just now, and says what came of it. */ asks: bool, /** The button was pressed. */ goes: bool, /** It was said that this version has a problem. */ told: bool }
+pub struct Update { pub v: Value, /** Asked just now, and says what came of it. */ asks: bool, /** The button was pressed. */ goes: bool, /** It was said that this version has a problem. */ told: bool, /** New versions wait for a button. */ pub off: bool }
 impl Update {
     pub fn got(&mut self, cx: &mut Cx, what: &str, a: Answer) {
         match a { Answer::Json(v) => self.v = v, Answer::Bad(e) => { cx.say(e); } _ => {} }
@@ -81,14 +82,16 @@ impl Update {
     pub fn go(&mut self, cx: &mut Cx) { self.goes = true; self.v["phase"] = json!("get"); cx.job("update", "go", Job::Tool(json!({ "update": "go" }))); }
     /// This version has a known problem. Said once; true when only the person can put the new one in its place.
     pub fn bad(&mut self, cx: &mut Cx) -> bool {
-        if self.v["must"] != true && self.v["soon"] != true || self.told { return false; } let alone = cfg!(windows) && cx.counted(); self.told = true;
-        if alone { cx.say("This version has a known problem. It updates itself soon, your data stays."); } !alone
+        if self.v["must"] != true && self.v["soon"] != true || self.told { return false; } let alone = self.v["alone"] == true && !self.off; self.told = true;
+        if alone { cx.say("An important update installs itself in a few minutes. Your data stays."); } !alone
     }
     pub fn card(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) -> bool {
         let t = ui.t; let mut out = false; let new = self.there(); let mut c = head(ui, p, "update", &format!("PcPiper {}", self.mine()));
         if new.is_some() { if ui.press_r(id("set update", 0), &mut c, "Update", "down", How::Main) { out = true; } } else if ui.press_r(id("set check", 0), &mut c, if self.asks { "Looking…" } else { "Look now" }, "", if self.asks { How::Off } else { How::Plain }) { self.check(cx); }
-        ui.word(p.cut_top(22.0), &match new { Some(n) => format!("Version {n} is ready to be fetched{}.", if cfg!(windows) { "" } else { " from its page on GitHub" }), None if self.v["asked"] == true => "This is the newest version. It looks for a new one by itself.".into(), None => "It looks for a new version by itself.".into() }, 13.0, t.soft);
-        ui.word(p.cut_top(22.0), if cfg!(windows) { "A version with a known problem replaces itself. Your history and settings stay." } else { "Your history and settings stay with each update." }, 12.5, t.faint); ui.word(p.cut_top(22.0), "© 2026 QudsLab. Free and open under the GPL-3.0, without warranty.", 12.5, t.faint);
+        ui.word(p.cut_top(22.0), &match new { Some(n) if self.v["alone"] == true && !self.off => format!("Version {n} installs when you close the window. Or take it now."), Some(n) => format!("Version {n} is ready{}.", if cfg!(windows) { "" } else { " on its page" }), None if self.v["asked"] == true => "You have the newest version.".into(), None => "Your history and settings stay with each update.".into() }, 13.0, t.soft); p.cut_top(8.0);
+        // Elsewhere a package belongs to the system, which PcPiper cannot do itself.
+        if cfg!(windows) { let on = !self.off; let c = row(ui, p, "Update automatically", "New versions install quietly. Your history and settings stay.", true, 50.0); if ui.toggle(id("set alone", 0), c.right(), c.mid(), on, true, "Update automatically") { self.off = on; cx.save("autoUpdate", &json!(!on)); } }
+        ui.line(p.x, p.y, p.w); p.cut_top(8.0); ui.word(p.cut_top(22.0), "© 2026 QudsLab. Free and open under the GPL-3.0, without warranty.", 12.5, t.faint);
         let c = p.cut_top(28.0); if ui.link(id("license", 0), c.x, c.y + 3.0, "License and source code") { cx.job("tips", "license", Job::Tool(json!({ "account": "license" }))); } out
     }
     /// What is better in it, and how far it is. Pressing the button has started it already.
@@ -97,9 +100,9 @@ impl Update {
         for n in self.v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).take(6) { ui.dot(p.x + 4.0, p.y + 10.0, 5.0, t.rx); let h = ui.para(r(p.x + 18.0, p.y, p.w - 18.0, 0.0), n, 13.5, t.body); p.cut_top(h + 5.0); }
         p.cut_top(8.0); let phase = self.phase().to_string(); let e = self.v["error"].as_str().unwrap_or("").to_string(); let part = self.v["part"].as_f64().unwrap_or(0.0);
         if !e.is_empty() { self.goes = false; }
-        if phase.is_empty() && e.is_empty() && !self.goes { let h = ui.para(r(p.x, p.y, p.w, 0.0), if self.v["must"] == true { "The version you have has a known problem, so please take this one. Your history and settings stay." } else { "Your history and settings stay." }, 13.0, t.soft); p.cut_top(h + 10.0); let mut c = p.cut_top(34.0); if ui.press_l(id("update now", 0), &mut c, "Update now", "", How::Main) { self.go(cx); } }
+        if phase.is_empty() && e.is_empty() && !self.goes { let h = ui.para(r(p.x, p.y, p.w, 0.0), if self.v["must"] == true { "This one fixes something important. Your history and settings stay." } else { "Your history and settings stay." }, 13.0, t.soft); p.cut_top(h + 10.0); let mut c = p.cut_top(34.0); if ui.press_l(id("update now", 0), &mut c, "Update now", "", How::Main) { self.go(cx); } }
         else if phase.is_empty() && !e.is_empty() { let h = ui.para(r(p.x, p.y, p.w, 0.0), &e, 13.0, t.bad); p.cut_top(h + 10.0); let mut c = p.cut_top(34.0); if ui.press_l(id("update again", 0), &mut c, "Try again", "", How::Main) { self.go(cx); } }
-        else { let c = p.cut_top(20.0); ui.word(c, match phase.as_str() { _ if cfg!(unix) => "Opening the page of the new version…", "check" => "Checking the file…", "swap" => "Starting the new version…", _ => "Fetching it from GitHub…" }, 13.0, t.soft); ui.num(c, &percent(part * 100.0), 13.0, t.ink); p.cut_top(6.0); let c = p.cut_top(6.0); ui.meter(c, part, t.rx); p.cut_top(10.0); ui.word(p.cut_top(18.0), if cfg!(windows) { "It starts again by itself. Your history and settings stay." } else { "Install it over this one. Your history and settings stay." }, 12.5, t.faint); }
+        else { let c = p.cut_top(20.0); ui.word(c, match phase.as_str() { _ if cfg!(unix) => "Opening the page of the new version…", "check" => "Checking the file…", "swap" => "Starting the new version…", "wait" => "Getting the new version ready…", _ => "Fetching it from GitHub…" }, 13.0, t.soft); if phase != "wait" { ui.num(c, &percent(part * 100.0), 13.0, t.ink); } p.cut_top(6.0); let c = p.cut_top(6.0); if phase == "wait" { ui.waits(p.right() - 8.0, c.y - 16.0, 14.0); } else { ui.meter(c, part, t.rx); } p.cut_top(10.0); ui.word(p.cut_top(18.0), if cfg!(windows) { "It starts again by itself. Your history and settings stay." } else { "Install it over this one. Your history and settings stay." }, 12.5, t.faint); }
         p.y - at.y + 16.0
     }
 }
@@ -129,15 +132,15 @@ impl General {
             let can = i == 0 || self.stays[0]; let on = self.stays[i] && can && !(i == 1 && self.denied); let c = row(ui, p, name, about, can, 50.0); if ui.toggle(id("set stays", i), c.right(), c.mid(), on, can, name) { self.stays[i] = !on; if i == 1 { self.denied = false; } cx.save(key, &json!(!on)); cx.job("general", "tray", Job::Tool(json!({ "tray": { "startup": self.stays[0] && self.stays[1] } }))); }
         } }
         if cfg!(windows) { cx.every("general", "tray", 5.0, || Job::Tool(json!({ "tray": null }))); let on = self.tray; let c = row(ui, p, "Stay beside the clock", "For the light of your screens, also after a new start of Windows.", true, 50.0); if ui.toggle(id("set tray", 0), c.right(), c.mid(), on, true, "Stay beside the clock") { self.tray = !on; cx.job("general", "tray", Job::Tool(json!({ "tray": { "stays": !on } }))); } }
-        if cfg!(windows) && !cx.counted() && cx.shot.is_some() { let mut c = row(ui, p, "Administrator access", "Without it Windows does not tell which app sends how much.", true, 90.0); if ui.press_r(id("set admin", 0), &mut c, "Allow", "", How::Main) { cx.count(); } }
+        if cfg!(windows) && !cx.counted() && cx.shot.is_some() { let mut c = row(ui, p, "Administrator access", "Shows how much each app sends and receives.", true, 90.0); if ui.press_r(id("set admin", 0), &mut c, "Allow", "", How::Main) { cx.count(); } }
         {
-            const MODES: [(&str, &str); 3] = [("auto", "Automatic"), ("on", "On"), ("off", "Off")]; let names = MODES.map(|m| m.1); let now = MODES.iter().position(|m| m.0 == cx.saving).unwrap_or(0); let about = match (now, cx.light()) { (0, true) => "This computer is small, so it is on.", (0, false) => "Not needed on this computer.", (1, _) => "Plain background, calm logo, less work for the processor.", _ => "Everything is shown, whatever it costs." };
+            const MODES: [(&str, &str); 3] = [("auto", "Automatic"), ("on", "On"), ("off", "Off")]; let names = MODES.map(|m| m.1); let now = MODES.iter().position(|m| m.0 == cx.saving).unwrap_or(0); let about = match (now, cx.light()) { (0, true) => "On, because it suits this computer.", (0, false) => "Your computer does not need it.", (1, _) => "Plain background, calm logo, less work for the processor.", _ => "The full look, always." };
             let mut c = row(ui, p, "Performance mode", about, true, Ui::pick_width(&names)); if let Some(i) = ui.pick_r("set saving", &mut c, &names, now) { cx.saving = MODES[i].0.into(); cx.save("savingBy", &json!("person")); cx.save("saving", &json!(MODES[i].0)); cx.stale("tips", "advice"); }
         }
         let data = cx.here.2.clone(); let mut c = row(ui, p, "Its folder", if data.is_empty() { "Everything it writes down" } else { &data }, true, 100.0); if !data.is_empty() && ui.press_r(id("set folder", 0), &mut c, "Open", "folder", How::Plain) { crate::menu::quiet(cx, Job::Show(data)); }
-        let c = row(ui, p, "Error reports", "Sends what broke, without names, folders and addresses.", true, 50.0); if ui.toggle(id("set errors", 0), c.right(), c.mid(), report.auto, true, "Error reports") { let on = !report.auto; report.set_auto(cx, on); }
-        let c = row(ui, p, "Daily security update", "Looks for a fix once a day. Sends version and system.", true, 50.0); if ui.toggle(id("set hello", 0), c.right(), c.mid(), tips.hello, true, "Daily security update") { tips.hello = !tips.hello; cx.save("hello", &json!(tips.hello)); }
-        let c = row(ui, p, "Extra features", crate::tips::EXTRA.1, true, 50.0); tips.share(ui, cx, c);
+        let c = row(ui, p, "Error reports", "Helps us fix what broke. No names, folders or addresses.", true, 50.0); if ui.toggle(id("set errors", 0), c.right(), c.mid(), report.auto, true, "Error reports") { let on = !report.auto; report.set_auto(cx, on); }
+        let c = row(ui, p, "Daily security update", "Checks for important fixes. Sends version and system.", true, 50.0); if ui.toggle(id("set hello", 0), c.right(), c.mid(), tips.hello, true, "Daily security update") { tips.hello = !tips.hello; cx.save("hello", &json!(tips.hello)); }
+        let c = row(ui, p, crate::tips::EXTRA.0, crate::tips::EXTRA.1, true, 50.0); tips.share(ui, cx, c);
     }
     /// What stays on the disk, how fine, and for how long.
     pub fn storage(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
@@ -147,10 +150,10 @@ impl General {
             if let Some(i) = ui.pick_r("set history", &mut c, &names, now) { let to = KEEPS[i].0; if far(to) < far(self.keeps) { self.fewer = Some(to); } else { self.fewer = None; if to != self.keeps { self.keeps = to; cx.save("keepDays", &json!(to)); } } }
             if let Some(to) = self.fewer { let mut c = p.cut_top(44.0); ui.word(r(c.x, c.y, c.w - 220.0, 34.0), &format!("Delete everything older than {}?", KEEPS.iter().find(|k| k.0 == to).map_or("", |k| k.1)), 13.0, ui.t.ink); c.h = 34.0; if ui.press_r(id("history yes", 0), &mut c, "Delete", "", How::Red) { self.keeps = to; self.fewer = None; cx.save("keepDays", &json!(to)); } if ui.press_r(id("history no", 0), &mut c, "Cancel", "", How::Plain) { self.fewer = None; } }
         }
-        let rates = RATES.map(|r| r.1); let mut c = row(ui, p, "Sample rate", "How often the numbers are saved.", true, Ui::pick_width(&rates));
+        let rates = RATES.map(|r| r.1); let mut c = row(ui, p, "Detail", "How often a number is saved.", true, Ui::pick_width(&rates));
         if let Some(i) = ui.pick_r("set rate", &mut c, &rates, RATES.iter().position(|r| r.0 == self.secs).unwrap_or(9)) { self.secs = RATES[i].0; cx.save("sampleSecs", &json!(self.secs)); cx.stale("tips", "advice"); }
         let all: Vec<i64> = LONG.iter().map(|l| l.0).collect(); let days = if self.days < 1 { 2 } else { self.days }; let size = days as f64 * 86400.0 * 32.0 / if self.secs < 1 { 0.5 } else { self.secs as f64 };
-        let c = row(ui, p, "Every sample stays for", &format!("About {} when it is full. After that the averages stay.", bytes(size)), true, 118.0);
+        let c = row(ui, p, "Full detail stays for", &format!("Up to {} on your disk. Older days stay as averages.", bytes(size)), true, 118.0);
         let by = ui.steps("set samples", c.right(), c.mid(), &long(self.less.filter(|l| !l.0).map_or(days * 1440, |l| l.1))); if by != 0 { let now = self.less.filter(|l| !l.0).map_or(days * 1440, |l| l.1); let to = step(&all[4..], now, by); if to < days * 1440 { self.less = Some((false, to)); } else { self.less = None; self.days = to / 1440; cx.save("sampleDays", &json!(self.days)); cx.stale("tips", "advice"); } }
         if self.less.is_some_and(|l| !l.0) { self.sure(ui, cx, p); }
         if !crate::shell::there(crate::shell::PACKETS) { return; }
@@ -159,11 +162,11 @@ impl General {
         if by != 0 { let to = step(&all, shown, by); if to < kept { self.less = Some((true, to)); } else { self.less = None; self.rec.minutes = to as u32; cx.ask("general", "record", Request::Record { on: None, minutes: Some(to as u32), clear: false }); cx.stale("tips", "advice"); } }
         if self.less.is_some_and(|l| l.0) { self.sure(ui, cx, p); }
         let room = self.rec.room.max(1); let c = row(ui, p, "Room for packets", "When it is full the oldest go first.", true, 118.0); let by = ui.steps("set room", c.right(), c.mid(), &format!("{room} GB")); if by != 0 { let to = step(&ROOMS.map(|r| r as i64), room as i64, by) as u32; self.rec.room = to; cx.ask("general", "record", Request::RecordRoom { room: Some(to), short: None }); cx.stale("tips", "advice"); }
-        let short = self.rec.short; let c = row(ui, p, "Only the beginning of packets", "Who, when and how much. They take far less room.", true, 50.0); if ui.toggle(id("set short", 0), c.right(), c.mid(), short, true, "Only the beginning of packets") { self.rec.short = !short; cx.ask("general", "record", Request::RecordRoom { room: None, short: Some(!short) }); }
+        let short = self.rec.short; let c = row(ui, p, "Save space on packets", "Keeps the first part of each: who, when and how much.", true, 50.0); if ui.toggle(id("set short", 0), c.right(), c.mid(), short, true, "Save space on packets") { self.rec.short = !short; cx.ask("general", "record", Request::RecordRoom { room: None, short: Some(!short) }); }
     }
     /// Less time deletes something, so it is asked once.
     fn sure(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
-        let Some((packets, to)) = self.less else { return }; let mut c = p.cut_top(44.0); ui.word(r(c.x, c.y, c.w - 220.0, 34.0), &format!("Delete {} older than {}?", if packets { "packets" } else { "samples" }, long(to)), 13.0, ui.t.ink); c.h = 34.0;
+        let Some((packets, to)) = self.less else { return }; let mut c = p.cut_top(44.0); ui.word(r(c.x, c.y, c.w - 220.0, 34.0), &format!("Delete {} older than {}?", if packets { "packets" } else { "details" }, long(to)), 13.0, ui.t.ink); c.h = 34.0;
         if ui.press_r(id("less yes", 0), &mut c, "Delete", "", How::Red) { self.less = None; if packets { self.rec.minutes = to as u32; cx.ask("general", "record", Request::Record { on: None, minutes: Some(to as u32), clear: false }); } else { self.days = to / 1440; cx.save("sampleDays", &json!(self.days)); } } if ui.press_r(id("less no", 0), &mut c, "Cancel", "", How::Plain) { self.less = None; }
     }
     /// Where the lines of the map begin, and which clock is shown.
@@ -181,6 +184,6 @@ impl General {
     }
     pub fn asks(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
         let t = ui.t; head(ui, p, "lock", "Privacy"); let c = p.cut_top(30.0); let say = if self.tells { "Hide what goes out" } else { "What PcPiper asks the internet" }; if ui.link(id("asks", 0), c.x, c.y + 3.0, say) { self.tells = !self.tells; } crate::tips::terms(ui, cx, c.right() - wide(crate::tips::TERMS, 13.0, W) - 2.0, c.y + 3.0); if !self.tells { return; }
-        for (a, b) in [("A new version", "Now and then it asks GitHub for the newest one. Nothing about you goes along."), ("Free servers", "Only when you press Find. The log names these connections."), ("Speed test", "Only when you press Start: Cloudflare, Speedtest and Fast see your address. Our server gets the results only while you tick that under Past tests."), ("Who your apps talk to", "Only with the extra features: our server gets the servers' addresses, never which app."), ("Tor and other parts", "Only after you agreed to the download, from their makers."), ("Its own mistakes", "Unless you turn it off: what broke, the version and the system. Once a day also that it runs."), ("Your name as a guest", "Only with the extra features: once a day the name, numbers for this PC, its hardware and mode.")] { let c = p.cut_top(46.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 5.0, c.w, 18.0), a, 13.0, t.ink); ui.word(r(c.x, c.y + 23.0, c.w, 18.0), b, 12.5, t.soft); }
+        for (a, b) in [("A new version", "Fetched from GitHub. Nothing about you goes along."), ("Free servers", "Only when you press Find."), ("Speed test", "Cloudflare, Speedtest and Fast, when you press Start. Our server too, if you tick it."), ("Tor and other parts", "From their makers, after you say yes."), ("Server details and tips", "Our server gets the addresses your apps reach, never which app."), ("", "Once a day also your name, numbers for this PC, its parts and its mode."), ("Error reports, security update", "What broke, the version and the system. Once a day that PcPiper runs.")] { if a.is_empty() { p.y -= 4.0; ui.word(p.cut_top(22.0), b, 12.5, t.soft); continue; } let c = p.cut_top(46.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 5.0, c.w, 18.0), a, 13.0, t.ink); ui.word(r(c.x, c.y + 23.0, c.w, 18.0), b, 12.5, t.soft); }
     }
 }

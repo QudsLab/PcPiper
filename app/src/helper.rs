@@ -109,8 +109,8 @@ fn admin(e: windows_service::Error) -> String {
 /// Windows starts this when the person signs in, or the window does. It counts on without the window when that is wanted.
 /// `close` is the name of an event that ends it.
 #[allow(dead_code)]
-pub fn background(dir: &Path, close: &str, window: impl Fn() -> bool) -> Res<()> {
-    if !whoisthere_core::win::process::me().1 && !cfg!(debug_assertions) { return Ok(()); }
+pub fn background(dir: &Path, close: &str, window: impl Fn() -> bool) -> Res<bool> {
+    let mut alone = false; if !whoisthere_core::win::process::me().1 && !cfg!(debug_assertions) { return Ok(false); }
     let e = Arc::new(Engine::start(dir)?);
     let on = |k: &str| !matches!(e.answer(whoisthere_core::model::Request::Setting { key: k.into() }), whoisthere_core::model::Reply::Setting(Some(s)) if s == "false");
     let mut seen = window(); let mut gone = 0;
@@ -119,10 +119,10 @@ pub fn background(dir: &Path, close: &str, window: impl Fn() -> bool) -> Res<()>
         let end = unsafe { CreateEventW(std::ptr::null(), 0, 0, wide(close).as_ptr()) };
         while unsafe { WaitForSingleObject(end, 1000) } == WAIT_TIMEOUT {
             let now = window(); if seen && !now { e.alone(); } seen = now;
-            gone = if now { 0 } else { gone + 1 }; if gone > 3 && !on("background") { break; }
+            gone = if now { 0 } else { gone + 1 }; if gone > 3 && !on("background") { alone = true; break; }
         }
     }
-    e.stop(); Ok(())
+    e.stop(); Ok(alone)
 }
 
 /// Makes the task of the installer anew, for the person with this number.
