@@ -2,6 +2,13 @@
 //! The drawings of `icons`, by name.
 pub fn sign(name: &str) -> &'static [u8] {
     match name {
+        "theme" => include_bytes!("../icons/look.svg"),
+        "win-close" => include_bytes!("../icons/win-close.svg"),
+        "win-close-on" => include_bytes!("../icons/win-close-on.svg"),
+        "win-max" => include_bytes!("../icons/win-max.svg"),
+        "win-max-on" => include_bytes!("../icons/win-max-on.svg"),
+        "win-min" => include_bytes!("../icons/win-min.svg"),
+        "win-min-on" => include_bytes!("../icons/win-min-on.svg"),
         "report" => include_bytes!("../icons/report.svg"),
         "packets" => include_bytes!("../icons/packets.svg"),
         "update" => include_bytes!("../icons/update.svg"),

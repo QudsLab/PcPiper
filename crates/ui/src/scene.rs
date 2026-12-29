@@ -35,14 +35,15 @@ pub const AL: u8 = 0; pub const AR: u8 = 1; pub const AC: u8 = 2;
 
 /// The colours of the theme, as 0xAARRGGBB.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Tones { pub page: u32, pub panel: u32, pub bar: u32, pub raise: u32, pub hair: u32, pub hair2: u32, pub ink: u32, pub body: u32, pub soft: u32, pub faint: u32, pub land: u32, pub grid: u32, pub rx: u32, pub tx: u32, pub bad: u32, /** All is well. */ pub good: u32, pub fresh: u32, pub chosen: u32, pub dark: bool, pub fx: look::Fx, /** For kinds of files and of traffic. */ pub kinds: [u32; 7] }
+pub struct Tones { pub page: u32, pub panel: u32, pub bar: u32, pub raise: u32, pub hair: u32, pub hair2: u32, pub ink: u32, pub body: u32, pub soft: u32, pub faint: u32, pub land: u32, pub grid: u32, pub rx: u32, pub tx: u32, pub bad: u32, /** All is well. */ pub good: u32, pub fresh: u32, pub chosen: u32, pub dark: bool, /** Without colours. */ pub bare: bool, pub fx: look::Fx, /** For kinds of files and of traffic. */ pub kinds: [u32; 7] }
 impl Tones {
     pub fn of(theme: &str, pair: &str, fx: &str) -> Tones {
         let (t, c) = look::colours(theme, pair, fx);
         let dark = look::is_dark(theme);
         let [page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid] = t.map(|v| 0xff00_0000 | v);
-        let kinds = if dark { [0xff7d7d7d, 0xff3f93f0, 0xffd9801f, 0xff1fa37a, 0xff9a6cf0, 0xffe0568a, 0xffa88a1a] } else { [0xffaeb5be, 0xff5a9fe6, 0xffe39a55, 0xff4bb291, 0xffa284ea, 0xffe27b9f, 0xffc2a63c] };
-        Tones { page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid, rx: 0xff00_0000 | c.rx, tx: 0xff00_0000 | c.tx, bad: if dark { 0xffe5484d } else { 0xffc42b3a }, good: if dark { 0xff3cc27e } else { 0xff17854a }, fresh: if dark { 0xffe8b04b } else { 0xffa66e00 }, chosen: 0x1a00_0000 | ink & 0xff_ffff, dark, fx: c.fx, kinds }
+        let kinds = if dark { [0xff7d7d7d, 0xff3f93f0, 0xffd9801f, 0xff1fa37a, 0xff9a6cf0, 0xffe0568a, 0xffa88a1a] } else { [0xffaeb5be, 0xff5a9fe6, 0xffe39a55, 0xff4bb291, 0xffa284ea, 0xffe27b9f, 0xffc2a63c] }; let bare = c.fx.ramps.is_none() && look::is_bare([c.rx, c.tx]);
+        let kinds = if !bare { kinds } else if dark { [0xff85888d, 0xffb9bcc1, 0xffa0a3a8, 0xff929599, 0xffd2d5d9, 0xffacafb4, 0xffc5c8cd] } else { [0xffc9ccd1, 0xff8f949b, 0xffa9adb4, 0xff757a81, 0xffb9bdc3, 0xff9ca1a8, 0xffd3d6da] };
+        Tones { page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid, rx: 0xff00_0000 | c.rx, tx: 0xff00_0000 | c.tx, bad: if dark { 0xffe5484d } else { 0xffc42b3a }, good: if bare { 0xff00_0000 | c.rx } else if dark { 0xff3cc27e } else { 0xff17854a }, fresh: if bare { 0xff00_0000 | c.tx } else if dark { 0xffe8b04b } else { 0xffa66e00 }, chosen: 0x1a00_0000 | ink & 0xff_ffff, dark, bare, fx: c.fx, kinds }
     }
     /// A box on glass: thinner glass, so what lies behind both still shows.
     pub fn inner(&self) -> u32 { thin(self.bar, 0.45) }
@@ -195,7 +196,7 @@ impl Ui {
     /// What follows lies over everything before it and is cut off at `at`.
     pub fn layer(&mut self, at: R) { let at = self.even(at); self.layers.push((at, vec![])); self.count = self.layers.len(); self.stack.push(self.layers.len() - 1); }
     /// What a picture of the page belongs to: size, theme and ground.
-    pub fn back_key(&self) -> (i32, i32, u32) { (self.size.0 as i32, self.size.1 as i32, self.t.page ^ (self.laid & 255) << 24) }
+    pub fn back_key(&self) -> (i32, i32, u32) { (self.size.0 as i32, self.size.1 as i32, self.t.page ^ self.t.rx.rotate_left(5) ^ (self.laid & 255) << 24) }
     pub fn stack_top(&self) -> &usize { self.stack.last().unwrap() }
     pub fn close(&mut self) { if self.stack.len() > 1 { self.stack.pop(); } }
     /// A list that can be longer than its place. `f` gets the rectangle of all of it; what is outside is not made.

@@ -42,10 +42,15 @@ export component SmallWindow inherits Window {
     in property <bool> chart <=> board.chart; in property <image> picture <=> board.picture; in property <length> tall <=> board.tall;
     in property <string> busiest <=> board.busiest; in property <string> busiest-much <=> board.busiest-much; callback app <=> board.app; in property <[Reading]> readings <=> board.readings;
     out property <length> needs: board.height + 21px;
+    in property <color> back: Look.panel; in property <color> rim; in property <bool> frosted; in property <image> grain;
     callback open <=> board.open; callback shut <=> board.shut; callback drag; callback menu(string, string);
-    title: "PcPiper, small"; no-frame: true; always-on-top: true; width: 250px; background: Look.panel; default-font-family: Look.words;
+    title: "PcPiper, small"; no-frame: true; always-on-top: true; width: 250px; background: root.back; default-font-family: Look.words;
+    if root.frosted: Image { width: 100%; height: 100%; source: root.grain; horizontal-tiling: repeat; vertical-tiling: repeat; }
+    Rectangle { width: 100%; height: 100%; border-width: 1px; border-color: root.rim; border-radius: 8px; }
     ContextMenuArea {
         Menu {
+            Menu { title: "Background"; MenuItem { title: "Frosted"; activated => { root.menu("back", "frost"); } } MenuItem { title: "Clear"; activated => { root.menu("back", "clear"); } } MenuItem { title: "Solid"; activated => { root.menu("back", "solid"); } } }
+            Menu { title: "Opacity"; MenuItem { title: "20%"; activated => { root.menu("much", "20"); } } MenuItem { title: "40%"; activated => { root.menu("much", "40"); } } MenuItem { title: "60%"; activated => { root.menu("much", "60"); } } MenuItem { title: "80%"; activated => { root.menu("much", "80"); } } }
             Menu { title: "Graph"; MenuItem { title: "Bars"; activated => { root.menu("kind", "bars"); } } MenuItem { title: "Dots"; activated => { root.menu("kind", "dots"); } } MenuItem { title: "Line"; activated => { root.menu("kind", "line"); } } }
             Menu { title: "Shows the last"; MenuItem { title: "1 minute"; activated => { root.menu("span", "60"); } } MenuItem { title: "5 minutes"; activated => { root.menu("span", "300"); } } MenuItem { title: "10 minutes"; activated => { root.menu("span", "600"); } } }
             Menu { title: "Height"; MenuItem { title: "Low"; activated => { root.menu("tall", "30"); } } MenuItem { title: "Middle"; activated => { root.menu("tall", "48"); } } MenuItem { title: "High"; activated => { root.menu("tall", "76"); } } }

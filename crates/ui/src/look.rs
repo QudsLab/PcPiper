@@ -19,8 +19,9 @@ pub const THEMES: [(&str, bool, [u32; 12]); 12] = [
 ];
 pub fn is_dark(theme: &str) -> bool { THEMES.iter().find(|t| t.0 == theme).unwrap_or(&THEMES[0]).1 }
 /// Received and sent, for dark and then for light.
-pub const PAIRS: [(&str, [u32; 2], [u32; 2]); 7] = [
+pub const PAIRS: [(&str, [u32; 2], [u32; 2]); 8] = [
     ("sky", [0x3f93f0, 0xd9801f], [0x0a78d1, 0xc25a06]), ("iris", [0x7b6cf6, 0x16a89a], [0x5b4be0, 0x0a8f80]), ("rose", [0x2a9fd0, 0xe0568a], [0x0a7fae, 0xc2346c]),
+    ("grey", [0xe4e6e9, 0x7c8086], [0x33373d, 0x9a9fa6]),
     ("violet", [0x9068f0, 0xd9801f], [0x6d42d8, 0xb85a08]), ("aqua", [0x1baeae, 0xe5803c], [0x008f89, 0xc45a16]), ("lime", [0x7a9f1c, 0x6d8cff], [0x5a8200, 0x3f5fd8]), ("jade", [0x1fa37a, 0x9a6cf0], [0x0b8560, 0x7a44d8]),
 ];
 
@@ -49,6 +50,8 @@ pub fn part_of(sign: &str) -> usize { match sign { "system" => CPU, "ram" => 2, 
 pub fn hex(s: &str) -> Option<u32> { let s = s.trim().trim_start_matches('#'); (s.len() == 6).then(|| u32::from_str_radix(s, 16).ok()).flatten() }
 /// Two colours of one's own, `#3f93f0 #d9801f`.
 pub fn own_pair(pair: &str) -> Option<[u32; 2]> { let (a, b) = pair.split_once(' ')?; Some([hex(a)?, hex(b)?]) }
+/// Whether both are next to no colours: then all else that has one only to tell things apart is grey too.
+pub fn is_bare(c: [u32; 2]) -> bool { c.iter().all(|c| { let v = [c >> 16 & 255, c >> 8 & 255, c & 255]; v.iter().max().unwrap() - v.iter().min().unwrap() < 16 }) }
 /// A colour by its place in the rainbow, its strength and its light, each from 0 to 1.
 pub fn hsl(h: f32, s: f32, l: f32) -> u32 {
     let a = s * l.min(1.0 - l); let f = |n: f32| { let k = (n + h * 12.0).rem_euclid(12.0); ((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0).round() as u32 }; f(0.0) << 16 | f(8.0) << 8 | f(4.0)
@@ -87,6 +90,6 @@ pub fn dress<'a, W: ComponentHandle>(window: &'a W, theme: &str, pair: &str, fx:
 #[test]
 fn takes_colours_of_ones_own() {
     let c = colours("ash", "#ff0000 #00ff80", "height thick").1; assert_eq!((c.rx, c.tx, c.fx), (0xff0000, 0x00ff80, Fx { ramps: None, along: false, thick: 1 }));
-    assert_eq!((own_pair("sky"), own_pair("#12 #34"), hex("#0A0b0c")), (None, None, Some(0x0a0b0c))); assert_eq!((hsl(0.0, 1.0, 0.5), hsl(1.0 / 3.0, 1.0, 0.5), hsl(0.6, 0.0, 1.0)), (0xff0000, 0x00ff00, 0xffffff));
+    for (n, d, l) in PAIRS { assert_eq!((is_bare(d), is_bare(l)), (n == "grey", n == "grey"), "{n}"); } for t in ["coal", "paper"] { let t = crate::scene::Tones::of(t, "grey", ""); assert!(t.bare && t.kinds.iter().chain([&t.good, &t.fresh, &crate::kit::land_colour("US", &t)]).all(|c| is_bare([*c, *c]))); } assert_eq!((own_pair("sky"), own_pair("#12 #34"), hex("#0A0b0c")), (None, None, Some(0x0a0b0c))); assert_eq!((hsl(0.0, 1.0, 0.5), hsl(1.0 / 3.0, 1.0, 0.5), hsl(0.6, 0.0, 1.0)), (0xff0000, 0x00ff00, 0xffffff));
     assert!((contrast(0, 0xffffff) - 21.0).abs() < 0.01 && (contrast(0x777777, 0x777777) - 1.0).abs() < 0.01);
 }

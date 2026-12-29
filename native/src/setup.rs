@@ -336,7 +336,7 @@ fn take_away(history: bool) -> Result<bool, String> {
 /// With the rights: everything that `place` made, and the rules that stay without the program.
 fn unplace() -> Result<(), String> {
     let (home, exe) = (home(), exe()); close(WINDOW, CLOSE)?; close(HELPER, CLOSE_HELPER)?;
-    if test_place().is_none() { let _ = schtasks(&["/delete", "/tn", TASK, "/f"]); let _ = wall::forget(); }
+    if test_place().is_none() { let _ = schtasks(&["/delete", "/tn", TASK, "/f"]); let _ = wall::forget(); let _ = whoisthere_core::hosts::off(); }
     for f in ["PcPiper.old", "PcPiper.new"] { let _ = std::fs::remove_file(home.join(f)); } let _ = std::fs::remove_dir_all(waiting());
     if exe.is_file() {
         if std::env::current_exe().is_ok_and(|me| same(&me, &exe)) {

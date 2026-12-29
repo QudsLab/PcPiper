@@ -13,6 +13,8 @@ pub fn badge(w: &slint::Window) {
     if MAC { return; } let Some(p) = pcpiper_ui::kit::decode(include_bytes!("../../assets/icon-128.png")) else { return };
     w.with_winit_window(|w| w.set_window_icon(winit::window::Icon::from_rgba(p.as_bytes().to_vec(), p.width(), p.height()).ok()));
 }
+/// Other systems have no soft glass for such a window.
+pub fn glass(_: &slint::Window, _: bool) {}
 pub fn little(w: &slint::Window) { badge(w); w.with_winit_window(|w| w.set_resizable(false)); }
 pub fn menu_theme(_dark: bool) {}
 pub fn old_runs() -> bool { false }

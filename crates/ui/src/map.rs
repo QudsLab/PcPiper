@@ -16,7 +16,7 @@ pub fn sum<'a>(l: impl IntoIterator<Item = &'a Talk>, key: impl Fn(&Talk) -> Str
     out.sort_by(|a, b| (b.rx + b.tx).total_cmp(&(a.rx + a.tx)).then(b.n.cmp(&a.n))); out
 }
 /// The branches of the map are green like a tree: HTTPS the most, the other kinds in shades beside it.
-pub fn green(kind: usize, dark: bool) -> u32 { (if dark { [0x2cc06f, 0x2ba79c, 0xa3bb4c, 0x8fdcb6, 0x7b9c88] } else { [0x1d9150, 0x1c807a, 0x72862a, 0x4ba781, 0x6b8576] })[kind.min(4)] }
+pub fn green(kind: usize, dark: bool, bare: bool) -> u32 { (if bare { if dark { [0xc4c7cb, 0x96999e, 0xe4e6e9, 0x74777c, 0xacafb4] } else { [0x4a4e54, 0x7b8087, 0x2a2d32, 0x9a9fa6, 0x62666d] } } else if dark { [0x2cc06f, 0x2ba79c, 0xa3bb4c, 0x8fdcb6, 0x7b9c88] } else { [0x1d9150, 0x1c807a, 0x72862a, 0x4ba781, 0x6b8576] })[kind.min(4)] }
 fn mix(c: u32, over: u32, part: f32) -> u32 { let f = |s: u32| { let (a, b) = ((c >> s & 255) as f32, (over >> s & 255) as f32); ((a * part + b * (1.0 - part)).round() as u32) << s }; f(16) | f(8) | f(0) }
 /// The picture without what moves on it is kept; the lights are put on a copy.
 fn picture(m: &Pixmap) -> SharedPixelBuffer<Rgb8Pixel> { let mut b = SharedPixelBuffer::<Rgb8Pixel>::new(m.width(), m.height()); for (o, p) in b.make_mut_slice().iter_mut().zip(m.pixels()) { *o = Rgb8Pixel { r: p.red(), g: p.green(), b: p.blue() }; } b }
@@ -35,7 +35,7 @@ impl World {
     fn ends() -> (f32, f32, f32) { let (t, l) = (flat(0.0, 82.0).1, flat(0.0, -57.0).1); (flat(180.0, 0.0).0 * 2.0, l - t, (l + t) / 2.0) }
     pub fn data(&mut self, t: &Tones, talks: &[Talk], kinds: bool) {
         let all = sum(talks, |t| t.country.clone()); self.lan = all.iter().any(|i| i.key == "LAN");
-        self.items = all.into_iter().filter(|i| land(&i.key).is_some()).map(|mut i| { let l = sum(talks.iter().filter(|t| t.country == i.key), |t| proto(t.port, t.udp).to_string()); let kind = |p: &Item| green(p.key.parse().unwrap_or(4), t.dark);
+        self.items = all.into_iter().filter(|i| land(&i.key).is_some()).map(|mut i| { let l = sum(talks.iter().filter(|t| t.country == i.key), |t| proto(t.port, t.udp).to_string()); let kind = |p: &Item| green(p.key.parse().unwrap_or(4), t.dark, t.bare);
             // Neighbours are a little lighter or darker, so one can follow each of them.
             let shade = (i.key.bytes().map(|b| b as u32).sum::<u32>() * 7 % 5) as f32 * 0.05; i.line = mix(if t.dark { 0xe9ffe9 } else { 0x0c2a18 }, kind(&l[0]), shade);
             i.parts = l.iter().take(4).map(|p| (mix(if t.dark { 0xf2fff2 } else { 0x06301a }, kind(p), 0.42), p.rx, p.tx)).collect(); i.colour = if kinds { kind(&l[0]) } else { land_colour(&i.key, t) }; i }).collect();
@@ -96,7 +96,7 @@ impl World {
                 let size = 2.5 + 2.0 * self.size(i); dot(px, w, end, size * s, s, i.colour, &t, dim); if !self.small && dim == 1.0 && (self.z > 2.5 || self.over == Some(l.code) || self.chosen.as_deref() == Some(l.code) || names.iter().any(|n| n.key == i.key)) { say.push((name_of(l.code), end, l.code)); }
             }
             if home.is_some() { dot(px, w, (from.0, from.1), 4.0 * s, s, t.ink, &t, 1.0); }
-            if home.is_none() && self.small { for x in 0..(pot.w * s) as usize { light(px, w, pot.x * s + x as f32, (pot.y + 1.0) * s, 1.0 * s, green(0, t.dark), 0.5); } }
+            if home.is_none() && self.small { for x in 0..(pot.w * s) as usize { light(px, w, pot.x * s + x as f32, (pot.y + 1.0) * s, 1.0 * s, green(0, t.dark, t.bare), 0.5); } }
             if !self.small && self.lan && home.is_some() { let p = (cx.now / 4.5 % 1.0) as f32; for q in [p, 1.0 - (p + 0.5) % 1.0] { light(px, w, from.0, from.1 + (7.0 + 32.0 * q) * s, 1.9 * s, t.ink & 0xff_ffff, 0.9); } }
         }
         self.frame += 1; let p = ui.kept(id("world picture", self.small), self.frame, |_| Image::from_rgb8(b)); ui.picture(at, p, true, 0); ui.again(0.05); if moving { ui.again(0.008); }
@@ -107,7 +107,7 @@ impl World {
             let p = to(h.mid); let (x, y) = (at.x + p.0 / s, at.y + p.1 / s); if self.lan { let c = r(x - 15.0, y + 39.0, 30.0, 30.0); ui.rect(r(x, y + 7.0, 1.0, 32.0), t.soft, 0, 0.0); ui.rect(c, t.panel, t.hair2, 8.0); ui.sign("router", c.x + 5.0, c.y + 5.0, 20.0, t.ink); full.push(c); name(ui, "Own network", (x + 8.0, y + 54.0), "", &at, &mut full); }
             name(ui, "This computer", (x, y), "", &at, &mut full);
         } else {
-            let c = r(at.x + pot.x, at.y + pot.y, pot.w, pot.h); let edge = 0xff00_0000 | green(0, t.dark); ui.rect(c, t.panel, edge, 11.0); for (low, s) in stumps.iter().enumerate() { if let Some((x, w)) = s { ui.rect(r(at.x + x - 1.0, if low == 1 { c.low() - 1.0 } else { c.y - 2.0 }, w + 2.0, 3.0), edge, 0, 1.5); } } full.push(c); let hit = ui.hit(id("map pot", 0), c); if hit.over { ui.tip(&[(if self.lan { "This computer and its own network" } else { "This computer" }.into(), 0, false), ("Your place is hidden".into(), 0, false)]); }
+            let c = r(at.x + pot.x, at.y + pot.y, pot.w, pot.h); let edge = 0xff00_0000 | green(0, t.dark, t.bare); ui.rect(c, t.panel, edge, 11.0); for (low, s) in stumps.iter().enumerate() { if let Some((x, w)) = s { ui.rect(r(at.x + x - 1.0, if low == 1 { c.low() - 1.0 } else { c.y - 2.0 }, w + 2.0, 3.0), edge, 0, 1.5); } } full.push(c); let hit = ui.hit(id("map pot", 0), c); if hit.over { ui.tip(&[(if self.lan { "This computer and its own network" } else { "This computer" }.into(), 0, false), ("Your place is hidden".into(), 0, false)]); }
             let x = if self.lan { c.x + 18.0 } else { c.centre(20.0, 20.0).x }; ui.sign("screen", x, c.mid() - 10.0, 20.0, edge);
             if self.lan { let e = c.right() - 40.0; ui.sign("router", e + 1.0, c.mid() - 10.5, 21.0, t.ink); let (l, e) = (x + 28.0, e - 7.0); let y = c.mid().round(); ui.rect(r(l, y, e - l, 1.0), t.hair2, 0, 0.0); let p = (cx.now / 4.5 % 1.0) as f32; for q in [p, 1.0 - (p + 0.5) % 1.0] { ui.dot(l + (e - l) * q, y + 0.5, 4.0, t.ink); } }
         }
@@ -171,7 +171,7 @@ impl Map {
         ui.panel(at); let mut bar = r(at.x + 14.0, at.y + 10.0, at.w - 28.0, 44.0); if let Some(i) = ui.pick_l("map view", &mut bar, &["Map", "Lines"], self.lines as usize) { self.lines = i == 1; cx.save("mapView", &serde_json::json!(if self.lines { "lines" } else { "map" })); }
         if let Some(i) = ui.pick_l("map paint", &mut bar, &["Colour by country", "By protocol"], self.kinds as usize) { self.kinds = i == 1; cx.save("mapPaint", &serde_json::json!(if self.kinds { "kind" } else { "land" })); }
         if let Some(i) = ui.pick_r("map range", &mut bar, &PERIODS, self.range) { self.range = i; self.talks.clear(); self.waves.clear(); cx.stale("map", "talks"); cx.stale("map", "waves"); }
-        if self.kinds && bar.w > 300.0 { let mut x = bar.x + 6.0; for (n, _) in PROTOS { ui.dot(x + 4.0, bar.mid(), 8.0, 0xff00_0000 | green(PROTOS.iter().position(|p| p.0 == n).unwrap_or(4), t.dark)); ui.word(r(x + 14.0, bar.y, 70.0, bar.h), n, 13.0, t.soft); x += wide(n, 13.0, W) + 32.0; } }
+        if self.kinds && bar.w > 300.0 { let mut x = bar.x + 6.0; for (n, _) in PROTOS { ui.dot(x + 4.0, bar.mid(), 8.0, 0xff00_0000 | green(PROTOS.iter().position(|p| p.0 == n).unwrap_or(4), t.dark, t.bare)); ui.word(r(x + 14.0, bar.y, 70.0, bar.h), n, 13.0, t.soft); x += wide(n, 13.0, W) + 32.0; } }
         let mut body = r(at.x + 1.0, at.y + 60.0, at.w - 2.0, at.h - 61.0); let side = body.cut_right(352.0).inset(12.0, 0.0); let side = r(side.x, side.y, side.w, side.h - 12.0);
         if self.lines { let (a, land) = self.flow.draw(ui, cx, body.inset(14.0, 4.0), &talks, self.kinds); if a.is_some() { cx.open = a; } if land.is_some() { self.world.chosen = land; self.waves.clear(); cx.stale("map", "waves"); } } else {
             self.world.data(&t, &talks, self.kinds); if self.world.draw(ui, cx, body, r(body.x + 16.0, body.y + 6.0, body.w - 32.0, body.h - 24.0)) { cx.stale("map", "waves"); self.waves.clear(); }
@@ -224,7 +224,7 @@ impl Flow {
         }
         let mut links = std::collections::BTreeMap::<(String, String, usize), (f64, f64, usize)>::new(); for a in talks { let pick = |side: usize, k: String| if self.kept[side].contains(&k) { k } else { MORE.to_string() }; let e = links.entry((pick(0, a.app.clone()), pick(1, land_of(a)), if kinds { proto(a.port, a.udp) } else { 9 })).or_default(); *e = (e.0 + a.rx, e.1 + a.tx, e.2 + 1); }
         let known = links.values().any(|l| l.0 + l.1 > 0.0); let weight = |l: &(f64, f64, usize)| if known { (l.0 + l.1).sqrt() + l.2 as f64 * 0.5 } else { l.2 as f64 }; let most = links.values().map(weight).fold(1.0, f64::max); struct Line { a: String, b: String, c: u32, w: f32, y: [f32; 2], rx: f64, tx: f64 }
-        let mut l: Vec<Line> = links.iter().filter(|(k, _)| mids[0].contains_key(&k.0) && mids[1].contains_key(&k.1)).map(|(k, v)| Line { c: if kinds { 0xff00_0000 | green(k.2, t.dark) } else if k.1 == MORE { t.faint } else { land_colour(&k.1, &t) }, a: k.0.clone(), b: k.1.clone(), w: (1.2 + 12.0 * weight(v) / most) as f32, y: [0.0; 2], rx: v.0, tx: v.1 }).collect();
+        let mut l: Vec<Line> = links.iter().filter(|(k, _)| mids[0].contains_key(&k.0) && mids[1].contains_key(&k.1)).map(|(k, v)| Line { c: if kinds { 0xff00_0000 | green(k.2, t.dark, t.bare) } else if k.1 == MORE { t.faint } else { land_colour(&k.1, &t) }, a: k.0.clone(), b: k.1.clone(), w: (1.2 + 12.0 * weight(v) / most) as f32, y: [0.0; 2], rx: v.0, tx: v.1 }).collect();
         // Lines leave in the order in which they arrive, so they cross as little as possible.
         let mut stops = vec![]; for side in 0..2 { for (k, mid) in &mids[side] { let mut own: Vec<usize> = (0..l.len()).filter(|i| if side == 0 { l[*i].a == *k } else { l[*i].b == *k }).collect(); own.sort_by(|a, b| { let o = |i: &usize| if side == 0 { mids[1][&l[*i].b] } else { mids[0][&l[*i].a] }; o(a).total_cmp(&o(b)) }); let total: f32 = own.iter().map(|i| l[*i].w + 1.0).sum(); let mut y = mid - total / 2.0; for i in own { l[i].y[side] = y + l[i].w / 2.0; y += l[i].w + 1.0; } if total > 0.0 { stops.push((side, *mid, total.max(6.0), if side == 1 && !kinds && k != MORE { land_colour(k, &t) } else { t.soft })); } } }
         let mid = r((at.x + wide1).round(), at.y.round(), (at.w - 2.0 * wide1).floor(), at.h.floor()); if mid.w < 40.0 { return (open, land); } let s = ui.scale; let (w, h) = ((mid.w * s) as u32, (mid.h * s) as u32); let focus = over.or(self.held.clone()); let lit = |l: &Line| focus.as_ref().is_none_or(|f| if f.0 == 0 { l.a == f.1 } else { l.b == f.1 });

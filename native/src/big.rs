@@ -47,6 +47,8 @@ pub fn open(w: &BigWindow) {
 }
 /// Pictures with example numbers do not tell where they were made.
 fn zone() -> i64 { if example() { 0 } else { desk::zone() } }
+/// The switch of the overlay was turned somewhere else.
+pub fn overlay(on: bool) { shell(|s| s.overlay = on); }
 /// Another window or a link leads to a place in this one.
 pub enum To { Account, App(String), Page(usize), Here, /** For tests. */ #[cfg(debug_assertions)] Do(fn(&mut Shell)), #[cfg(debug_assertions)] Show(String) }
 pub static WINDOW: std::sync::OnceLock<slint::Weak<BigWindow>> = std::sync::OnceLock::new();

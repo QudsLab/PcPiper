@@ -83,30 +83,47 @@ impl Update {
     pub fn go(&mut self, cx: &mut Cx) { self.goes = true; self.v["phase"] = json!("get"); cx.job("update", "go", Job::Tool(json!({ "update": "go" }))); }
     /// This version has a known problem. Said once; true when only the person can put the new one in its place.
     pub fn bad(&mut self, cx: &mut Cx) -> bool {
-        if self.v["must"] != true && self.v["soon"] != true || self.told { return false; } let alone = self.v["alone"] == true && !self.off; self.told = true;
+        if self.v["must"] != true && self.v["soon"] != true || self.told { return false; } let alone = self.v["alone"] == true && !self.off && self.v["security"] != true; self.told = true;
         if alone { cx.say("An important update installs itself in a few minutes. Your data stays."); } !alone
     }
     pub fn card(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) -> bool {
         let t = ui.t; let mut out = false; let new = self.there(); let mut c = head(ui, p, "update", &format!("PcPiper {}", self.mine()));
-        if new.is_some() { if ui.press_r(id("set update", 0), &mut c, "Update", "down", How::Main) { out = true; } } else if ui.press_r(id("set check", 0), &mut c, if self.asks { "Looking…" } else { "Look now" }, "", if self.asks { How::Off } else { How::Plain }) { self.check(cx); }
+        if new.is_some() { if ui.press_r(id("set update", 0), &mut c, "See what is new", "", How::Main) { out = true; } } else if ui.press_r(id("set check", 0), &mut c, if self.asks { "Looking…" } else { "Look now" }, "", if self.asks { How::Off } else { How::Plain }) { self.check(cx); }
         ui.word(p.cut_top(22.0), &match new { Some(n) if self.v["alone"] == true && !self.off => format!("Version {n} installs when you close the window. Or take it now."), Some(n) => format!("Version {n} is ready{}.", if cfg!(windows) { "" } else { " on its page" }), None if self.v["asked"] == true => "You have the newest version.".into(), None => "Your history and settings stay with each update.".into() }, 13.0, t.soft); p.cut_top(8.0);
         // Elsewhere a package belongs to the system, which PcPiper cannot do itself.
         if cfg!(windows) { let on = !self.off; let c = row(ui, p, "Update automatically", "New versions install quietly. Your history and settings stay.", true, 50.0); if ui.toggle(id("set alone", 0), c.right(), c.mid(), on, true, "Update automatically") { self.off = on; cx.save("autoUpdate", &json!(!on)); } }
         ui.line(p.x, p.y, p.w); p.cut_top(8.0); ui.word(p.cut_top(22.0), "© 2026 QudsLab. Free and open under the GPL-3.0, without warranty.", 12.5, t.faint);
         let c = p.cut_top(28.0); if ui.link(id("license", 0), c.x, c.y + 3.0, "License and source code") { cx.job("tips", "license", Job::Tool(json!({ "account": "license" }))); } out
     }
-    /// What is better in it, and how far it is. Pressing the button has started it already.
+    /// What is new in it, and how far it is. When this version is not safe any more, that comes first.
     pub fn sheet(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) -> f32 {
-        let t = ui.t; let mut p = at.inset(22.0, 18.0); p.h = 1e6; let new = self.there().unwrap_or_default(); let c = p.cut_top(34.0); ui.logo(c.x - 5.0, c.y - 9.0, 44.0); ui.text(r(c.x + 42.0, c.y, c.w - 42.0, 30.0), &format!("PcPiper {new}"), 18.0, t.ink, B, AL); p.cut_top(8.0);
-        for n in self.v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).take(6) { ui.dot(p.x + 4.0, p.y + 10.0, 5.0, t.rx); let h = ui.para(r(p.x + 18.0, p.y, p.w - 18.0, 0.0), n, 13.5, t.body); p.cut_top(h + 5.0); }
-        p.cut_top(8.0); let phase = self.phase().to_string(); let e = self.v["error"].as_str().unwrap_or("").to_string(); let part = self.v["part"].as_f64().unwrap_or(0.0);
+        let t = ui.t; let mut p = at.inset(22.0, 18.0); p.h = 1e6; let new = self.there().unwrap_or_default(); let unsafe_now = self.v["security"] == true;
+        if unsafe_now {
+            let c = p.cut_top(32.0); ui.sign("shield", c.x, c.y + 2.0, 24.0, t.bad); ui.text(r(c.x + 36.0, c.y, c.w - 36.0, 28.0), "Security update", 18.0, t.bad, B, AL); let mine = self.mine();
+            let say = if self.v["all"] == true { format!("PcPiper {mine} and every version before it have a security problem.") } else { format!("PcPiper {mine} has a security problem.") }; let h = ui.para(r(p.x, p.y, p.w, 0.0), &say, 14.0, t.ink); p.cut_top(h + 4.0);
+            let why = self.v["reason"].as_str().unwrap_or(""); if !why.is_empty() { let h = ui.para(r(p.x, p.y, p.w, 0.0), why, 13.5, t.soft); p.cut_top(h + 4.0); } let h = ui.para(r(p.x, p.y, p.w, 0.0), &format!("PcPiper {new} fixes it."), 13.5, t.soft); p.cut_top(h + 12.0); ui.line(p.x, p.y, p.w); p.cut_top(14.0);
+        }
+        let c = p.cut_top(34.0); if !unsafe_now { ui.logo(c.x - 5.0, c.y - 9.0, 44.0); } ui.text(r(c.x + if unsafe_now { 0.0 } else { 42.0 }, c.y, c.w - 42.0, 30.0), &format!("What is new in PcPiper {new}"), if unsafe_now { 15.0 } else { 18.0 }, t.ink, B, AL); p.cut_top(4.0);
+        // All of the notes, as many as there are. A long list moves in its own place, so the button below stays in sight.
+        let notes: Vec<String> = self.v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect(); let key = id("update notes", 0); let tall = ui.tall(key, 160.0); let view = tall.min((ui.size.1 - 390.0).clamp(80.0, 380.0)); let c = p.cut_top(view); let mut now = 0.0;
+        ui.scroll(id("update list", 0), r(c.x, c.y, c.w + 10.0, c.h), tall, |ui, q| { let mut q = r(q.x, q.y, c.w - 6.0, 1e6); let y = q.y; for n in &notes { if let Some(h) = n.strip_prefix("# ") { if q.y > y { q.cut_top(8.0); } ui.text(q.cut_top(24.0), h, 13.0, t.soft, B, AL); continue; } ui.dot(q.x + 4.0, q.y + 10.0, 5.0, t.rx); let h = ui.para(r(q.x + 18.0, q.y, q.w - 18.0, 0.0), n, 13.5, t.body); q.cut_top(h + 6.0); } now = q.y - y; }); if (now - tall).abs() > 0.5 { ui.set_tall(key, now); }
+        p.cut_top(12.0); let phase = self.phase().to_string(); let e = self.v["error"].as_str().unwrap_or("").to_string(); let part = self.v["part"].as_f64().unwrap_or(0.0);
         if !e.is_empty() { self.goes = false; }
-        if phase.is_empty() && e.is_empty() && !self.goes { let h = ui.para(r(p.x, p.y, p.w, 0.0), if self.v["must"] == true { "This one fixes something important. Your history and settings stay." } else { "Your history and settings stay." }, 13.0, t.soft); p.cut_top(h + 10.0); let mut c = p.cut_top(34.0); if ui.press_l(id("update now", 0), &mut c, "Update now", "", How::Main) { self.go(cx); } }
+        if phase.is_empty() && e.is_empty() && !self.goes {
+            let mut c = p.cut_top(36.0); if ui.press_l(id("update now", 0), &mut c, if unsafe_now { "Install the fix now" } else { "Update now" }, "", How::Main) { self.go(cx); } ui.word(c, "Your history and settings stay.", 12.5, t.soft);
+            if self.v["soon"] == true || (unsafe_now || self.v["must"] == true) && self.v["alone"] == true && !self.off { p.cut_top(4.0); ui.word(p.cut_top(20.0), "It also installs by itself in a few minutes.", 12.5, t.soft); }
+        }
         else if phase.is_empty() && !e.is_empty() { let h = ui.para(r(p.x, p.y, p.w, 0.0), &e, 13.0, t.bad); p.cut_top(h + 10.0); let mut c = p.cut_top(34.0); if ui.press_l(id("update again", 0), &mut c, "Try again", "", How::Main) { self.go(cx); } }
-        else { let c = p.cut_top(20.0); ui.word(c, match phase.as_str() { _ if cfg!(unix) => "Opening the page of the new version…", "check" => "Checking the file…", "swap" => "Starting the new version…", "wait" => "Getting the new version ready…", _ => "Fetching it from GitHub…" }, 13.0, t.soft); if phase != "wait" { ui.num(c, &percent(part * 100.0), 13.0, t.ink); } p.cut_top(6.0); let c = p.cut_top(6.0); if phase == "wait" { ui.waits(p.right() - 8.0, c.y - 16.0, 14.0); } else { ui.meter(c, part, t.rx); } p.cut_top(10.0); ui.word(p.cut_top(18.0), if cfg!(windows) { "It starts again by itself. Your history and settings stay." } else { "Install it over this one. Your history and settings stay." }, 12.5, t.faint); }
+        else {
+            let done = phase == "wait" && part >= 0.98; let c = p.cut_top(20.0); ui.word(c, match phase.as_str() { _ if cfg!(unix) => "Opening the page of the new version…", "check" => "Checking the file…", "swap" => "Starting the new version…", _ if done => "Starting the new version…", _ => "Fetching it from GitHub…" }, 13.0, t.soft); ui.num(c, &percent(part * 100.0), 13.0, t.ink); p.cut_top(6.0); ui.meter(p.cut_top(6.0), part, t.rx); p.cut_top(10.0);
+            ui.word(p.cut_top(18.0), if cfg!(windows) { "It starts again by itself. Your history and settings stay." } else { "Install it over this one. Your history and settings stay." }, 12.5, t.faint);
+        }
+        if unsafe_now || !e.is_empty() { p.cut_top(12.0); ui.line(p.x, p.y, p.w); p.cut_top(8.0); let c = p.cut_top(20.0); let say = "Uneasy about it? Ask us anything:"; let w = wide(say, 12.5, W); ui.word(c, say, 12.5, t.soft); if ui.link(id("ask us", 0), c.x + w + 6.0, c.y, MAIL) { cx.job("", "", Job::Copy(MAIL.into())); cx.say("Copied."); } }
         p.y - at.y + 16.0
     }
 }
+/// Where people ask.
+const MAIL: &str = "QudsLab@proton.me";
 
 /// What is set once and then forgotten.
 #[derive(Default)]
@@ -185,6 +202,6 @@ impl General {
     }
     pub fn asks(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
         let t = ui.t; head(ui, p, "lock", "Privacy"); let c = p.cut_top(30.0); let say = if self.tells { "Hide what goes out" } else { "What PcPiper asks the internet" }; if ui.link(id("asks", 0), c.x, c.y + 3.0, say) { self.tells = !self.tells; } crate::tips::terms(ui, cx, c.right() - wide(crate::tips::TERMS, 13.0, W) - 2.0, c.y + 3.0); if !self.tells { return; }
-        for (a, b) in [("A new version", "Fetched from GitHub. Nothing about you goes along."), ("Free servers", "Only when you press Find."), ("Speed test", "Cloudflare, Speedtest and Fast, when you press Start. Our server too, if you tick it."), ("Tor and other parts", "From their makers, after you say yes."), ("Server details and tips", "Our server gets the addresses your apps reach, never which app."), ("", "Once a day also your name, numbers for this PC, its parts and its mode."), ("Error reports, security update", "What broke, the version and the system. Once a day that PcPiper runs.")] { if a.is_empty() { p.y -= 4.0; ui.word(p.cut_top(22.0), b, 12.5, t.soft); continue; } let c = p.cut_top(46.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 5.0, c.w, 18.0), a, 13.0, t.ink); ui.word(r(c.x, c.y + 23.0, c.w, 18.0), b, 12.5, t.soft); }
+        for (a, b) in [("A new version", "Our server says if there is one, GitHub has the file. Only the version and system go along."), ("Free servers", "Only when you press Find."), ("Speed test", "Cloudflare, Speedtest and Fast, when you press Start. Our server too, if you tick it."), ("Tor and other parts", "From their makers, after you say yes."), ("Server details and tips", "Our server gets the addresses your apps reach, never which app."), ("", "Once a day also your name, numbers for this PC, its parts and its mode."), ("Error reports, security update", "What broke, the version and the system. Once a day that PcPiper runs.")] { if a.is_empty() { p.y -= 4.0; ui.word(p.cut_top(22.0), b, 12.5, t.soft); continue; } let c = p.cut_top(46.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 5.0, c.w, 18.0), a, 13.0, t.ink); ui.word(r(c.x, c.y + 23.0, c.w, 18.0), b, 12.5, t.soft); }
     }
 }

@@ -1,0 +1,226 @@
+{
+ "version": "0.0.3",
+ "pictures": [
+  {
+   "name": "traffic",
+   "title": "Traffic",
+   "about": "What is received and sent, and who does it: apps, servers, kinds and countries.",
+   "sha256": {
+    "dark": "c909c981ea9896dc776fe60be68bd12baabca6ffeb3f06d64a821d3f2be6aca9",
+    "light": "914e324c47f0ad2740d98e35fcf7da9a455f7ed627f0b3b2119f1c3715d9f0a9"
+   },
+   "dark": "dark/traffic.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/traffic.webp"
+  },
+  {
+   "name": "map",
+   "title": "Map",
+   "about": "Every country your apps talk to, right now or over a year.",
+   "sha256": {
+    "dark": "2b4bbee433326b2b11425120a3a1288b007fb2c36b22084d13c791c3fa1d9e71",
+    "light": "57e0b8654b5ed8939900a7b93c2fdc06acfc40280412c5e9c647c0e0b2ea4510"
+   },
+   "dark": "dark/map.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/map.webp"
+  },
+  {
+   "name": "map-hidden",
+   "title": "Map, hidden place",
+   "about": "One press on \"Hide me\" and your own place is gone from the map.",
+   "sha256": {
+    "dark": "d6dd78f62f67c2b1e97b12e5b3c622fa5c7c1daa0d021cb35bb606af521f2015",
+    "light": "6a9f81a6390616d64c67e307de4d5f9daf618f817599545ea8934e88894323ab"
+   },
+   "dark": "dark/map-hidden.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/map-hidden.webp"
+  },
+  {
+   "name": "lines",
+   "title": "Lines",
+   "about": "Which app talks to which country, line by line.",
+   "sha256": {
+    "dark": "09e8a68a790b844b5e9e5a516fe4a647e4caa3512f7e6185fff0533833a72db8",
+    "light": "eba54c52f3a5a8785b36f8f6563a2612ff62280124cc2b9d42adb6b7052b71ec"
+   },
+   "dark": "dark/lines.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/lines.webp"
+  },
+  {
+   "name": "apps",
+   "title": "Apps",
+   "about": "Every app with its processor, memory, graphics, disk and network.",
+   "sha256": {
+    "dark": "b638f27cc3ce1c5194052065e95283eaff2ed6969c32312e93c99a4e9d0e9394",
+    "light": "bcdd8aeddada0f179752090eaba3df139602d12951ed21875bd382414d8fcdce"
+   },
+   "dark": "dark/apps.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/apps.webp"
+  },
+  {
+   "name": "app",
+   "title": "One app",
+   "about": "Its traffic, data limit, servers and processes in one place.",
+   "sha256": {
+    "dark": "7bc1e3b2b4807e0abeaea2b128a18e31102eb6c44cbcc673541863cc60b718bb",
+    "light": "0eb064ed22099482e13eba416347102832eaa042f17d54acf41a5cb17a9057dd"
+   },
+   "dark": "dark/app.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/app.webp"
+  },
+  {
+   "name": "log",
+   "title": "Log",
+   "about": "Every connection and event as a diary, with search.",
+   "sha256": {
+    "dark": "0525b7ba699623d180e189cecde5653cc22628d9132239c06ed22197d9f958e8",
+    "light": "634aef41d123f06dbf98c44552949691b30bf0361de4fccacca779bf8d0ca692"
+   },
+   "dark": "dark/log.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/log.webp"
+  },
+  {
+   "name": "system",
+   "title": "System",
+   "about": "Processor, memory, graphics, disks, heat and network on one page.",
+   "sha256": {
+    "dark": "96425a01a7fa257e9d9fce0945e5ab689bd8a598adeb3807291cb4ef6f4921ed",
+    "light": "8d61d8f8851df9ca32593aa43f59362eed0c03ddb1fffac21d9d48ef10cb7a57"
+   },
+   "dark": "dark/system.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/system.webp"
+  },
+  {
+   "name": "firewall",
+   "title": "Firewall",
+   "about": "A switch for each app, ads and trackers blocked, data limits and profiles.",
+   "sha256": {
+    "dark": "04899cfbcf285439279fac5ed4615f7fa5d4c165476d9ebaacb810cec72cb55c",
+    "light": "8f8ee5f646c2c96f5efe6fce8f2e8fcd9b22c9e756405bc2f7e5e3585fc70b66"
+   },
+   "dark": "dark/firewall.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/firewall.webp"
+  },
+  {
+   "name": "vpn",
+   "title": "VPN",
+   "about": "Tor, WireGuard, OpenVPN or a proxy, for the apps you choose.",
+   "sha256": {
+    "dark": "447ba4ed78fca6164f81b6169dedbdf01b4e004568654b00b73d40632ab685a3",
+    "light": "1feb5eb7486344ed62b8bc7a5975b3667ff67071b8a02686a91165cb3d299578"
+   },
+   "dark": "dark/vpn.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/vpn.webp"
+  },
+  {
+   "name": "disk",
+   "title": "Disk",
+   "about": "Where the room went: the whole drive as a tree and as a map.",
+   "sha256": {
+    "dark": "1fa5c50ff3a1673ac587ef491302984a47f78eafcd81bb42bc4ec8b6f794d2de",
+    "light": "aa246c2d37125b27739cfc17f194c6cab08b649877ccb73275e6980928080159"
+   },
+   "dark": "dark/disk.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/disk.webp"
+  },
+  {
+   "name": "packets",
+   "title": "Packets",
+   "about": "Every packet in plain words, kept as long as you want.",
+   "sha256": {
+    "dark": "c0972a0963c34699d110e8f630777aae4034e835d540dcb87fd50a07d0c4ab09",
+    "light": "471001b9ea5b1cf9ddacc9d44d23e3aef2f914cc8b0aa7a58c1bf3cbde38afb2"
+   },
+   "dark": "dark/packets.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/packets.webp"
+  },
+  {
+   "name": "screens",
+   "title": "Screens",
+   "about": "Brightness, colours and evening light of every screen.",
+   "sha256": {
+    "dark": "9168a380c241e6a603379e22d34b8d1cbb0c9925d0df925d56db7115cb72c0fc",
+    "light": "09bbcb9f8480fc92c4d2f206d421b8e33c20b613979bf75deeed055c55922f05"
+   },
+   "dark": "dark/screens.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/screens.webp"
+  },
+  {
+   "name": "speed",
+   "title": "Speed test",
+   "about": "Cloudflare, Speedtest and Fast, one after another.",
+   "sha256": {
+    "dark": "9973a70c155b0757278060194cc08e4ee8a8fd3849551937e397fa07565fc735",
+    "light": "20a0735c738f19d708bbbc4ebd001878fb07efc6354ca90aead51a56a80ab3a1"
+   },
+   "dark": "dark/speed.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/speed.webp"
+  },
+  {
+   "name": "settings",
+   "title": "Settings",
+   "about": "How long the history stays, updates, your place and AI access.",
+   "sha256": {
+    "dark": "4b44ec35157f1af230b178451fe74744843ea2e882fd342f5e6f2a77bd80b084",
+    "light": "3c916b8ab02702ad6779a91cd6332adec0b7695ec886a2d7c2ac7e9f848018cf"
+   },
+   "dark": "dark/settings.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/settings.webp"
+  },
+  {
+   "name": "small",
+   "title": "Overlay",
+   "about": "Speeds and temperatures on top of everything, as frosted glass.",
+   "sha256": {
+    "dark": "5df37e17b8066910f5fe7bcf15f9f27ed204502a8116aa615ded5637bd3342bc",
+    "light": "39788deb10846a793093337253785c80aa1458817a8063d18998df589cf1dbd1"
+   },
+   "dark": "dark/small.webp",
+   "width": 820,
+   "height": 588,
+   "light": "light/small.webp"
+  },
+  {
+   "name": "report",
+   "title": "Report",
+   "about": "Tells us what went wrong, and shows every word before it goes.",
+   "sha256": {
+    "dark": "8a3b8491f94a022389b4e30de94082781ea0a3ffbbb7c8d80b14aa6470a99ec8",
+    "light": "2b17bcd81cf29361c9ce1014bc81e57b663b97788045457e5ec2fa4db0420698"
+   },
+   "dark": "dark/report.webp",
+   "width": 2560,
+   "height": 1600,
+   "light": "light/report.webp"
+  }
+ ]
+}

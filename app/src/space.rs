@@ -51,7 +51,7 @@ pub fn answer(d: Disk) -> Result<Value, String> {
             let mut h = HUNT.lock().unwrap_or_else(|e| e.into_inner()); let now = if small { if h.as_ref().is_none_or(|h| h.found().words != words) { *h = None; *h = Some(s.hunt(&words)); } h.as_ref().map(|h| h.found()) } else { *h = None; None };
             let (n, hits) = s.search(&words, 500); json(&serde_json::json!({ "words": words, "n": n, "hits": hits, "small": now }))
         }),
-        Disk::Table(i, to) => seen(&g, &|s| { let mut o = std::io::BufWriter::new(std::fs::File::create(&to).map_err(|e| e.to_string())?); let n = s.table(i, &mut o).and_then(|n| std::io::Write::flush(&mut o).map(|_| n)).map_err(|e| e.to_string())?; json(&serde_json::json!({ "path": to, "n": n })) }),
+        Disk::Table(i, to) => seen(&g, &|s| { let mut o = std::io::BufWriter::new(std::fs::File::create(&to).map_err(|e| e.to_string())?); let n = if to.ends_with(".xlsx") { s.sheet(i, &mut o) } else { s.table(i, &mut o) }.and_then(|n| std::io::Write::flush(&mut o).map(|_| n)).map_err(|e| e.to_string())?; json(&serde_json::json!({ "path": to, "n": n })) }),
         Disk::Same(what) => { let mut l = SAME.lock().unwrap_or_else(|e| e.into_inner()); match what { Some(true) => { *l = None; *l = Some(seen(&g, &|_| json(&())).map(|_| Same::start(g.shown.as_ref().or(g.fresh.as_ref()).unwrap()))?); } Some(false) => *l = None, None => {} } json(&l.as_ref().map(|s| s.found(200))) }
         Disk::Find(path) => seen(&g, &|s| json(&s.find(&path))),
         Disk::Show(i, file) => seen(&g, &|s| {

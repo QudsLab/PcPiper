@@ -36,6 +36,11 @@ fn places() -> Vec<Spot> {
     };
     let mut firefox = vec![];
     for p in std::fs::read_dir(l(r"Mozilla\Firefox\Profiles")).into_iter().flatten().flatten() { firefox.push(p.path().join("cache2")); }
+    // What was done on this computer. Only when somebody asks for it.
+    let trace = |id, name, about, exe, dir: &str, files: &[&str]| { let mut at = vec![]; for p in std::fs::read_dir(l(dir)).into_iter().flatten().flatten() { let p = p.path(); if p.join("Preferences").is_file() { at.extend(files.iter().map(|f| p.join(f))); } } spot(id, name, about, false, 0, exe, at) };
+    const PAST: [&str; 8] = ["History", "History-journal", "Visited Links", "Top Sites", "Top Sites-journal", "Shortcuts", "Shortcuts-journal", "Sessions"]; const WHO: [&str; 4] = [r"Network\Cookies", r"Network\Cookies-journal", "Cookies", "Cookies-journal"];
+    const SAW: &str = "The pages you opened, and the tabs of the last time. Bookmarks and passwords stay."; const OUT: &str = "Sites forget you: you sign in again everywhere."; const CHROMES: [(&str, &str); 3] = [("chrome.exe", r"Google\Chrome\User Data"), ("msedge.exe", r"Microsoft\Edge\User Data"), ("brave.exe", r"BraveSoftware\Brave-Browser\User Data")];
+    let recent = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join(r"Microsoft\Windows\Recent")).filter(|p| p.starts_with(&home));
     vec![
         Spot { not: dumps.clone(), ..spot("temp", "Temporary files", "Left behind by programs. Only files older than 3 days.", true, 3 * DAY, "", vec![l("Temp")]) },
         spot("dumps", "Crash dumps", "Memory of programs that crashed, for their makers.", true, 0, "", dumps),
@@ -50,6 +55,9 @@ fn places() -> Vec<Spot> {
         spot("yarn", "Yarn downloads", "Fetched again when a project needs them.", false, 0, "", vec![l(r"Yarn\Cache")]),
         spot("cargo", "Rust downloads", "Fetched again when a project needs them.", false, 0, "", vec![home.join(r".cargo\registry\cache")]),
         spot("go", "Go build cache", "Built again when a project needs it.", false, 0, "", vec![l("go-build")]),
+        Spot { not: recent.iter().flat_map(|r| ["AutomaticDestinations", "CustomDestinations"].map(|d| r.join(d))).collect(), ..spot("recent", "List of files you opened", "Only the list. The files stay, and so does what you pinned.", false, 0, "", recent.clone().into_iter().collect()) },
+        trace("chrome-past", "Google Chrome history", SAW, CHROMES[0].0, CHROMES[0].1, &PAST), trace("edge-past", "Microsoft Edge history", SAW, CHROMES[1].0, CHROMES[1].1, &PAST), trace("brave-past", "Brave history", SAW, CHROMES[2].0, CHROMES[2].1, &PAST),
+        trace("chrome-who", "Google Chrome cookies", OUT, CHROMES[0].0, CHROMES[0].1, &WHO), trace("edge-who", "Microsoft Edge cookies", OUT, CHROMES[1].0, CHROMES[1].1, &WHO), trace("brave-who", "Brave cookies", OUT, CHROMES[2].0, CHROMES[2].1, &WHO),
     ]
 }
 #[cfg(unix)]
@@ -86,8 +94,8 @@ fn walk(dir: &Path, s: &Spot, now: u32, tidy: bool, each: &mut dyn FnMut(&Path, 
         // Only works when it is empty. A new folder may be waiting for its files.
         if tidy && !top && (s.age == 0 || std::fs::metadata(dir).and_then(|m| m.created()).is_ok_and(|t| t.elapsed().is_ok_and(|t| t.as_secs() > s.age as u64))) { let _ = std::fs::remove_dir(dir); }
     }
-    // The place itself must be a real folder too.
-    if !std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir()) { return; }
+    // The place itself must be a real folder too, or it is one file.
+    let Ok(m) = std::fs::symlink_metadata(dir) else { return }; if m.is_file() { return each(dir, m.len()); } if !m.is_dir() { return; }
     into(dir, true, s, now, tidy, &mut vec![0u64; 16 * 1024], each);
 }
 const BIN: &str = if cfg!(windows) { "Recycle Bin" } else { "Trash" };

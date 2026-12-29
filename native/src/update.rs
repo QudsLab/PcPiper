@@ -1,5 +1,6 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
-//! New versions of this program. It asks GitHub now and then which one is the newest. When the person wants it, the file
+//! New versions of this program. Our server says whether there is a newer one, and whether this one is safe to keep; when it does not
+//! answer, the list of releases at GitHub does. The file always comes from there. When the person wants it, it
 //! is fetched and checked against the sums that were published with it. It is an installer, which takes the place of this
 //! one. The history is not touched.
 use crate::*;
@@ -12,12 +13,23 @@ use whoisthere_core::win::fetch;
 
 const MINE: &str = env!("CARGO_PKG_VERSION");
 const PAGES: &str = "https://github.com/QudsLab/PcPiper/releases";
-const OFTEN: Duration = Duration::from_secs(3600);
+const OFTEN: Duration = Duration::from_secs(900);
 fn list() -> String { #[cfg(debug_assertions)] if let Ok(s) = std::env::var("PCPIPER_RELEASES") { return s; } "https://api.github.com/repos/QudsLab/PcPiper/releases?per_page=30".into() }
 fn home() -> String { #[cfg(debug_assertions)] if let Ok(s) = std::env::var("PCPIPER_RELEASES") { return s.rsplit_once('/').map_or(s.clone(), |s| format!("{}/", s.0)); } "https://github.com/QudsLab/PcPiper/releases/download/".into() }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-struct New { version: String, notes: Vec<String>, name: String, file: String, sums: String, /** What GitHub itself says about the file. */ digest: String, /** Where people read about it. */ page: String, /** The version that runs has a known problem and may not stay. */ must: bool }
+struct New { version: String, notes: Vec<String>, name: String, file: String, sums: String, /** What GitHub itself says about the file. */ digest: String, /** Where people read about it. */ page: String, /** The version that runs has a known problem and may not stay. */ must: bool, /** That problem is one of security, in all versions up to this one, and what it is. */ word: Word }
+/// What our server says about the version that runs.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Word { newer: bool, target: String, must: bool, security: bool, all: bool, reason: String }
+fn word(v: &Value) -> Option<Word> {
+    let c = &v["check"]; let newer = c["newer_available"].as_bool()?; let is = |k: &str| newer && c[k] == true; let security = is("security");
+    Some(Word { newer, target: c["target"].as_str().unwrap_or("").into(), must: security || is("must_update"), security, all: is("all_before"), reason: c["reason"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect() })
+}
+fn said() -> Option<Word> {
+    if cfg!(debug_assertions) && std::env::var_os("PCPIPER_SITE").is_none() { return None; }
+    let u = format!("{}/api/version?version={MINE}&os={}&arch={}", crate::account::site(), if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" }, if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" }); word(&serde_json::from_slice(&load(&u, 1 << 20, |_| ()).ok()?).ok()?)
+}
 /// The file for this computer.
 fn asset(v: &str) -> String {
     let chip = if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" };
@@ -33,35 +45,44 @@ fn numbers(tag: &str) -> Option<[u32; 3]> { let t = tag.trim_start_matches('v');
 /// "Every version before 0.0.4 updates itself to this one." in the words of a release: those older ones have a problem that can not wait.
 fn too_old(body: &str, mine: [u32; 3]) -> bool { body.lines().filter_map(|l| l.trim().trim_start_matches(['-', '*', ' ']).strip_prefix("Every version before ")?.split_once(" updates itself")).any(|l| numbers(l.0.trim()).is_some_and(|n| mine < n)) }
 /// The newest of the list that is newer than `mine` and has all its files.
-fn newest(l: &Value, mine: &str, home: &str) -> Option<New> {
+fn newest(l: &Value, mine: &str, home: &str, word: Option<&Word>) -> Option<New> {
+    if word.is_some_and(|w| !w.newer) { return None; } let wants = word.and_then(|w| numbers(&w.target));
     let one = |r: &Value| {
         let tag = r["tag_name"].as_str()?; let n = numbers(tag)?; if r["draft"] == true || n <= numbers(mine)? { return None; }
         let version = n.map(|n| n.to_string()).join("."); let name = asset(&version); let file = |name: &str| r["assets"].as_array()?.iter().find(|a| a["name"] == name).filter(|a| a["browser_download_url"].as_str().is_some_and(|u| u.starts_with(home)));
         let exe = file(&name)?; let sums = file("SHA256SUMS.txt")?; let url = |a: &Value| a["browser_download_url"].as_str().unwrap_or("").to_string();
-        Some((n, New { notes: notes(r["body"].as_str().unwrap_or("")), file: url(exe), sums: url(sums), digest: exe["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).unwrap_or("").to_lowercase(), must: false, page: r["html_url"].as_str().filter(|u| u.starts_with(PAGES)).unwrap_or(PAGES).into(), version, name }))
+        Some((n, New { notes: notes(r["body"].as_str().unwrap_or("")), file: url(exe), sums: url(sums), digest: exe["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).unwrap_or("").to_lowercase(), must: false, word: Word::default(), page: r["html_url"].as_str().filter(|u| u.starts_with(PAGES)).unwrap_or(PAGES).into(), version, name }))
     };
     // The sentence counts wherever it stands: a later version replaces the bad one just as well.
-    let new = l.as_array()?.iter().filter_map(one).max_by_key(|n| n.0)?; let mine = numbers(mine)?; let must = l.as_array()?.iter().filter(|r| r["draft"] != true && r["tag_name"].as_str().and_then(numbers).is_some_and(|n| n > mine && n <= new.0)).any(|r| too_old(r["body"].as_str().unwrap_or(""), mine)); Some(New { must, ..new.1 })
+    let all: Vec<_> = l.as_array()?.iter().filter_map(one).collect(); let new = all.iter().find(|n| Some(n.0) == wants).or(all.iter().max_by_key(|n| n.0))?.clone(); let mine = numbers(mine)?; let must = l.as_array()?.iter().filter(|r| r["draft"] != true && r["tag_name"].as_str().and_then(numbers).is_some_and(|n| n > mine && n <= new.0)).any(|r| too_old(r["body"].as_str().unwrap_or(""), mine)); let word = word.cloned().unwrap_or_default(); Some(New { must: must || word.must, word, ..new.1 })
 }
-/// The lines of a list, without the marks of Markdown.
+/// What is new, without the marks of Markdown: the points of its lists, and before them the line above, which begins with "# ". Tables and what else stands there are for the page.
 fn notes(body: &str) -> Vec<String> {
-    body.lines().filter_map(|l| l.trim().strip_prefix("- ").or(l.trim().strip_prefix("* "))).map(|l| { let l = l.replace("**", "").replace('`', ""); let mut o = String::new(); let mut rest = l.as_str(); while let Some((a, b)) = rest.split_once("](") { o += &a.replacen('[', "", 1); rest = b.split_once(')').map_or("", |b| b.1); } o += rest; if o.chars().count() > 160 { o = o.chars().take(158).collect::<String>() + "…"; } o }).filter(|l| !l.is_empty()).take(6).collect()
+    let mut out: Vec<String> = vec![]; let mut head = None; for l in body.lines().map(str::trim) {
+        if let Some(h) = l.starts_with('#').then(|| l.trim_start_matches('#')).or(l.strip_prefix("**").and_then(|l| l.strip_suffix("**")).filter(|l| !l.contains("**"))) { head = Some(plain(h)); continue; }
+        if let Some(p) = l.strip_prefix("- ").or(l.strip_prefix("* ")).map(plain).filter(|p| !p.is_empty()) { if let Some(h) = head.take().filter(|h: &String| !h.is_empty()) { out.push(format!("# {h}")); } out.push(p); } if out.len() >= 40 { break; }
+    } out
 }
+fn plain(l: &str) -> String { let l = l.trim().replace("**", "").replace('`', ""); let mut o = String::new(); let mut rest = l.as_str(); while let Some((a, b)) = rest.split_once("](") { o += &a.replacen('[', "", 1); rest = b.split_once(')').map_or("", |b| b.1); } o += rest; if o.chars().count() > 220 { o = o.chars().take(218).collect::<String>() + "…"; } o }
 fn load(url: &str, most: usize, mut each: impl FnMut(f64)) -> Result<Vec<u8>, String> {
     let mut b = vec![]; let mut all = 0;
     fetch::get(url, |x, total| { all = total; b.extend_from_slice(x); if b.len() > most { return Err("The file is too large.".into()); } if total > 0 { each(b.len() as f64 / total as f64); } Ok(()) }).map_err(|e| e.to_string())?;
     if all > 0 && b.len() as u64 != all { return Err("The connection ended too early.".into()); } Ok(b)
 }
-fn look() -> Result<(), String> {
+/// `hand`: the person asked for it. GitHub answers only so often, so it is left alone when our server has nothing new to tell.
+fn look(hand: bool) -> Result<(), String> {
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None); let w = said(); let newer = w.as_ref().map(|w| w.newer);
+    if newer == Some(false) { state(|s| { s.asked = true; if s.phase.is_empty() { s.new = None; } }); return Ok(()); }
+    { let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner()); let have = state(|s| s.new.as_ref().is_some_and(|n| w.as_ref().is_none_or(|w| n.word == *w))); if !hand && l.is_some_and(|t| t.elapsed().as_secs() < 3300) && (newer.is_none() || have) { return Ok(()); } *l = Some(std::time::Instant::now()); }
     let v: Value = serde_json::from_slice(&load(&list(), 4 << 20, |_| ())?).map_err(|_| "GitHub gave no usable answer.".to_string())?;
-    let n = newest(&v, MINE, &home()); state(|s| { s.asked = true; if s.phase.is_empty() { s.new = n; } }); Ok(())
+    let n = newest(&v, MINE, &home(), w.as_ref()); state(|s| { s.asked = true; if s.phase.is_empty() { s.new = n; } }); Ok(())
 }
 /// Along with the daily word, once each day also when the server did not take it.
-pub fn today(day: i64) { static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0); if LAST.swap(day, std::sync::atomic::Ordering::Relaxed) != day { let _ = look(); } }
+pub fn today(day: i64) { static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0); if LAST.swap(day, std::sync::atomic::Ordering::Relaxed) != day { let _ = look(false); } }
 /// Now and then, as long as the program is open.
 pub fn resume() {
     #[cfg(windows)] std::thread::spawn(|| loop { use setup::{show, Sign}; let big = SEEN.big.load(Relaxed); show(Sign::Busy, tunnels::busy()); show(Sign::Seen, big); show(Sign::Small, !big && SEEN.small.load(Relaxed)); std::thread::sleep(Duration::from_secs(2)); });
-    std::thread::sleep(Duration::from_secs(4)); loop { let _ = look(); std::thread::sleep(OFTEN); }
+    std::thread::sleep(Duration::from_secs(4)); loop { let _ = look(false); std::thread::sleep(OFTEN); }
 }
 /// New versions come by themselves, unless the person turned that off.
 #[cfg(windows)]
@@ -80,7 +101,7 @@ pub fn guard(who: &str) {
     let (mut looked, mut opened, mut left, mut told) = (None::<Instant>, false, Instant::now(), None::<Instant>);
     loop {
         let (open, now) = (shows(Sign::Seen), shows(Sign::Now)); if open { left = Instant::now(); } let past = |t: Option<Instant>, s: u64| t.is_none_or(|t| t.elapsed() > secs(s));
-        if past(looked, 3600) || open && !opened && past(looked, 300) || now && state(|s| s.new.is_none()) && past(looked, 10) { looked = Some(Instant::now()); let _ = look(); } opened = open;
+        if past(looked, 900) || open && !opened && past(looked, 300) || now && state(|s| s.new.is_none()) && past(looked, 10) { looked = Some(Instant::now()); let _ = look(now); } opened = open;
         if let Some(new) = state(|s| s.new.clone()).filter(|_| now || by_itself()) {
             let mut e = None; let have = READY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|r| r.0.ends_with(&new.name));
             if !have { e = ready(&new, who).err(); }
@@ -94,8 +115,9 @@ pub fn guard(who: &str) {
 /// Fetched, checked, and kept where only administrators can write.
 #[cfg(windows)]
 fn ready(new: &New, who: &str) -> Result<(), String> {
-    let b = fetched(new)?; let dir = setup::waiting(); let file = dir.join(&new.name); let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&file, b)).map_err(|e| format!("The new version could not be kept: {e}"))?; *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some((file, who.into())); Ok(())
+    let dir = setup::waiting(); let file = dir.join(&new.name); let _ = std::fs::remove_dir_all(&dir); std::fs::create_dir_all(&dir).map_err(|e| format!("The new version could not be kept: {e}"))?;
+    let (tell, mut last) = (dir.join("part"), 0); let b = fetched(new, |p| { let n = (p * 100.0) as u32; if n >= last + 2 { last = n; let _ = std::fs::write(&tell, n.to_string()); } })?;
+    std::fs::write(&file, b).map_err(|e| format!("The new version could not be kept: {e}"))?; *READY.lock().unwrap_or_else(|e| e.into_inner()) = Some((file, who.into())); Ok(())
 }
 /// The new version closes this one, so this only comes back when it did not work.
 #[cfg(windows)]
@@ -112,14 +134,19 @@ fn carries() -> bool {
 
 /// null for the state, "check" to look at once, "go" to take the new version.
 pub fn answer(q: &Value) -> Result<Value, String> {
-    if q == "check" { let e = look().err().unwrap_or_default(); state(|s| s.error = e); }
+    if q == "check" { let e = look(true).err().unwrap_or_default(); state(|s| s.error = e); }
     if q == "go" {
         let Some(new) = state(|s| if s.phase.is_empty() { s.error.clear(); s.part = 0.0; if s.new.is_some() { s.phase = "get"; } s.new.clone() } else { None }) else { return Ok(tell()) };
         std::thread::spawn(move || if let Err(e) = take(&new) { state(|s| (s.phase, s.error) = ("", e)); });
     }
     Ok(tell())
 }
-fn tell() -> Value { state(|s| json!({ "mine": MINE, "new": s.new.as_ref().map(|n| &n.version), "notes": s.new.as_ref().map(|n| &n.notes), "phase": s.phase, "part": s.part, "error": s.error, "asked": s.asked, "must": s.new.as_ref().is_some_and(|n| n.must), "soon": soon(), "alone": alone() })) }
+fn tell() -> Value { state(|s| json!({ "mine": MINE, "new": s.new.as_ref().map(|n| &n.version), "notes": s.new.as_ref().map(|n| &n.notes), "phase": s.phase, "part": if s.phase == "wait" { waited() } else { s.part }, "security": s.new.as_ref().is_some_and(|n| n.word.security), "all": s.new.as_ref().is_some_and(|n| n.word.all), "reason": s.new.as_ref().map(|n| &n.word.reason), "error": s.error, "asked": s.asked, "must": s.new.as_ref().is_some_and(|n| n.must), "soon": soon(), "alone": alone() })) }
+/// How far the part with the rights is with fetching it.
+#[cfg(windows)]
+fn waited() -> f64 { std::fs::read_to_string(setup::waiting().join("part")).ok().and_then(|s| s.trim().parse::<f64>().ok()).unwrap_or(0.0) / 100.0 }
+#[cfg(unix)]
+fn waited() -> f64 { 0.0 }
 #[cfg(windows)]
 fn soon() -> bool { setup::soon() }
 /// It updates without anybody doing something.
@@ -134,8 +161,8 @@ fn alone() -> bool { false }
 fn beside(exe: &Path, end: &str) -> PathBuf { exe.with_extension(end) }
 /// The file, when it is the one that was published.
 #[cfg(any(windows, test))]
-fn fetched(new: &New) -> Result<Vec<u8>, String> {
-    let b = load(&new.file, 300 << 20, |p| state(|s| s.part = p))?; state(|s| s.phase = "check"); let sum = fetch::sha256(&b);
+fn fetched(new: &New, mut far: impl FnMut(f64)) -> Result<Vec<u8>, String> {
+    let b = load(&new.file, 300 << 20, |p| { far(p); state(|s| s.part = p); })?; state(|s| s.phase = "check"); let sum = fetch::sha256(&b);
     let sums = String::from_utf8(load(&new.sums, 1 << 16, |_| ())?).unwrap_or_default(); let said = sums.trim_start_matches('\u{feff}').lines().filter_map(|l| l.split_once(char::is_whitespace)).find(|l| l.1.trim().trim_start_matches('*') == new.name).map(|l| l.0.to_lowercase());
     if sum.len() != 64 || said.as_deref() != Some(&sum) || !new.digest.is_empty() && new.digest != sum || !b.starts_with(b"MZ") { return Err("The file is not the one that was published, so it was thrown away. Try again later.".into()); } Ok(b)
 }
@@ -147,7 +174,7 @@ fn take(new: &New) -> Result<(), String> { let r = desk::browse(&new.page); std:
 fn take(new: &New) -> Result<(), String> {
     // The part with the rights does it without a question of Windows. When it does not come around to it, Windows is asked.
     if setup::helped() { setup::show(setup::Sign::Now, true); state(|s| s.phase = "wait"); for _ in 0..600 { if !setup::helped() || setup::shows(setup::Sign::Failed) { break; } std::thread::sleep(Duration::from_millis(500)); } setup::show(setup::Sign::Now, false); state(|s| s.phase = "get"); }
-    let began = Instant::now(); let b = fetched(new)?; let dir = kept(); let file = dir.join(&new.name); let no = |e: std::io::Error| format!("The new version could not be kept: {e}");
+    let began = Instant::now(); let b = fetched(new, |_| ())?; let dir = kept(); let file = dir.join(&new.name); let no = |e: std::io::Error| format!("The new version could not be kept: {e}");
     std::fs::create_dir_all(&dir).map_err(no)?; std::fs::write(&file, b).map_err(no)?; state(|s| (s.phase, s.part) = ("swap", 1.0));
     // Time to read what is new.
     std::thread::sleep(Duration::from_secs(4).saturating_sub(began.elapsed()));
@@ -176,16 +203,25 @@ mod tests {
     fn finds_the_newest() {
         let r = |tag: &str, draft: bool, files: &[&str]| json!({ "tag_name": tag, "draft": draft, "body": "Words\n\n- **Fast** as [the wind](https://x)\n* `two`\n", "assets": files.iter().map(|f| json!({ "name": f, "browser_download_url": format!("https://h/{tag}/{f}"), "digest": "sha256:AB" })).collect::<Vec<_>>() });
         let l = json!([r("v0.0.9-dev", false, &[&asset("0.0.9"), "SHA256SUMS.txt"]), r("v0.0.10-dev", false, &[&asset("0.0.10"), "SHA256SUMS.txt"]), r("v0.2.0", true, &[&asset("0.2.0"), "SHA256SUMS.txt"]), r("v0.3.0", false, &[&asset("0.3.0")]), r("nightly", false, &[])]);
-        let n = newest(&l, "0.0.1", "https://h/").unwrap(); assert_eq!((n.version.as_str(), n.digest.as_str(), n.notes), ("0.0.10", "ab", vec!["Fast as the wind".to_string(), "two".into()]));
-        assert!(newest(&l, "0.0.10", "https://h/").is_none() && newest(&l, "0.0.1", "https://other/").is_none() && numbers("v1.2").is_none() && numbers("1.2.3.4").is_none());
+        let n = newest(&l, "0.0.1", "https://h/", None).unwrap(); assert_eq!((n.version.as_str(), n.digest.as_str(), n.notes), ("0.0.10", "ab", vec!["Fast as the wind".to_string(), "two".into()]));
+        assert!(newest(&l, "0.0.10", "https://h/", None).is_none() && newest(&l, "0.0.1", "https://other/", None).is_none() && numbers("v1.2").is_none() && numbers("1.2.3.4").is_none());
     }
     #[test]
     fn a_bad_version_may_not_stay() {
         let r = |tag: &str, body: &str| json!({ "tag_name": tag, "body": body, "assets": ([asset(&tag[1..]), "SHA256SUMS.txt".into()].map(|f: String| json!({ "name": f, "browser_download_url": format!("https://h/{f}") }))) });
-        let must = |l: Value, mine: &str| newest(&l, mine, "https://h/").map(|n| (n.version, n.must)); let words = "Fixes\n\n- Every version before 0.0.3 updates itself to this one.\n";
+        let must = |l: Value, mine: &str| newest(&l, mine, "https://h/", None).map(|n| (n.version, n.must)); let words = "Fixes\n\n- Every version before 0.0.3 updates itself to this one.\n";
         assert_eq!(must(json!([r("v0.0.3", words)]), "0.0.2"), Some(("0.0.3".into(), true))); assert_eq!(must(json!([r("v0.0.4", "- Better"), r("v0.0.3", words)]), "0.0.2"), Some(("0.0.4".into(), true)));
         assert_eq!(must(json!([r("v0.0.4", "- Better"), r("v0.0.3", words)]), "0.0.3"), Some(("0.0.4".into(), false))); assert_eq!(must(json!([r("v0.0.3", "- Better")]), "0.0.2"), Some(("0.0.3".into(), false)));
         assert_eq!(must(json!([r("v0.0.3", words)]), "0.0.3"), None); assert!(!too_old("Every version before x updates itself", [0, 0, 1]) && !too_old("every version is good", [0, 0, 1]));
+    }
+    #[test]
+    fn our_server_has_the_last_word() {
+        let r = |v: &str| json!({ "tag_name": format!("v{v}"), "body": "", "assets": ([asset(v), "SHA256SUMS.txt".into()].map(|f: String| json!({ "name": f, "browser_download_url": format!("https://h/{f}") }))) }); let l = json!([r("0.0.5"), r("0.0.4")]);
+        let w = |c: Value| word(&json!({ "check": c })); assert!(w(json!(null)).is_none() && w(json!({ "target": "v1" })).is_none());
+        assert!(newest(&l, "0.0.3", "https://h/", w(json!({ "newer_available": false, "security": true })).as_ref()).is_none());
+        let n = newest(&l, "0.0.3", "https://h/", w(json!({ "newer_available": true, "target": "v0.0.4", "security": true, "all_before": true, "reason": "Bad\u{7} thing" })).as_ref()).unwrap(); assert!(n.version == "0.0.4" && n.must && n.word.security && n.word.all && n.word.reason == "Bad thing");
+        assert_eq!(newest(&l, "0.0.3", "https://h/", w(json!({ "newer_available": true, "target": "v0.0.9" })).as_ref()).unwrap().version, "0.0.5");
+        assert_eq!(notes("**New**\n- One\n\n## Download\n\n| a | b |\n\nWords\n## Fixed\n* `Two`"), ["# New", "One", "# Fixed", "Two"]);
     }
     /// A small GitHub on this computer: the right file is taken, a wrong one is not.
     #[test]
@@ -193,7 +229,7 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").unwrap(); let base = format!("http://{}", l.local_addr().unwrap()); let sum = fetch::sha256(b"MZ new"); let sums = format!("{}  other.zip\r\n{sum}  PcPiper-win-9.0.0-x64.exe\r\n", "0".repeat(64));
         std::thread::spawn(move || for mut c in l.incoming().flatten() { let mut b = [0u8; 2048]; let n = c.read(&mut b).unwrap_or(0); let t = String::from_utf8_lossy(&b[..n]).into_owned(); let body: &[u8] = if t.contains("/sums") { sums.as_bytes() } else if t.contains("/bad") { b"MZ bad" } else { b"MZ new" }; let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()); let _ = c.write_all(body); });
         let new = |f: &str, d: &str| New { version: "9.0.0".into(), name: "PcPiper-win-9.0.0-x64.exe".into(), file: format!("{base}/{f}"), sums: format!("{base}/sums"), digest: d.into(), ..Default::default() };
-        assert_eq!(fetched(&new("good", "")).unwrap(), b"MZ new"); assert!(fetched(&new("bad", "")).is_err() && fetched(&new("good", "ff")).is_err());
+        assert_eq!(fetched(&new("good", ""), |_| ()).unwrap(), b"MZ new"); assert!(fetched(&new("bad", ""), |_| ()).is_err() && fetched(&new("good", "ff"), |_| ()).is_err());
     }
     #[test]
     fn changes_places() {

@@ -1,7 +1,16 @@
 # Changes
 
-## 0.0.3, 29 December 2026
+## 0.0.3, 30 December 2026
 
+- Theme has a page of its own, with the look of the overlay beside it. "Grey" is a new pair of colours: with it the map, the kinds of files and all graphs are without colour.
+- The overlay comes by itself when PcPiper is closed or minimized, at the top left of the main screen, and goes when you open it again. One switch at the top turns that off. Its background can be frosted, clear or solid, with any colour and opacity.
+- The update button is there only when there is something new, and red when it fixes a security problem. It shows what is better, how far it is, and where to ask: QudsLab@proton.me.
+- The first start asks nothing about sections any more: all of them are in the bar, and a short guide shows them. "Skip" ends it.
+- Data limits: for the whole computer or one app, by day or month. PcPiper says when it is reached, and can block it until the next day or month.
+- Block ads and trackers for every app, with one switch on the page Firewall. The list is renewed each week.
+- Disk: a scan can be saved for Excel, a file can be overwritten and deleted for good, and "Clean" also takes the list of opened files and the history and cookies of Chrome, Edge and Brave, if you tick them.
+- Speed test: the result can be copied, and a test can start when the page opens.
+- The profile is a small button that widens under the pointer. New signs for close, minimize and maximize.
 - PcPiper updates itself on Windows: it looks when it starts and when you open it, and installs a new version once its window is closed. Your history and settings stay. Settings has a switch for it, and "Update now" does not wait.
 - Files are named after their system: `PcPiper-win`, `PcPiper-mac` and `PcPiper-linux`, then the version and the processor.
 - The first page asks only for a name; the button for a random one and the list of what is sent are gone from it. Server details and tips are on, with a switch in the settings.

@@ -16,6 +16,7 @@ fn choice() -> Choice {
         span: graph["span"].as_f64().filter(|v| (10.0..=600.0).contains(v)).unwrap_or(d.span),
         tall: graph["tall"].as_f64().filter(|v| (10.0..=200.0).contains(v)).map_or(d.tall, |v| v as f32),
         shown: mini.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or(d.shown),
+        back: text(&graph, "back").unwrap_or(d.back), much: graph["much"].as_f64().map_or(d.much, |v| v as f32 / 100.0), colour: graph["colour"].as_str().and_then(pcpiper_ui::look::hex),
     }
 }
 fn change(what: &str, to: &str) {
@@ -49,25 +50,41 @@ fn numbers(s: &Snapshot, busiest: (String, String)) -> Numbers {
     }
 }
 
-/// Lower right, above the taskbar. The lower edge stays where it is when the height changes.
+/// At the top left of the main screen. In the lower half of a screen the lower edge stays where it is when the height changes.
 fn fit(w: &SmallWindow, first: bool) {
     let (k, win) = (w.window().scale_factor(), w.window());
     let new = LogicalSize::new(250.0, w.get_needs().ceil()).to_physical(k);
     let old = win.size();
     if !first && old == new { return; }
     if first {
-        if let Some(Some((p, s))) = win.with_winit_window(|w| w.current_monitor().map(|m| (m.position(), m.size()))) {
-            win.set_position(PhysicalPosition::new(p.x + s.width as i32 - new.width as i32 - (16.0 * k) as i32, p.y + s.height as i32 - new.height as i32 - (64.0 * k) as i32));
+        if let Some(Some((p, s))) = win.with_winit_window(|w| w.primary_monitor().or(w.current_monitor()).map(|m| (m.position(), m.size()))) {
+            win.set_position(PhysicalPosition::new(p.x + ((14.0 * k) as i32).min(s.width as i32 - new.width as i32), p.y + (14.0 * k) as i32));
         }
-    } else { let p = win.position(); win.set_position(PhysicalPosition::new(p.x, p.y + old.height as i32 - new.height as i32)); }
+    } else if let (p, Some(Some((m, s)))) = (win.position(), win.with_winit_window(|w| w.current_monitor().map(|m| (m.position(), m.size())))) { if p.y + old.height as i32 / 2 > m.y + s.height as i32 / 2 { win.set_position(PhysicalPosition::new(p.x, p.y + old.height as i32 - new.height as i32)); } }
     win.set_size(new);
 }
-pub fn open(w: &SmallWindow) { let _ = w.show(); SEEN.small.store(true, Relaxed); }
+pub fn open(w: &SmallWindow) { let _ = w.show(); GLASS.store(9, Relaxed); SEEN.small.store(true, Relaxed); }
+/// What lies behind it now: 1 made soft, 0 as it is, 9 not said yet.
+static GLASS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(9);
+/// It came by itself, so it goes by itself.
+static CAME: AtomicBool = AtomicBool::new(false);
+/// While the large window is closed or lies in the taskbar, this one keeps the speeds in sight.
+#[derive(Default)]
+pub struct Stand { away: Option<bool> }
+impl Stand {
+    pub fn look(&mut self, big: &slint::Weak<BigWindow>, small: &slint::Weak<SmallWindow>) {
+        static LOW: AtomicBool = AtomicBool::new(false); let _ = big.upgrade_in_event_loop(|w| LOW.store(w.window().is_minimized(), Relaxed)); let away = !SEEN.big.load(Relaxed) || LOW.load(Relaxed); let was = self.away.replace(away); if was == Some(away) { return; }
+        // Started beside the clock, together with the computer: then only for those who asked for it.
+        let wanted = || { let v = setting("overlay"); if was.is_none() { v == true } else { v != false } };
+        if away { if !SEEN.small.load(Relaxed) && wanted() { CAME.store(true, Relaxed); let _ = small.upgrade_in_event_loop(|w| open(&w)); } }
+        else if CAME.swap(false, Relaxed) { let _ = small.upgrade_in_event_loop(|w| { SEEN.small.store(false, Relaxed); let _ = w.hide(); }); }
+    }
+}
 pub fn prepare(w: &SmallWindow, big: slint::Weak<BigWindow>, tell: mpsc::Sender<()>) {
     let me = w.as_weak();
     w.on_drag(move || { if let Some(w) = me.upgrade() { w.window().with_winit_window(|w| w.drag_window()); } });
     let me = w.as_weak();
-    w.on_shut(move || { SEEN.small.store(false, Relaxed); if let Some(w) = me.upgrade() { let _ = w.hide(); } tray::left(); });
+    w.on_shut(move || { if CAME.swap(false, Relaxed) { big::overlay(false); std::thread::spawn(|| keep("overlay", &json!(false))); } SEEN.small.store(false, Relaxed); if let Some(w) = me.upgrade() { let _ = w.hide(); } tray::left(); });
     w.on_app(|| if let Some(a) = BUSY.lock().unwrap().clone().filter(|a| !a.is_empty()) { big::go(big::To::App(a)); });
     let say = tell.clone();
     w.on_open(move || { if let Some(b) = big.upgrade() { big::open(&b); let _ = say.send(()); } });
@@ -86,7 +103,7 @@ impl Work {
         self.w.upgrade_in_event_loop(move |w| {
             small::show(&w, &n, &traffic, to, &c);
             if turned { menu_theme(dark); }
-            if first { desk::little(w.window()); }
+            if first { desk::little(w.window()); } let frost = u8::from(c.back == "frost"); if GLASS.swap(frost, Relaxed) != frost { desk::glass(w.window(), frost == 1); }
             fit(&w, first);
         }).is_ok()
     }

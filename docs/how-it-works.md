@@ -67,7 +67,7 @@ Off until you turn it on. The program then listens on `127.0.0.1`, port 41878, a
 
 ## Updates
 
-Shortly after its start, when you open its window, and once an hour the program asks `api.github.com` for the list of releases of this repository. Nothing else is sent.
+Shortly after its start, when you open its window, and every 15 minutes the program asks our server, `pcpiper.qudslab.com/api/version`, whether there is something newer. It sends its version, the system and the kind of processor, nothing else. The answer can also say that this version has a security problem; then the button turns red and says what it is. The notes and the file come from the releases of this repository on `api.github.com`, which is also asked when our server does not answer.
 
 **On Windows it then updates by itself.** The part with administrator rights fetches the file from the releases here, compares it with `SHA256SUMS.txt` and with the sum GitHub lists, and keeps it in Program Files, where only administrators can write. When the large window has been closed for ten seconds and no VPN, Tor or proxy of PcPiper is on, it starts it. That file is an installer: it closes PcPiper, takes its place and begins to count again. Windows does not ask, because that part has the rights already. Only the program changes: the history, settings and profiles lie in another folder. Without a match nothing is changed. "Update now" does the same at once and opens the window again. "Update automatically" in the settings turns it off; then only the button is left. Without the administrator rights the button asks Windows for them, and on Linux and macOS it opens the page with the file.
 
@@ -102,6 +102,18 @@ Not needed. Without one you are a guest, and only what stands under [Reports](#r
 ## Screens
 
 Brightness, contrast, colours, sharpness, loudspeaker and input are set in the screen itself, over DDC/CI. Only what a screen answers to is shown. Warmth and "darker than the screen can" change the picture that the graphics card sends; that ends when PcPiper is closed. "Evening light" does the same for all screens between sunset and sunrise, worked out from the middle of your country, or between your own hours, and changes slowly over 45 minutes. "Stay beside the clock" keeps a small part of PcPiper open for it and starts it with Windows.
+
+## Data limits
+
+What an app or the computer used comes from the history that is kept anyway. It is compared with your limits twice a minute. A limit that blocks is an ordinary block in the firewall, so it needs administrator rights on Windows; it ends by itself with the next day or month, or when you raise the limit.
+
+## Ads and trackers
+
+Off until you turn it on. PcPiper then fetches the list of Peter Lowe from `pgl.yoyo.org`, about 3,500 servers, and writes them between two marked lines into the hosts file of Windows, so their names lead nowhere, in every app. What stood in that file stays. Turning it off, or uninstalling PcPiper, takes out only what is between those lines. It is renewed once a week. A browser with its own secure DNS does not ask the hosts file, and ads from the same server as the page stay.
+
+## Overwrite and delete
+
+The file is written over once with random data, renamed and deleted. On an SSD the disk itself may keep an old copy in places no program reaches; only encryption helps against that. Folders of Windows and programs, links and open files are refused.
 
 ## Clean up
 

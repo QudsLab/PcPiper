@@ -5,17 +5,17 @@ use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use whoisthere_model::*;
 
-pub struct Detail { app: String, part: usize, about: Option<About>, net: Time, using: Time, table: Diary, events: Vec<Event>, blocked: Option<(bool, bool)>, open: HashSet<(u32, i64)>, closer: HashMap<(u32, i64), Value>, sure: Option<(u32, i64)>, time: Option<AppTime>, world: World }
+pub struct Detail { app: String, part: usize, about: Option<About>, net: Time, using: Time, table: Diary, events: Vec<Event>, blocked: Option<(bool, bool)>, open: HashSet<(u32, i64)>, closer: HashMap<(u32, i64), Value>, sure: Option<(u32, i64)>, time: Option<AppTime>, world: World, limits: Vec<Limit>, cap: crate::wall::Cap }
 fn who(k: (u32, i64)) -> String { format!("closer {} {}", k.0, k.1) }
 impl Detail {
-    pub fn new(app: &str) -> Detail { let mut using = Time::new("sheet", Some(app.into())); using.least = 3600; using.to = "sheet use"; Detail { app: app.into(), part: 0, about: None, net: Time::new("sheet", Some(app.into())), using, table: Diary::default(), events: vec![], blocked: None, open: HashSet::new(), closer: HashMap::new(), sure: None, time: None, world: World::small() } }
+    pub fn new(app: &str) -> Detail { let mut using = Time::new("sheet", Some(app.into())); using.least = 3600; using.to = "sheet use"; Detail { app: app.into(), part: 0, about: None, net: Time::new("sheet", Some(app.into())), using, table: Diary::default(), events: vec![], blocked: None, open: HashSet::new(), closer: HashMap::new(), sure: None, time: None, world: World::small(), limits: vec![], cap: Default::default() } }
     pub fn got(&mut self, cx: &mut Cx, what: &str, a: Answer) {
         match (what, a) {
             ("time", a) => self.net.got(a), ("times", Answer::Reply(Reply::Times(l))) => self.time = Some(l.into_iter().find(|t| t.app == self.app).unwrap_or_default()), ("use", a) => self.using.got(a), ("waves", a) => self.table.got_waves(a),
             ("about", Answer::Reply(Reply::About(a))) if a.app == self.app || a.app.is_empty() => self.about = Some(a), ("talks", Answer::Reply(Reply::Talks(l))) => self.table.talks = l.into_iter().filter(|t| t.app == self.app).collect(), ("events", Answer::Reply(Reply::Events(l))) => self.events = l,
-            ("wall", Answer::Reply(Reply::Wall(w))) => self.blocked = Some((w.ready, w.apps.iter().any(|a| a.app == self.app))),
+            ("wall", Answer::Reply(Reply::Wall(w))) => { self.blocked = Some((w.ready, w.apps.iter().any(|a| a.app == self.app))); self.limits = w.limits; }
             (w, a) if w.starts_with("closer") => { let n: Vec<&str> = w.split(' ').collect(); if let [_, p, c] = n[..] { let v = match a { Answer::Json(v) => v, Answer::Bad(e) => serde_json::json!({ "error": e }), _ => Value::Null }; self.closer.insert((p.parse().unwrap_or(0), c.parse().unwrap_or(0)), v); } }
-            (w, Answer::Bad(e)) if w.starts_with("It ") || w.ends_with("ended.") => { cx.say(e); cx.stale("sheet", "wall"); } (w, _) if w.starts_with("It ") || w.ends_with("ended.") => { cx.say(w); cx.stale("sheet", "wall"); } _ => {}
+            (w, Answer::Bad(e)) if w.starts_with("It ") || w.starts_with("The limit") || w.ends_with("ended.") => { cx.say(e); cx.stale("sheet", "wall"); } (w, _) if w.starts_with("It ") || w.starts_with("The limit") || w.ends_with("ended.") => { cx.say(w); cx.stale("sheet", "wall"); } _ => {}
         }
     }
     /// True: it is closed.
@@ -39,6 +39,7 @@ impl Detail {
     fn network(&mut self, ui: &mut Ui, cx: &mut Cx, q: &mut R) {
         let t = ui.t; if !cx.counted() { crate::wall::needs(ui, cx, q, "Bytes are not counted for each app yet. Connections are."); }
         let c = q.cut_top(224.0); self.net.band(ui, c, &band::net(), false, band::Face::Bare); q.cut_top(12.0);
+        if cx.counted() && self.app.contains(crate::SEP) && !self.app.starts_with("svc:") { let app = self.app.clone(); self.cap.draw(ui, cx, q, &app, "sheet", "Data limit", &self.limits, self.blocked.is_some_and(|b| b.0)); }
         let far: Vec<Talk> = self.table.talks.iter().filter(|t| t.country.len() == 2).cloned().collect(); if !far.is_empty() { let c = q.cut_top(270.0); ui.rect(c, t.inner(), t.hair, 9.0); self.world.data(&t, &far, false); self.world.draw(ui, cx, c.inset(4.0, 4.0), c.inset(12.0, 12.0)); q.cut_top(12.0); }
         let mut b = q.cut_top(44.0); let s = ui.find_r(id("sheet find", 0), &mut b, "Server, address or country", 260.0); ui.title(b, "Network log", "");
         self.table.span = self.net.secs(); let from = cx.now as i64 - self.table.span; let app = &self.app; self.table.events = self.events.iter().filter(|e| e.app == *app && e.ts >= from).cloned().collect(); let h = self.table.draw(ui, cx, "sheet", r(q.x - 18.0, q.y, q.w + 34.0, 60.0), &s, true, false, None); q.cut_top(h);

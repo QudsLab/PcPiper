@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# Pictures of every page for the website, in the dark and in the light theme, with made up numbers only. Twice as fine as
-# a usual screen. Needs a debug build (cargo build -p pcpiper-native) and Python with Pillow: bash tools/pictures.sh
+# Pictures of every page for the website, in a dark and a light theme without colours, with made up numbers only. Twice as
+# fine as a usual screen. Needs a debug build (cargo build -p pcpiper-native) and Python with Pillow. The two pictures for the
+# background are not kept here, only what they look like behind the program:
+#   bash tools/pictures.sh <for the light ones> <for the dark ones>
+# What there is, with a title and a sum for each, is written to docs/site/pictures.json: the website reads that.
 cd "$(dirname "$0")/.." || exit 1
+[ -f "$1" ] && [ -f "$2" ] || { echo "Which pictures? bash tools/pictures.sh light.jpg dark.jpg"; exit 1; }
 T=$(mktemp -d); command -v cygpath > /dev/null && T=$(cygpath -m "$T")
-tour() {
-  mkdir -p "$T/$1" "$T/tmp-$1"
-  TMP="$T/tmp-$1" TEMP="$T/tmp-$1" PCPIPER_DATA="$T/data-$1" PCPIPER_DEMO=1 PCPIPER_DEMO_SIZE=2560x1600 SLINT_SCALE_FACTOR=2 \
-  PCPIPER_DEMO_LOOK="{\"dark\":\"moss\",\"light\":\"rose\",\"isDark\":$2,\"pair\":\"$3\",\"small\":\"line\",\"graph\":\"line\",\"moves\":false}" target/debug/pcpiper-native tour "$T/$1" > "$T/$1.txt" 2>&1
-}
-tour dark-mint true aurora & tour white-rose false holo & wait
-python - "$T" <<'P'
+python - "$T" "$1" "$2" <<'P2'
 import pathlib, sys
 from PIL import Image
-for theme in ("dark-mint", "white-rose"):
-    to = pathlib.Path("docs/site", theme); to.mkdir(parents=True, exist_ok=True); all = sorted(pathlib.Path(sys.argv[1], theme).glob("*.png"))
-    for p in all: Image.open(p).convert("RGB").save(to / (p.stem + ".webp"), quality=90, method=6)
-    print(theme, len(all), "pictures", sum(p.stat().st_size for p in to.glob("*.webp")) // 1024, "KB")
-P
+for name, file in zip(("light", "dark"), sys.argv[2:]):
+    to = pathlib.Path(sys.argv[1], "data-" + name, "grounds"); to.mkdir(parents=True); Image.open(file).convert("L").convert("RGB").save(to / "1.jpg", quality=93)
+P2
+tour() {
+  mkdir -p "$T/$1" "$T/tmp-$1"
+  TMP="$T/tmp-$1" TEMP="$T/tmp-$1" PCPIPER_DATA="$T/data-$1" PCPIPER_PICTURE=1 PCPIPER_DEMO=1 PCPIPER_DEMO_LINKED=1 PCPIPER_DEMO_SIZE=2560x1600 SLINT_SCALE_FACTOR=2 \
+  PCPIPER_DEMO_LOOK="{\"dark\":\"coal\",\"light\":\"paper\",\"isDark\":$2,\"pair\":\"grey\",\"ground\":\"own 1 full\",\"groundLight\":\"own 1 half\",\"small\":\"line\",\"graph\":\"line\",\"moves\":false}" target/debug/pcpiper-native tour "$T/$1" > "$T/$1.txt" 2>&1
+}
+tour dark true & tour light false & wait
+python tools/pictures.py "$T"
 rm -rf "$T"

@@ -41,7 +41,7 @@ fn ours(f: &File) -> bool {
     let ok = unsafe { GetNamedPipeClientProcessId(f.as_raw_handle() as _, &mut pid) } != 0;
     ok && std::env::current_exe().is_ok_and(|me| me.to_string_lossy().eq_ignore_ascii_case(&crate::win::process::path(pid)))
 }
-fn changes(q: &Request) -> bool { matches!(q, Request::Set { .. } | Request::KeepWhose { .. } | Request::Block { .. } | Request::Pause { .. } | Request::AskFirst { .. } | Request::Remember { .. } | Request::VpnProfile { .. } | Request::VpnApps { .. } | Request::VpnRun { .. } | Request::OvpnRun { .. } | Request::Carried { .. }) }
+fn changes(q: &Request) -> bool { matches!(q, Request::Set { .. } | Request::KeepWhose { .. } | Request::Block { .. } | Request::Pause { .. } | Request::AskFirst { .. } | Request::Limit { .. } | Request::Ads { .. } | Request::Remember { .. } | Request::VpnProfile { .. } | Request::VpnApps { .. } | Request::VpnRun { .. } | Request::OvpnRun { .. } | Request::Carried { .. }) }
 fn talk(f: File, engine: &Engine) -> Res<()> {
     let (mut from, mut to) = (BufReader::new(f.try_clone()?), f);
     loop {

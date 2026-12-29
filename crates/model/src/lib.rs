@@ -284,6 +284,8 @@ pub enum EventKind {
     Router,
     /// There may be a copy of the own Wi-Fi network.
     Wifi,
+    /// An app, or the whole computer, used as much data as the person allowed it. The detail says how much and in which time.
+    Limit,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Event {
@@ -307,6 +309,11 @@ pub struct WallState {
     /// Nothing at all gets out or in.
     pub paused: bool,
     pub apps: Vec<BlockedApp>,
+    #[serde(default)]
+    pub limits: Vec<Limit>,
+    /// So many names of ads and trackers lead nowhere, since the list came at this time.
+    #[serde(default)]
+    pub ads: Option<(u32, i64)>,
     /// Blocked apps stay blocked when this program is closed.
     #[serde(default)]
     pub lasts: bool,
@@ -315,6 +322,23 @@ pub struct WallState {
     pub profiles: Vec<String>,
     #[serde(default)]
     pub profile: String,
+}
+/// How much an app may send and receive in a day or a month. Without an app it counts for everything.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Limit {
+    pub app: String,
+    pub bytes: f64,
+    pub month: bool,
+    /// It is blocked for the rest of the time.
+    pub block: bool,
+    #[serde(default)]
+    pub used: f64,
+    /// When it was reached. 0: not yet.
+    #[serde(default)]
+    pub hit: i64,
+    /// It was blocked for that, and is let go when the next time begins.
+    #[serde(default)]
+    pub closed: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct BlockedApp {
@@ -403,6 +427,10 @@ pub enum Request {
     WatchWifi { on: bool },
     /// Blocked apps stay blocked without this program.
     Lasting { on: bool },
+    /// How much data an app may use, or everything together. 0 bytes: as much as it likes.
+    Limit { app: String, bytes: f64, month: bool, block: bool },
+    /// Turns away ads and trackers for every program.
+    Ads { on: bool },
     /// Sets of blocked apps with a name. `what` is use, new (a copy of the one in use) or drop.
     Profile { name: String, what: String },
     Vpn,

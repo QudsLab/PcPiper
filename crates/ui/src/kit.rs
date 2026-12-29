@@ -81,6 +81,7 @@ pub fn land_colour(c: &str, t: &Tones) -> u32 {
     const HUES: [(&str, f64); 32] = [("US", 214.0), ("DE", 47.0), ("NL", 24.0), ("GB", 232.0), ("FR", 222.0), ("SE", 54.0), ("IN", 30.0), ("JP", 350.0), ("SG", 4.0), ("BD", 152.0), ("CN", 0.0), ("IE", 140.0), ("BR", 128.0), ("RU", 200.0), ("CA", 8.0), ("AU", 245.0), ("KR", 262.0), ("FI", 194.0), ("CH", 358.0), ("HK", 335.0), ("PL", 342.0), ("ES", 40.0), ("IT", 146.0), ("NO", 208.0), ("TR", 356.0), ("AE", 158.0), ("PK", 135.0), ("ID", 12.0), ("MY", 60.0), ("ZA", 168.0), ("MX", 142.0), ("UA", 50.0)];
     let b = c.as_bytes(); if b.len() != 2 { return t.soft; }
     let n = (b[0] as f64 - 65.0) * 26.0 + b[1] as f64 - 65.0;
+    if t.bare { let l = if t.dark { 0.42 + n.rem_euclid(7.0) * 0.07 } else { 0.28 + n.rem_euclid(7.0) * 0.06 }; return 0xff00_0000 | crate::look::hsl(0.0, 0.0, l as f32); }
     let hue = HUES.iter().find(|h| h.0 == c).map_or((n * 137.5).rem_euclid(360.0), |h| h.1);
     let (s, l) = (0.62 + n.rem_euclid(3.0) * 0.07, if t.dark { 0.6 } else { 0.42 } + n.rem_euclid(2.0) * 0.04);
     let a = s * f64::min(l, 1.0 - l);

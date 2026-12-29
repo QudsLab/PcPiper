@@ -86,8 +86,9 @@ fn work_on(big: slint::Weak<BigWindow>, small: slint::Weak<SmallWindow>, wake: m
 /// Everything that takes time happens here, so the windows never wait.
 fn work(big: slint::Weak<BigWindow>, small: slint::Weak<SmallWindow>, wake: &mpsc::Receiver<()>) {
     let mut points: Vec<Point> = vec![];
-    let (mut b, mut s) = (big::Work::new(big), little::Work::new(small));
+    let big_too = big.clone(); let (mut b, mut s) = (big::Work::new(big), little::Work::new(small.clone())); let (first, mut stand) = (big_too, little::Stand::default());
     loop {
+        stand.look(&first, &small);
         let (one, two) = (SEEN.big.load(Relaxed), SEEN.small.load(Relaxed));
         if one || two {
             if let Ok(Reply::Now(now)) = ask(&Request::Now) {
@@ -149,7 +150,7 @@ fn start(only_small: bool) -> Result<(), slint::PlatformError> {
     #[cfg(windows)] unsafe { use windows_sys::Win32::System::Threading::*; SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL); }
     select()?;
     let (tell, wake) = mpsc::channel::<()>();
-    if !example() { tools::dress(); }
+    if !example() || std::env::var_os("PCPIPER_PICTURE").is_some() { tools::dress(); }
     let _ = pcpiper_ui::shell::WEAK.set(pcpiper_ui::shell::is_weak(whoisthere_core::win::perf::memory().1, std::thread::available_parallelism().map_or(8, |n| n.get())));
     let (big, small) = (BigWindow::new()?, SmallWindow::new()?);
     if example() { big.set_name("PcPiper, example".into()); }

@@ -28,7 +28,7 @@ struct Live { /** Up to here the network log is in the database. */ written: i64
 struct Gate { wall: Result<Wall, String>, errors: HashMap<String, String>, said: HashMap<String, i64> }
 #[derive(Default)]
 struct Vpn { tunnel: Option<(String, vpn::Tunnel)>, error: String }
-struct Shared { live: Mutex<Live>, store: Mutex<Store>, gate: Mutex<Gate>, vpn: Mutex<Vpn>, ovpn: Mutex<HashMap<String, ovpn::Ovpn>>, /** The process with the relay, when it last told, and what it moved. */ relay: Mutex<Option<(u32, Instant, Vec<Carried>, Vec<Guard>)>>, /** The packets, and when somebody last wanted them. */ sniff: Mutex<Option<(Sniff, Instant)>>, record: Mutex<Rec>, who: record::Who, looking: AtomicBool, near: Mutex<Near>, dir: PathBuf, stop: AtomicBool, asked: AtomicI64 }
+struct Shared { live: Mutex<Live>, store: Mutex<Store>, gate: Mutex<Gate>, vpn: Mutex<Vpn>, ovpn: Mutex<HashMap<String, ovpn::Ovpn>>, /** The process with the relay, when it last told, and what it moved. */ relay: Mutex<Option<(u32, Instant, Vec<Carried>, Vec<Guard>)>>, /** The packets, and when somebody last wanted them. */ sniff: Mutex<Option<(Sniff, Instant)>>, record: Mutex<Rec>, /** What was used of each limit. Held while limits change. */ used: Mutex<HashMap<String, f64>>, who: record::Who, looking: AtomicBool, near: Mutex<Near>, dir: PathBuf, stop: AtomicBool, asked: AtomicI64 }
 /// The router and the Wi-Fi network, and what is wrong with them.
 #[derive(Default)]
 struct Near { router: near::Router, wifi: String, error: String }
@@ -70,6 +70,8 @@ fn taping(s: &Shared) {
 const LASTS: &str = "wall.lasts";
 const ROOMS: &str = "record.room";
 const PROFILES: &str = "wall.profiles";
+const LIMITS: &str = "wall.limits";
+const ADS: &str = "wall.ads";
 const WIFI: &str = "net.wifi";
 const WIFI_KNOWN: &str = "net.wifi.known";
 fn yes(s: &Store, key: &str) -> bool { s.setting(key).ok().flatten().as_deref() == Some("true") }
@@ -103,7 +105,7 @@ impl Engine {
         let was: Option<(bool, u32)> = store.setting("record").ok().flatten().and_then(|s| serde_json::from_str(&s).ok());
         let (room, short): (u32, bool) = store.setting(ROOMS).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or((record::ROOM, false)); let (on, minutes) = was.unwrap_or((false, 30));
         let rec = Rec { state: Recording { on, minutes, room, short, ..Default::default() }, next: None };
-        let shared = Arc::new(Shared { live: Mutex::default(), gate: Mutex::new(Gate::open(&store)), store: Mutex::new(store), vpn: Mutex::default(), ovpn: Mutex::default(), relay: Mutex::default(), sniff: Mutex::default(), record: Mutex::new(rec), who: Default::default(), looking: AtomicBool::new(false), near: Mutex::default(), dir: dir.into(), stop: AtomicBool::new(false), asked: AtomicI64::new(now()) });
+        let shared = Arc::new(Shared { live: Mutex::default(), gate: Mutex::new(Gate::open(&store)), store: Mutex::new(store), vpn: Mutex::default(), ovpn: Mutex::default(), relay: Mutex::default(), sniff: Mutex::default(), record: Mutex::new(rec), used: Mutex::default(), who: Default::default(), looking: AtomicBool::new(false), near: Mutex::default(), dir: dir.into(), stop: AtomicBool::new(false), asked: AtomicI64::new(now()) });
         let s = Arc::downgrade(&shared);
         std::thread::Builder::new().name("devices".into()).spawn(move || watch_devices(s))?;
         let s = shared.clone();
@@ -144,8 +146,11 @@ impl Engine {
             Request::Wall => done(self.wall().map(Reply::Wall)),
             Request::Programs => done(store().programs().map(|l| Reply::Programs(l.into_iter().filter(|a| Path::new(&a.path).is_file()).collect()))),
             Request::Remember { path } => done(self.remember(&path, true).map(|a| Reply::Programs(vec![a]))),
-            Request::Block { app, on } => done(self.block(&app, on).map(|_| Reply::Done)),
-            Request::Pause { on } => done((|| { lock(&self.shared.gate).wall.as_mut().map_err(|e| e.clone())?.block_all(on).map_err(say)?; store().set("pause", if on { "true" } else { "false" }) })().map(|_| Reply::Done)),
+            // What a person decides counts, whatever a limit had done before.
+            Request::Block { app, on } => { by_hand(&self.shared, &app); done(self.block(&app, on).map(|_| Reply::Done)) }
+            Request::Limit { app, bytes, month, block } => done(self.limit(app, bytes, month, block).map(|_| Reply::Done)),
+            Request::Ads { on } => done((|| { lock(&self.shared.gate).wall.as_ref().map_err(|e| e.clone())?; ads(&self.shared, on)?; Ok(Reply::Done) })()),
+            Request::Pause { on } => done((|| { by_hand(&self.shared, ""); lock(&self.shared.gate).wall.as_mut().map_err(|e| e.clone())?.block_all(on).map_err(say)?; store().set("pause", if on { "true" } else { "false" }) })().map(|_| Reply::Done)),
             Request::AskFirst { on } => done((|| { if on { lock(&self.shared.gate).wall.as_ref().map_err(|e| e.clone())?; } store().set("ask", if on { "true" } else { "false" }) })().map(|_| Reply::Done)),
             Request::Devices => done(self.devices().map(Reply::Devices)),
             Request::FindDevices => {
@@ -214,7 +219,7 @@ impl Engine {
             Request::Tests { ips } => { tested::at(ips.iter().take(200).filter_map(|i| i.parse().ok())); Reply::Done }
             Request::Tries { ips } => { trace::call(ips.iter().take(2000).filter_map(|i| i.parse().ok()), "Free servers"); Reply::Done }
             Request::Setting { key } if key.starts_with(OWN) => Reply::Error("this setting is not for you".into()),
-            Request::Set { key, .. } if key.starts_with(OWN) || ["pause", "ask", "born", "record", ROOMS, LASTS, PROFILES, WIFI, WIFI_KNOWN].contains(&key.as_str()) => Reply::Error("this setting is not for you".into()),
+            Request::Set { key, .. } if key.starts_with(OWN) || ["pause", "ask", "born", "record", ROOMS, LASTS, PROFILES, LIMITS, ADS, WIFI, WIFI_KNOWN].contains(&key.as_str()) => Reply::Error("this setting is not for you".into()),
             Request::Setting { key } => done(store().setting(&key).map(Reply::Setting)),
             Request::Set { key, value } => done(store().set(&key, &value).map(|_| Reply::Done)),
         }
@@ -256,8 +261,8 @@ impl Engine {
         let (mut apps, paused, ask) = { let s = lock(&self.shared.store); (s.blocked()?, s.setting("pause")?.as_deref() == Some("true"), s.setting("ask")?.as_deref() == Some("true")) };
         let g = lock(&self.shared.gate);
         for a in &mut apps { a.error = g.errors.get(&a.app).cloned().unwrap_or_default(); }
-        let (lasts, p) = { let s = lock(&self.shared.store); (yes(&s, LASTS), Profiles::of(&s)) };
-        Ok(WallState { lasts, profile: p.all[p.now].name.clone(), profiles: p.all.into_iter().map(|p| p.name).collect(), ready: g.wall.is_ok(), why: g.wall.as_ref().err().cloned().unwrap_or_default(), ask, paused, apps })
+        let (lasts, p, mut limits, ads) = { let s = lock(&self.shared.store); (yes(&s, LASTS), Profiles::of(&s), limits(&s), s.setting(ADS)?.and_then(|t| serde_json::from_str(&t).ok())) }; { let used = lock(&self.shared.used); for l in &mut limits { l.used = used.get(&l.app).copied().unwrap_or(0.0); } }
+        Ok(WallState { limits, ads, lasts, profile: p.all[p.now].name.clone(), profiles: p.all.into_iter().map(|p| p.name).collect(), ready: g.wall.is_ok(), why: g.wall.as_ref().err().cloned().unwrap_or_default(), ask, paused, apps })
     }
     fn remember(&self, path: &str, by_hand: bool) -> Res<Named> {
         let path = program_file(path)?; let n = process::named(&path);
@@ -269,12 +274,14 @@ impl Engine {
         // One that never ran is remembered now: its name is the path of its program.
         let known = lock(&self.shared.store).about(app).ok(); let (app, path) = match known { Some(a) => (a.app, a.path), None => { let a = self.remember(app, false)?; (a.app, a.path) } }; let app = app.as_str();
         if app.starts_with("svc:") || path.is_empty() { return Err("This is a part of Windows and shares its program with others, so it can not be blocked alone.".into()); }
-        let mut g = lock(&self.shared.gate);
-        if on { g.wall.as_mut().map_err(|e| e.clone())?.block(app, &path).map_err(say)?; } else if let Ok(w) = &mut g.wall { w.free(app); }
-        g.errors.remove(app);
-        drop(g);
-        let s = lock(&self.shared.store); s.block(app, on)?; if yes(&s, LASTS) { lock(&self.shared.gate).last(&s); } Ok(())
+        shut(&self.shared, app, &path, on)
     }
+    fn limit(&self, app: String, bytes: f64, month: bool, block: bool) -> Res<()> {
+        if app.starts_with("svc:") && block { return Err("This is a part of Windows, so it can not be blocked alone.".into()); }
+        { let _one = lock(&self.shared.used); let s = lock(&self.shared.store); let mut l = limits(&s); let was = l.iter().position(|x| x.app == app).map(|i| l.remove(i)); if bytes >= 1.0 { l.push(Limit { app: app.clone(), bytes, month, block, ..Default::default() }); } if l.len() > 200 { return Err("There are too many limits.".into()); } keep_limits(&s, &l)?; drop(s); if was.is_some_and(|w| w.closed) { fence(&self.shared, &app, false)?; } }
+        watch_limits(&self.shared)
+    }
+
     fn profile(&self, what: &str, name: &str) -> Res<()> {
         lock(&self.shared.gate).wall.as_ref().map_err(|e| e.clone())?;
         let (mut p, had, ask) = { let s = lock(&self.shared.store); (Profiles::of(&s), s.blocked()?.into_iter().map(|a| a.app).collect::<Vec<_>>(), yes(&s, "ask")) };
@@ -402,14 +409,50 @@ fn note_devices(s: &Weak<Shared>, asked: &mut HashMap<String, Instant>) -> Optio
     Some(())
 }
 fn watch_devices(s: Weak<Shared>) {
-    let (mut asked, mut next, mut look, mut air) = (HashMap::new(), Instant::now(), Instant::now(), Instant::now());
+    let (mut asked, mut next, mut look, mut air) = (HashMap::new(), Instant::now(), Instant::now(), Instant::now()); let (mut full, mut list) = (Instant::now() + Duration::from_secs(5), Instant::now() + Duration::from_secs(120));
     while s.upgrade().is_some_and(|s| !s.stop.load(Relaxed)) {
         if Instant::now() >= next { note_devices(&s, &mut asked); next = Instant::now() + Duration::from_secs(30); }
         if Instant::now() >= look { look = Instant::now() + Duration::from_secs(5); if watch_router(&s).is_none() { return; } }
+        if Instant::now() >= full { full = Instant::now() + Duration::from_secs(30); let Some(s) = s.upgrade() else { return }; if let Err(e) = watch_limits(&s) { crate::note(&format!("The limits were not looked at: {e}")); } }
+        if Instant::now() >= list { list = Instant::now() + Duration::from_secs(3600); let s = s.clone(); std::thread::spawn(move || { if let Some(s) = s.upgrade() { renew_ads(&s); } }); }
         if Instant::now() >= air { air = Instant::now() + Duration::from_secs(30); if watch_wifi(&s).is_none() { return; } }
         std::thread::sleep(Duration::from_millis(250));
     }
 }
+/// Blocks an app or lets it go, now and in the list.
+fn shut(s: &Shared, app: &str, path: &str, on: bool) -> Res<()> {
+    let mut g = lock(&s.gate); if on { g.wall.as_mut().map_err(|e| e.clone())?.block(app, path).map_err(say)?; } else if let Ok(w) = &mut g.wall { w.free(app); } g.errors.remove(app); drop(g);
+    let db = lock(&s.store); db.block(app, on)?; if yes(&db, LASTS) { lock(&s.gate).last(&db); } Ok(())
+}
+fn limits(s: &Store) -> Vec<Limit> { s.setting(LIMITS).ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() }
+fn keep_limits(s: &Store, l: &[Limit]) -> Res<()> { s.set(LIMITS, &serde_json::to_string(l)?) }
+/// An app, or without one everything.
+fn fence(s: &Shared, app: &str, on: bool) -> Res<()> {
+    if app.is_empty() { lock(&s.gate).wall.as_mut().map_err(|e| e.clone())?.block_all(on).map_err(say)?; return lock(&s.store).set("pause", if on { "true" } else { "false" }); }
+    let path = lock(&s.store).about(app)?.path; shut(s, app, &path, on)
+}
+/// The person decided about this app: its limit does not change that any more, until the next day or month.
+fn by_hand(s: &Shared, app: &str) { let _one = lock(&s.used); let db = lock(&s.store); let mut l = limits(&db); if let Some(x) = l.iter_mut().find(|x| x.app == app && x.closed) { x.closed = false; let _ = keep_limits(&db, &l); } }
+/// What happens to a limit: a new time has begun, or it is reached.
+#[derive(Debug, PartialEq)]
+enum Turn { Same, New, Full }
+fn turn(l: &Limit, used: f64, began: i64) -> Turn { if l.hit != 0 && l.hit < began { Turn::New } else if l.hit == 0 && used >= l.bytes { Turn::Full } else { Turn::Same } }
+fn watch_limits(s: &Shared) -> Res<()> {
+    let mut used = lock(&s.used); let mut all = limits(&lock(&s.store)); used.retain(|a, _| all.iter().any(|l| l.app == *a)); if all.is_empty() { return Ok(()); } let mut changed = false;
+    for l in &mut all {
+        let (began, n) = { let db = lock(&s.store); let b = db.began(l.month)?; (b, db.used(&l.app, b)?) }; used.insert(l.app.clone(), n);
+        if turn(l, n, began) == Turn::New { if std::mem::take(&mut l.closed) { if let Err(e) = fence(s, &l.app, false) { crate::note(&format!("The limit was not lifted: {e}")); } } l.hit = 0; changed = true; }
+        if turn(l, n, began) != Turn::Full { continue; } l.hit = now(); changed = true;
+        // One that is blocked already was blocked by the person, and stays so afterwards.
+        let was = { let db = lock(&s.store); if l.app.is_empty() { yes(&db, "pause") } else { db.blocked()?.iter().any(|a| a.app == l.app) } }; if l.block && !was { match fence(s, &l.app, true) { Ok(_) => l.closed = true, Err(e) => crate::note(&format!("The limit could not block: {e}")) } }
+        let who = if l.app.is_empty() { AppId { key: "svc:computer".into(), title: "This computer".into(), ..Default::default() } } else { let a = lock(&s.store).about(&l.app)?; AppId { key: a.app, title: a.title, path: a.path, ..Default::default() } };
+        let gb = l.bytes / (1u64 << 30) as f64; let _ = lock(&s.store).event(now(), &EventKind::Limit, &who, &format!("{} GB {}{}", (gb * 10.0).round() / 10.0, if l.month { "this month" } else { "today" }, if l.closed { ", blocked until the next" } else { "" }));
+    }
+    if changed { keep_limits(&lock(&s.store), &all)?; } Ok(())
+}
+fn ads(s: &Shared, on: bool) -> Res<()> { if on { let n = crate::hosts::on()?; lock(&s.store).set(ADS, &serde_json::to_string(&(n as u32, now()))?) } else { crate::hosts::off()?; lock(&s.store).unset(ADS) } }
+/// New names come once a week, while it is on.
+fn renew_ads(s: &Shared) { let old = lock(&s.store).setting(ADS).ok().flatten().and_then(|t| serde_json::from_str::<(u32, i64)>(&t).ok()).is_some_and(|a| now() - a.1 > 7 * 86400); if old && lock(&s.gate).wall.is_ok() { if let Err(e) = ads(s, true) { crate::note(&format!("The list of ads was not renewed: {e}")); } } }
 /// Such an event belongs to no app.
 fn network() -> AppId { AppId { key: "svc:network".into(), title: "Your network".into(), ..Default::default() } }
 fn watch_router(s: &Weak<Shared>) -> Option<()> {
@@ -422,6 +465,11 @@ fn watch_wifi(s: &Weak<Shared>) -> Option<()> {
     let r = wifi::air(); let s = s.upgrade()?; let (own, near) = match r { Ok(r) => { lock(&s.near).error.clear(); r } Err(e) => { lock(&s.near).error = e; return Some(()); } }; let Some(own) = own else { return Some(()) };
     let mut db = lock(&s.store); let mut known = db.setting(WIFI_KNOWN).ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(); let (warn, learned) = near::twin(&own, &near, &mut known); if learned { let _ = db.set(WIFI_KNOWN, &serde_json::to_string(&known).unwrap_or_default()); }
     if let Some(w) = warn { let mut n = lock(&s.near); if n.wifi != w { n.wifi = w.clone(); drop(n); let _ = db.event(now(), &EventKind::Wifi, &network(), &w); } } Some(())
+}
+#[test]
+fn a_limit_is_reached_once() {
+    let mut l = Limit { bytes: 100.0, ..Default::default() }; assert_eq!((turn(&l, 99.0, 50), turn(&l, 100.0, 50)), (Turn::Same, Turn::Full)); l.hit = 60; assert_eq!((turn(&l, 500.0, 50), turn(&l, 0.0, 70)), (Turn::Same, Turn::New));
+    let s = Store::open(Path::new(":memory:")).unwrap(); let (d, m) = (s.began(false).unwrap(), s.began(true).unwrap()); let t = now(); assert!(m <= d && d <= t && t - d <= 90_000 && t - m <= 32 * 86400, "{m} {d} {t}"); assert_eq!(s.used("", d).unwrap() + s.used("x", d).unwrap(), 0.0);
 }
 #[test]
 fn changes_the_profile() {

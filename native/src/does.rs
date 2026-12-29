@@ -36,7 +36,7 @@ fn answer(job: Job) -> Answer {
         Job::Ask(q) => ask(&q).map_or_else(|e| Answer::Bad(e.to_string()), Answer::Reply),
         Job::Ways(v) => value(serde_json::from_value(v).map_err(|e| e.to_string()).and_then(|d| tunnels::answer(d).map_err(|e| e.to_string()))),
         // The person says first where the table goes.
-        Job::Disk(v) if v["Table"].is_u64() => value(save_as(&format!("PcPiper {}.csv", v["name"].as_str().unwrap_or("drive").replace([':', '\\', '/', '*', '?', '"', '<', '>', '|'], "")), "Table (*.csv)", "csv").and_then(|p| p.map_or(Ok(Value::Null), |p| space::answer(space::Disk::Table(v["Table"].as_u64().unwrap_or(0) as u32, p.to_string_lossy().into_owned()))))),
+        Job::Disk(v) if v["Table"].is_u64() => value(save_as(&format!("PcPiper {}.{}", v["name"].as_str().unwrap_or("drive").replace([':', '\\', '/', '*', '?', '"', '<', '>', '|'], ""), if v["excel"] == true { "xlsx" } else { "csv" }), if v["excel"] == true { "Excel (*.xlsx)" } else { "Table (*.csv)" }, if v["excel"] == true { "xlsx" } else { "csv" }).and_then(|p| p.map_or(Ok(Value::Null), |p| space::answer(space::Disk::Table(v["Table"].as_u64().unwrap_or(0) as u32, p.to_string_lossy().into_owned()))))),
         Job::Disk(v) => value(serde_json::from_value(v).map_err(|e| e.to_string()).and_then(space::answer)),
         Job::End(pid, created) => plain(process::end(pid, created)),
         Job::Closer(pid, created) => value(process::closer(pid, created).and_then(|c| serde_json::to_value(c).map_err(|e| e.to_string()))),

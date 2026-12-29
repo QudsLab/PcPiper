@@ -12,6 +12,7 @@ pub mod engine;
 pub mod free;
 pub mod fyre;
 pub mod geo;
+pub mod hosts;
 pub mod ids;
 #[cfg(windows)]
 pub mod ipc;
@@ -26,6 +27,7 @@ pub mod parts;
 pub mod record;
 pub mod relay;
 pub mod same;
+pub mod sheet;
 pub mod store;
 pub mod tested;
 pub mod tor;

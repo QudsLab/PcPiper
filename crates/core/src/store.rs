@@ -329,6 +329,14 @@ impl Store {
         Ok(out)
     }
 
+    /// When this day or month began here.
+    pub fn began(&self, month: bool) -> Res<i64> { Ok(self.db.query_row("SELECT CAST(strftime('%s', 'now', 'localtime', ?1, 'utc') AS INTEGER)", [if month { "start of month" } else { "start of day" }], |r| r.get(0))?) }
+    /// What an app, or without one everything, received and sent since then. The parts of ten minutes, and after the last of them the minutes.
+    pub fn used(&self, app: &str, from: i64) -> Res<f64> {
+        let last: i64 = self.db.query_row("SELECT COALESCE(MAX(ts), -600) + 600 FROM host_use WHERE step = ?1", [COARSE], |r| r.get(0))?; let mut sum = 0.0;
+        for (step, at) in [(COARSE, from), (FINE, from.max(last))] { sum += if app.is_empty() { self.db.query_row("SELECT TOTAL(rx) + TOTAL(tx) FROM host_use WHERE step = ?1 AND ts >= ?2", params![step, at], |r| r.get::<_, f64>(0))? } else { self.db.query_row("SELECT TOTAL(rx) + TOTAL(tx) FROM app_use WHERE step = ?1 AND ts >= ?2 AND app = (SELECT id FROM app WHERE key = ?3)", params![step, at, app], |r| r.get::<_, f64>(0))? }; } Ok(sum)
+    }
+
     /// Small charts for each app, or for each of its servers.
     pub fn waves(&self, now: i64, secs: i64, lines: bool, app: Option<&str>) -> Res<HashMap<String, Vec<[f32; 2]>>> {
         let step = if !lines { if secs <= 86400 { FINE } else { COARSE } } else if secs <= 6 * HOUR { FINE } else { HOUR };

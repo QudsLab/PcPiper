@@ -170,10 +170,22 @@ impl Scan {
     }
     /// Everything below a folder as a table: folders with their sums, and files of 1 MB and more.
     pub fn table(&self, at: u32, o: &mut dyn Write) -> std::io::Result<u64> {
-        let w = lock(&self.0.work); let f = &w.folders; let quoted = |s: &str| format!("\"{}\"", s.replace('"', "\"\"")); let Some(top) = path(f, at) else { return Err(std::io::Error::other("This folder is not known.")) };
+        let quoted = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
         // The mark at the beginning tells Excel that names may have any letter.
-        o.write_all("\u{feff}Path,What,Bytes,Files,Folders,Changed\r\n".as_bytes())?; let (mut n, mut todo) = (0, vec![(at, top)]);
-        while let Some((i, p)) = todo.pop() { let d = &f[i as usize]; writeln!(o, "{},Folder,{},{},{},{}\r", quoted(&p), d.size, d.files, d.dirs, day(d.changed))?; n += 1; for b in &d.big { writeln!(o, "{},File,{},,,\r", quoted(&format!("{p}{SEP}{}", b.0)), b.1)?; n += 1; } let mut k = d.kids.clone(); k.sort_by_key(|k| f[*k as usize].size); todo.extend(k.into_iter().map(|k| (k, format!("{p}{SEP}{}", f[k as usize].name)))); }
+        o.write_all("\u{feff}Path,What,Bytes,Files,Folders,Changed\r\n".as_bytes())?;
+        self.lines(at, &mut |p, size, d| { match d { Some((files, dirs, day)) => writeln!(o, "{},Folder,{size},{files},{dirs},{day}\r", quoted(p))?, None => writeln!(o, "{},File,{size},,,\r", quoted(p))? } Ok(true) })
+    }
+    /// The same for Excel, which has room for a million lines.
+    pub fn sheet(&self, at: u32, o: &mut dyn Write) -> std::io::Result<u64> {
+        use crate::sheet::{Cell::*, Sheet}; let mut s = Sheet::new(&[90, 9, 16, 10, 10, 12], &["Path", "What", "Bytes", "Files", "Folders", "Changed"])?;
+        let n = self.lines(at, &mut |p, size, d| match d { Some((files, dirs, day)) => s.row(&[Text(p), Text("Folder"), Number(size), Number(files), Number(dirs), Text(&day)]), None => s.row(&[Text(p), Text("File"), Number(size)]) })?; s.end(o)?; Ok(n)
+    }
+    /// Path and size of each. A folder also has its files, folders and the day it was changed. False ends it.
+    #[allow(clippy::type_complexity)]
+    fn lines(&self, at: u32, each: &mut dyn FnMut(&str, u64, Option<(u64, u64, String)>) -> std::io::Result<bool>) -> std::io::Result<u64> {
+        let w = lock(&self.0.work); let f = &w.folders; let Some(top) = path(f, at) else { return Err(std::io::Error::other("This folder is not known.")) };
+        let (mut n, mut todo) = (0, vec![(at, top)]);
+        while let Some((i, p)) = todo.pop() { let d = &f[i as usize]; if !each(&p, d.size as u64, Some((d.files as u64, d.dirs as u64, day(d.changed))))? { return Ok(n); } n += 1; for b in &d.big { if !each(&format!("{p}{SEP}{}", b.0), b.1 as u64, None)? { return Ok(n); } n += 1; } let mut k = d.kids.clone(); k.sort_by_key(|k| f[*k as usize].size); todo.extend(k.into_iter().map(|k| (k, format!("{p}{SEP}{}", f[k as usize].name)))); }
         Ok(n)
     }
     /// Also while it is still reading: then it is what was found so far.

@@ -7,7 +7,7 @@ const PLACES: [(&str, &str, &str); 3] = [("cloudflare", "Cloudflare", "In more t
 /// As many points as one place gives when it is done.
 const EACH: usize = 65;
 #[derive(Default)]
-pub struct Speed { v: Value, /** One of the places. None: all of them. */ pub only: Option<usize>, /** In megabytes, not in megabits. */ mega: bool, /** The tests from before are shown, not the test. */ past: bool, bad: String, asks: bool }
+pub struct Speed { v: Value, /** One of the places. None: all of them. */ pub only: Option<usize>, /** In megabytes, not in megabits. */ mega: bool, /** The tests from before are shown, not the test. */ past: bool, /** It begins as soon as the page is opened, once until the page is left. */ auto: bool, came: f64, bad: String, asks: bool }
 
 /// Bits in a second, the way lines are sold.
 pub fn bits(v: f64) -> String { let m = v / 1e6; if m >= 1000.0 { format!("{:.2} Gbit/s", m / 1000.0) } else if m >= 100.0 { format!("{m:.0} Mbit/s") } else if m > 0.0 { format!("{m:.1} Mbit/s") } else { "0 Mbit/s".into() } }
@@ -19,6 +19,8 @@ fn roof(v: f64) -> f64 { let ten = 10f64.powf(v.max(1.0).log10().floor()); [1.0,
 fn share(v: f64) -> String { if v <= 0.0 { "0%".into() } else { format!("{:.1}%", v * 100.0) } }
 fn millis(v: f64) -> String { if v < 10.0 { format!("{v:.1} ms") } else { format!("{v:.0} ms") } }
 
+/// A result to pass on.
+fn line(v: &Value, mega: bool) -> String { let n = |k: &str| v[k].as_f64().unwrap_or(0.0); format!("Internet speed: {} down, {} up, ping {}, jitter {}. Measured with PcPiper, pcpiper.qudslab.com", told(n("down"), mega), told(n("up"), mega), millis(n("ping")), millis(n("jitter"))) }
 /// How much longer a small request waits while the line is full, as a word.
 fn load(more: f64) -> (&'static str, bool) { if more < 5.0 { ("very good", true) } else if more < 30.0 { ("good", true) } else if more < 60.0 { ("fair", true) } else if more < 200.0 { ("poor", false) } else { ("bad", false) } }
 /// What the line is good for: 0 no, 1 just so, 2 yes.
@@ -29,11 +31,12 @@ fn uses(down: f64, up: f64, ping: f64, jitter: f64, loss: f64) -> [(&'static str
 }
 
 impl Speed {
-    pub fn setting(&mut self, key: &str, v: &Value) { if key == "speedUnit" { self.mega = v == "MB/s"; return; } self.only = PLACES.iter().position(|p| Some(p.0) == v.as_str()); }
+    pub fn setting(&mut self, key: &str, v: &Value) { if key == "speedUnit" { self.mega = v == "MB/s"; return; } if key == "speedAuto" { self.auto = v == true; return; } self.only = PLACES.iter().position(|p| Some(p.0) == v.as_str()); }
     pub fn got(&mut self, cx: &mut Cx, a: Answer) { self.asks = false; match a { Answer::Json(v) => { self.bad.clear(); if let Some(s) = v["said"].as_str() { cx.say(s); } self.v = v; } Answer::Bad(e) => { self.bad = e; cx.stale("speed", "state"); } _ => {} } }
     fn does(&mut self, cx: &mut Cx, v: Value) { self.asks = true; cx.job("speed", "does", Job::Tool(json!({ "speed": v }))); }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
         let on = self.v["on"] == true; if !self.asks { cx.every("speed", "state", if on { 0.2 } else { 15.0 }, || Job::Tool(json!({ "speed": null }))); } if on || self.asks { ui.again(0.1); }
+        let away = cx.now - self.came > 3.0; self.came = cx.now; let all = |only: Option<usize>| PLACES.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)).map(|p| p.1.0).collect::<Vec<_>>(); if away && self.auto && !on && !self.asks { let l = all(self.only); self.does(cx, json!({ "start": l })); }
         if self.past && !on { return self.before(ui, cx, at); }
         let t = ui.t; let mega = self.mega; let bits = |v: f64| told(v, mega); let v = self.v.clone(); let mut at = at; let low = at.cut_low(if at.h > 800.0 { 196.0 } else { 172.0 }); at.cut_low(12.0);
         ui.panel(at); let mut p = at.inset(17.0, 14.0); let mut bar = p.cut_top(38.0);
@@ -41,8 +44,9 @@ impl Speed {
         if let Some(i) = ui.pick_l("speed at", &mut bar, &names, self.only.map_or(0, |i| i + 1)) { self.only = i.checked_sub(1); cx.save("speedAt", &json!(self.only.map_or("all", |i| PLACES[i].0))); }
         self.unit(ui, cx, &mut bar);
         if on { if ui.press_r(id("speed stop", 0), &mut bar, "Stop", "pause", How::Red) { self.does(cx, json!("stop")); } }
-        else if ui.press_r(id("speed go", 0), &mut bar, "Start", "play", if self.asks { How::Off } else { How::Main }) { let l: Vec<&str> = PLACES.iter().enumerate().filter(|(i, _)| self.only.is_none_or(|o| o == *i)).map(|p| p.1.0).collect(); self.does(cx, json!({ "start": l })); }
+        else if ui.press_r(id("speed go", 0), &mut bar, "Start", "play", if self.asks { How::Off } else { How::Main }) { let l = all(self.only); self.does(cx, json!({ "start": l })); }
         if !on && ui.press_r(id("speed past", 0), &mut bar, "Past tests", "log", How::Plain) { self.past = true; }
+        let shown = if v["middle"]["n"].as_u64().unwrap_or(0) > 0 { v["middle"].clone() } else { v["last"].as_array().and_then(|l| l.last()).cloned().unwrap_or_default() }; if !on && shown["down"].is_f64() && ui.press_r(id("speed copy", 0), &mut bar, "Copy", "copy", How::Plain) { cx.job("", "", Job::Copy(line(&shown, mega))); cx.say("The result is copied."); }
         if bar.w > 330.0 { let n = v["middle"]["n"].as_u64().unwrap_or(0); let say = if on { String::new() } else if n > 1 { format!("Your speed is the average of {n} places") } else { "On a fast line it takes up to 2 GB for each place.".to_string() }; ui.text(bar, &say, 13.0, t.soft, W, AR); }
         p.cut_top(14.0);
 
@@ -56,7 +60,7 @@ impl Speed {
         }
         let mut c = c; c.cut_left(5.0 * w);
         if !on && c.w > 250.0 { if let (Some(down), Some(up), Some(ping)) = (get("down"), get("up"), get("ping")) {
-            for (i, (name, n)) in uses(down, up, ping, get("jitter").unwrap_or(0.0), get("loss").unwrap_or(0.0)).into_iter().enumerate() { let q = r(c.x + (i / 2) as f32 * c.w / 2.0, c.y + 4.0 + (i % 2) as f32 * 30.0, c.w / 2.0 - 8.0, 24.0); ui.sign(["close", "min", "check"][n as usize], q.x, q.mid() - 7.0, 14.0, [t.bad, t.fresh, if t.dark { 0xff4cc38a } else { 0xff1c8a56 }][n as usize]); ui.word(r(q.x + 22.0, q.y, q.w - 22.0, q.h), name, 13.0, t.body); }
+            for (i, (name, n)) in uses(down, up, ping, get("jitter").unwrap_or(0.0), get("loss").unwrap_or(0.0)).into_iter().enumerate() { let q = r(c.x + (i / 2) as f32 * c.w / 2.0, c.y + 4.0 + (i % 2) as f32 * 30.0, c.w / 2.0 - 8.0, 24.0); ui.sign(["close", "min", "check"][n as usize], q.x, q.mid() - 7.0, 14.0, [t.bad, t.fresh, t.good][n as usize]); ui.word(r(q.x + 22.0, q.y, q.w - 22.0, q.h), name, 13.0, t.body); }
         } }
         let c = r(c.right() - 260.0, c.y, 260.0, 66.0);
         if on || !fresh && get("up").is_none() { let say = if on { "Measuring…".into() } else if !fresh && !old.is_null() { format!("Your last test, {}", ago(old["ts"].as_f64().unwrap_or(0.0), cx.now)) } else { String::new() }; ui.text(r(c.right() - 260.0, c.y, 260.0, 20.0), &say, 13.0, t.soft, W, AR); }
@@ -113,6 +117,7 @@ impl Speed {
     fn before(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
         let t = ui.t; let mega = self.mega; let last = self.v["last"].as_array().cloned().unwrap_or_default(); ui.panel(at); let mut p = at.inset(17.0, 14.0); let mut bar = p.cut_top(38.0);
         if ui.press_l(id("speed back", 0), &mut bar, "Back", "back", How::Plain) { self.past = false; } self.unit(ui, cx, &mut bar);
+        { let say = "Start when the page opens"; let w = wide(say, 13.0, W); let on = self.auto; if ui.toggle(id("speed auto", 0), bar.right(), bar.mid(), on, true, say) { self.auto = !on; cx.save("speedAuto", &json!(!on)); } ui.word(r(bar.right() - 48.0 - w, bar.y, w + 4.0, bar.h), say, 13.0, t.soft); bar.cut_right(66.0 + w); }
         let loads = cx.runs("speed", "load"); if ui.press_r(id("speed load", 0), &mut bar, if loads { "Loading…" } else { "Load from the server" }, "down", if loads { How::Off } else { How::Plain }) { cx.job("speed", "load", Job::Tool(json!({ "speed": "load" }))); }
         let keeps = self.v["keeps"] == true; let (_, hit) = ui.tick(id("speed keep", 0), bar.x + 8.0, bar.mid() - 12.0, keeps, !cx.runs("speed", "keep"), "Keep my tests on the server too"); if hit.over { ui.tip(&[("Then you can load them again later, without an account too.".into(), 0, false), ("What is sent is what stands in this list, signed by this computer.".into(), 0, false)]); }
         if hit.click { self.v["keeps"] = json!(!keeps); cx.job("speed", "keep", Job::Tool(json!({ "speed": { "keep": !keeps } }))); }

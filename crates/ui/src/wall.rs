@@ -26,13 +26,39 @@ pub fn tile(p: R, i: usize, n: usize) -> R { r(p.x, p.y + (i / n) as f32 * (TILE
 /// Says why something can not work yet, with the button that changes it.
 pub fn needs(ui: &mut Ui, cx: &mut Cx, p: &mut R, text: &str) { let t = ui.t; let c = p.cut_top(52.0); p.cut_top(12.0); ui.rect(c, t.inner(), t.hair2, 9.0); let mut b = r(c.x + 16.0, c.y, c.w - 26.0, c.h); if ui.press_r(id("needs", text), &mut b, "Allow as administrator", "", How::Main) { cx.count(); } ui.word(b, text, 14.0, t.ink); }
 
+const ADS_ON: &str = "Ads and trackers lead nowhere now. A browser that is open may need a new start.";
+/// How much data may be used, for one app or for everything: what it is now, and how it is changed.
 #[derive(Default)]
-pub struct Wall { net: bool, /** A name for a new profile is asked. */ naming: bool, /** The profile goes when it is pressed again. */ sure: Option<String>, state: Option<WallState>, devices: Option<Devices>, /** What was switched and is not told back yet. */ hopes: HashMap<String, bool>, /** Was added just now, so it stands first. Nothing is searched for it: that would hide all the others. */ added: Option<String>, /** What was searched before goes. */ clear: bool, /** Which kind of app is shown. */ tab: Option<usize> }
+pub struct Cap { /** Being changed: each month, and blocked then. */ open: Option<(bool, bool)> }
+impl Cap {
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, app: &str, to: &'static str, name: &str, all: &[Limit], can: bool) {
+        const GB: f64 = (1u64 << 30) as f64; let t = ui.t; let now = all.iter().find(|l| l.app == app); let field = id("limit", app); let c = p.cut_top(60.0); p.cut_top(10.0); ui.rect(c, t.inner(), t.hair, 9.0); let mut bar = r(c.x + 16.0, c.y, c.w - 28.0, c.h);
+        if let Some((month, block)) = self.open {
+            if ui.press_r(id("limit no", app), &mut bar, "Cancel", "", How::Plain) { self.open = None; }
+            let set = ui.press_r(id("limit yes", app), &mut bar, "Save", "", How::Main); let mut send = |bytes: f64, say: String| cx.ask(to, say, Request::Limit { app: app.into(), bytes, month, block });
+            if now.is_some() && ui.press_r(id("limit off", app), &mut bar, "No limit", "", How::Plain) { send(0.0, "The limit is gone.".into()); self.open = None; return; }
+            if can { let x = bar.right(); let on = ui.toggle(id("limit block", app), x, bar.mid(), block, true, "Block when it is reached"); let w = wide("Then block it", 13.0, W); ui.word(r(x - 48.0 - w, bar.y, w + 4.0, bar.h), "Then block it", 13.0, t.soft); bar.cut_right(64.0 + w); if on { self.open = Some((month, !block)); } }
+            let text = ui.field(field, r(bar.x, bar.mid() - 17.0, 84.0, 34.0), "50", false); bar.cut_left(92.0); ui.word(r(bar.x, bar.y, 30.0, bar.h), "GB", 13.0, t.soft); bar.cut_left(34.0); if let Some(i) = ui.pick_l(&format!("limit time {app}"), &mut bar, &["Each day", "Each month"], month as usize) { self.open = Some((i == 1, block)); }
+            if set { match text.trim().replace(',', ".").parse::<f64>() { Ok(n) if n > 0.0 && n < 1e6 => { let mut send = |bytes: f64, say: String| cx.ask(to, say, Request::Limit { app: app.into(), bytes, month, block }); send(n * GB, format!("The limit is {n} GB {}.", if month { "a month" } else { "a day" })); self.open = None; } _ => cx.say("Write how many GB, such as 50.") } } return;
+        }
+        if ui.press_r(id("limit set", app), &mut bar, if now.is_some() { "Change" } else { "Set a limit" }, "", How::Plain) { self.open = Some(now.map_or((true, can), |l| (l.month, l.block && can))); ui.put(field, &now.map_or(String::new(), |l| format!("{}", (l.bytes / GB * 100.0).round() / 100.0))); }
+        ui.text(r(bar.x, c.y + 10.0, bar.w, 20.0), name, 14.0, t.ink, B, AL); let full = now.is_some_and(|l| l.used >= l.bytes);
+        let say = match now { None => "PcPiper tells you when it is reached, and can block it then.".to_string(), Some(l) => format!("{} of {} {}{}", bytes(l.used), bytes(l.bytes), if l.month { "this month" } else { "today" }, if l.closed { ". Blocked until it begins again" } else if full { ". Reached" } else if l.block { ", then it is blocked" } else { "" }) };
+        ui.word(r(bar.x, c.y + 31.0, bar.w, 19.0), &say, 13.0, if full { t.bad } else { t.soft }); if let Some(l) = now { ui.meter(r(c.x + 16.0, c.low() - 6.0, c.w - 32.0, 3.0), (l.used / l.bytes).min(1.0), if full { t.bad } else { t.rx }); }
+    }
+}
+#[derive(Default)]
+pub struct Wall { net: bool, cap: Cap, /** A name for a new profile is asked. */ naming: bool, /** The profile goes when it is pressed again. */ sure: Option<String>, state: Option<WallState>, devices: Option<Devices>, /** What was switched and is not told back yet. */ hopes: HashMap<String, bool>, /** Was added just now, so it stands first. Nothing is searched for it: that would hide all the others. */ added: Option<String>, /** What was searched before goes. */ clear: bool, /** Which kind of app is shown. */ tab: Option<usize> }
 impl Wall {
     pub fn show_net(&mut self) { self.net = true; }
     /// Two things that count for all apps, and the profiles.
     fn rules(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, state: &WallState) {
         let t = ui.t; let two = p.w > 900.0; let c = p.cut_top(if two { 60.0 } else { 130.0 }); p.cut_top(10.0);
+        self.cap.draw(ui, cx, p, "", "wall", "Data limit for this computer", &state.limits, true);
+        let c0 = c; let c = p.cut_top(60.0); p.cut_top(10.0); ui.rect(c, t.inner(), t.hair, 9.0); let ads = self.hopes.get("\u{3}").copied().unwrap_or(state.ads.is_some()); let busy = self.hopes.contains_key("\u{3}"); ui.text(r(c.x + 16.0, c.y + 10.0, c.w - 90.0, 20.0), "Block ads and trackers", 14.0, t.ink, B, AL);
+        let say = match state.ads { _ if busy => if ads { "Getting the list…".into() } else { "Taking it away…".to_string() }, Some((n, at)) => format!("{} servers lead nowhere, for every app. New ones come each week. The list is from {}.", count(n as u64), day(at as f64).split(',').next().unwrap_or("")), None => "For every app and browser, with the public list of Peter Lowe.".into() }; ui.word(r(c.x + 16.0, c.y + 31.0, c.w - 90.0, 19.0), &say, 13.0, t.soft);
+        if ui.toggle(id("wall ads", 0), c.right() - 16.0, c.mid(), ads, state.ready && !busy, "Block ads and trackers") { self.hopes.insert("\u{3}".into(), !ads); cx.ask("wall", if ads { "Ads and trackers may come again." } else { ADS_ON }, Request::Ads { on: !ads }); } let c = c0;
         let all = [("", "Ask before a new app goes online", "It is blocked at its first connection, until you allow it.", state.ask), ("\u{1}", "Keep blocking without PcPiper", "Blocked apps stay blocked after you close it.", state.lasts)];
         for (i, (key, name, about, on)) in all.into_iter().enumerate() {
             let c = if two { c.col(i, 2, 10.0) } else { r(c.x, c.y + i as f32 * 70.0, c.w, 60.0) }; ui.rect(c, t.inner(), t.hair, 9.0); ui.text(r(c.x + 16.0, c.y + 10.0, c.w - 90.0, 20.0), name, 14.0, t.ink, B, AL); ui.word(r(c.x + 16.0, c.y + 31.0, c.w - 90.0, 19.0), about, 13.0, t.soft);
@@ -53,7 +79,7 @@ impl Wall {
     }
     pub fn got(&mut self, cx: &mut Cx, what: &str, a: Answer) {
         match (what, a) {
-            ("state", Answer::Reply(Reply::Wall(w))) => { cx.paused = w.paused; self.state = Some(w); self.hopes.clear(); }
+            ("state", Answer::Reply(Reply::Wall(w))) => { cx.paused = w.paused; self.state = Some(w); let ads = self.hopes.remove("\u{3}").filter(|_| cx.runs("wall", "Ads and trackers may come again.") || cx.runs("wall", ADS_ON)); self.hopes.clear(); if let Some(a) = ads { self.hopes.insert("\u{3}".into(), a); } }
             ("devices", Answer::Reply(Reply::Devices(d))) => { self.hopes.remove("\u{2}"); self.devices = Some(d); } ("find", _) => cx.stale("wall", "devices"),
             ("add", Answer::Json(v)) => if let Some(t) = v["title"].as_str() { cx.say(format!("{t} is in the list now.")); self.added = Some(v["app"].as_str().unwrap_or("").into()); self.clear = true; cx.stale("shell", "met"); },
             (w, Answer::Bad(e)) => { self.hopes.clear(); if w != "devices" { cx.say(e); } cx.stale("wall", "state"); }

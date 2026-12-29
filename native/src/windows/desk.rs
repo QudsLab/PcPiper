@@ -133,5 +133,17 @@ pub fn zone() -> i64 {
 }
 const TIME_ZONE_ID_STANDARD: u32 = 1;
 const TIME_ZONE_ID_DAYLIGHT: u32 = 2;
+/// What lies behind a window that can be seen through is made soft, or left as it is. Windows has no public name for this, but knows it since version 10.
+pub fn glass(w: &slint::Window, soft: bool) {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle}; use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    #[repr(C)] struct Accent { state: i32, flags: u32, colour: u32, moves: u32 }
+    #[repr(C)] struct Data { what: u32, data: *mut Accent, size: usize }
+    w.with_winit_window(|w| if let Ok(RawWindowHandle::Win32(h)) = w.window_handle().map(|h| h.as_raw()) { unsafe {
+        let Some(f) = GetProcAddress(GetModuleHandleW(wide("user32.dll").as_ptr()), c"SetWindowCompositionAttribute".as_ptr().cast()) else { return };
+        // 4 is the soft one. Without any colour at all Windows would draw nothing.
+        let mut a = Accent { state: if soft { 4 } else { 0 }, flags: 0, colour: 0x0100_0000, moves: 0 }; let mut d = Data { what: 19, data: &mut a, size: size_of::<Accent>() };
+        std::mem::transmute::<_, unsafe extern "system" fn(isize, *mut Data) -> i32>(f)(h.hwnd.get(), &mut d);
+    } });
+}
 /// Kept small and away from the taskbar.
 pub fn little(w: &slint::Window) { use winit::platform::windows::WindowExtWindows; round(w); badge(w); w.with_winit_window(|w| { w.set_skip_taskbar(true); w.set_resizable(false); }); }

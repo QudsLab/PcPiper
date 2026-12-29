@@ -21,7 +21,8 @@ What is ticked was tested with example data and unit tests. What still wants a t
 - [x] **Warning of evil twin Wi-Fi.** A network of the same name without a password, or from a device that was not there before. Off at first, because Windows counts it as knowing your location. *To try: on a real Wi-Fi.*
 - [ ] **Watching other computers.** [Plan](#other-computers-and-ai-from-another-computer)
 - [ ] **Speed limit per app.** [Plan](#speed-limit-per-app)
-- [ ] **Ad and tracker blocking.** [Plan](#ads-and-trackers)
+- [x] **Ad and tracker blocking.** One switch in Firewall, over the hosts file, for every app. [How](docs/how-it-works.md#ads-and-trackers). *To try: with administrator rights, for some days.*
+- [x] **Data limit.** For the computer or one app, by day or month, with a notice and a block if wanted. *To try: a block at a real limit.*
 
 ## VPN and proxy
 
@@ -39,8 +40,8 @@ What is ticked was tested with example data and unit tests. What still wants a t
 
 - [x] **Duplicate files.** Tab "Copies": from 1 MB on, compared to the last byte by SHA-256. It deletes nothing.
 - [x] **Search in a scan.\*** It was not there before.
-- [x] **Export of a scan.\*** As CSV. It was not there before.
-- [ ] **Privacy traces and secure delete.** [Plan](#privacy-traces-and-secure-delete)
+- [x] **Export of a scan.\*** For Excel and as CSV. It was not there before.
+- [x] **Privacy traces and secure delete.** List of opened files, history and cookies of Chrome, Edge and Brave under "Clean", off at first; one file overwritten and deleted with the right mouse button. Firefox is not covered.
 - [~] **Health of USB, Intel RAID and special NVMe drives.\*** Ordinary NVMe and SATA disks work; these three were not covered. [Plan](#health-of-more-disks)
 - [x] **Test size and pattern in the speed test.\*** 256 MB, 1 GB or 4 GB, with random data or zeros. It was not there before.
 
@@ -66,17 +67,11 @@ It stands in registers that only a driver may read. A driver of our own must be 
 ### Speed limit per app
 For apps that come through the relay: a bucket of bytes per app in `relay.rs`, up and down. Small, and a first step. For all others Windows can only slow down sending (its QoS policies); receiving needs a driver.
 
-### Ads and trackers
-A small DNS server on this computer with public lists, switched on per network card, with the old setting kept as for the proxy. Browsers with DNS of their own go around it, and it must never leave a computer without names when PcPiper ends. Needs its own page and a list of exceptions.
-
 ### Own redirect
 Taking in apps that ignore proxies needs a driver that changes where a connection goes. Same signing question as above. WinDivert is signed and open, but some games and virus scanners refuse it. WireGuard without WireSock: the official WireGuardNT driver makes an adapter, and the new kind "VPN on this PC" already leads chosen apps into an adapter. That is the shortest way and does not need WireSock.
 
 ### Encrypted requests
 Only for apps the person chooses: a certificate made on this computer, never leaving it, trusted only while the page is open. Apps that pin their certificates stay closed. Anybody who gets the key could read along, so this waits until the program is signed and somebody else has looked at it.
-
-### Privacy traces and secure delete
-Traces: more places in `junk.rs` (recent files, thumbnails, history of the run box), none chosen from the start. Secure delete: overwriting a file does not reach every copy on an SSD, so the page would have to say that instead of promising it.
 
 ### Health of more disks
 USB: the SAT and vendor commands for the common bridge chips (JMicron, ASMedia, Realtek), tried one after another, reading only. Intel RAID: its own request to the driver. Both need such disks to test with.

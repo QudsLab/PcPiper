@@ -13,9 +13,20 @@ pub struct Numbers {
     pub heat: Option<f64>, pub disk_heat: Option<f64>, pub watts: Option<f64>, pub io: f64, /** Its name, and how much. */ pub busiest: (String, String),
 }
 #[derive(Clone, Debug, PartialEq)]
-pub struct Choice { pub theme: String, pub pair: String, pub fx: String, pub kind: Kind, pub span: f64, pub tall: f32, pub shown: Vec<String> }
-impl Default for Choice { fn default() -> Self { Choice { theme: "ash".into(), pair: "liquid".into(), fx: String::new(), kind: Kind::Bars, span: 60.0, tall: 30.0, shown: FIRST.map(String::from).to_vec() } } }
+pub struct Choice { pub theme: String, pub pair: String, pub fx: String, pub kind: Kind, pub span: f64, pub tall: f32, pub shown: Vec<String>, /** "frost", "clear" or "solid". */ pub back: String, /** How much of its own colour covers what lies behind it. */ pub much: f32, /** Another colour than the theme has. */ pub colour: Option<u32> }
+impl Default for Choice { fn default() -> Self { Choice { theme: "ash".into(), pair: "liquid".into(), fx: String::new(), kind: Kind::Bars, span: 60.0, tall: 30.0, shown: FIRST.map(String::from).to_vec(), back: "frost".into(), much: MUCH, colour: None } } }
+pub const MUCH: f32 = 0.55;
+pub const BACKS: [(&str, &str); 3] = [("frost", "Frosted"), ("clear", "Clear"), ("solid", "Solid")];
+/// Less than this and nobody could read it.
+pub const LEAST: f32 = 0.1;
 
+/// Only Windows lets a window of this kind be seen through.
+pub const GLASS: bool = cfg!(windows);
+/// Points of light and shadow without an order, side by side like tiles.
+fn grain() -> slint::Image {
+    let mut b = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(96, 96); let mut n = 0x9e37_79b9u32;
+    for p in b.make_mut_slice() { n ^= n << 13; n ^= n >> 17; n ^= n << 5; let v = if n & 1 == 0 { 255 } else { 0 }; *p = slint::Rgba8Pixel::new(v, v, v, (n >> 8 & 7) as u8); } slint::Image::from_rgba8(b)
+}
 pub fn readings(n: &Numbers, shown: &[String]) -> Vec<Reading> {
     let share = |(a, b): (f64, f64)| if b > 0.0 { a / b } else { 0.0 };
     let one = |name: &str, r: Option<(String, f64, bool)>| { let (value, share, hot) = r.unwrap_or(("Not told".into(), 0.0, false)); Reading { name: name.into(), value: value.into(), share: share as f32, hot } };
@@ -34,6 +45,10 @@ pub fn readings(n: &Numbers, shown: &[String]) -> Vec<Reading> {
 /// Shows it all. Only what changed is drawn anew by the toolkit.
 pub fn show(w: &SmallWindow, n: &Numbers, traffic: &[(f64, f64, f64)], to: f64, c: &Choice) {
     let colours = look::dress(w, &c.theme, &c.pair, &c.fx);
+    // Behind it Windows makes everything soft. Here come the colour, a fine grain and a thin rim, as on real frosted glass.
+    let tones = crate::scene::Tones::of(&c.theme, &c.pair, &c.fx); let own = c.colour.map_or(look::colours(&c.theme, "", "").0[1], |v| crate::texture::fitted(&tones, &format!("{} #{v:06x}", crate::texture::PLAIN)));
+    let much = if GLASS && c.back != "solid" { c.much.clamp(LEAST, 1.0) } else { 1.0 }; w.set_back(slint::Color::from_argb_encoded(((much * 255.0) as u32) << 24 | own & 0xff_ffff)); w.set_rim(slint::Color::from_argb_encoded(crate::scene::thin(tones.ink, 0.16)));
+    let rough = GLASS && c.back == "frost"; if w.get_frosted() != rough || rough && w.get_grain().size().width == 0 { w.set_frosted(rough); if rough { w.set_grain(grain()); } }
     let has = |id: &str| c.shown.iter().any(|s| s == id);
     w.set_speeds(has("speed")); w.set_down(rate(n.rx).into()); w.set_up(rate(n.tx).into());
     w.set_chart(has("line")); w.set_tall(c.tall);
