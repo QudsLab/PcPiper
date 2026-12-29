@@ -33,22 +33,23 @@ impl Ai {
 
 /// Whoever signs in on the website comes back through a link, for which the server gives this program a key. With it the services of the server are on, without one this is a guest.
 #[derive(Default)]
-pub struct Account { v: Value, bad: String, asks: bool }
+pub struct Account { v: Value, bad: String, asks: bool, /** The code, for whoever signs in on another computer. */ code: bool }
 impl Account {
     pub fn got(&mut self, _: &mut Cx, a: Answer) { self.asks = false; match a { Answer::Json(v) => { self.bad.clear(); self.v = v; } Answer::Bad(e) => self.bad = e, _ => {} } }
     fn does(&mut self, cx: &mut Cx, v: Value) { self.asks = true; self.bad.clear(); cx.job("account", "does", Job::Tool(json!({ "account": v }))); }
     /// The words on the button at the top of the window: the offer of an account, or whose it is. None: not known yet.
     pub fn button(&self, cx: &mut Cx, name: &str) -> Option<String> { cx.every("account", "state", 5.0, || Job::Tool(json!({ "account": null }))); if self.v["linked"] == false { return Some("Sign up".into()); } self.linked().then(|| { let n = if name.is_empty() { "Profile" } else { name }; if n.chars().count() > 18 { n.chars().take(17).collect::<String>() + "…" } else { n.into() } }) }
     pub fn linked(&self) -> bool { self.v["linked"] == true }
-    pub fn begin(&mut self, cx: &mut Cx) { if self.v["waits"] != true && self.v["offer"].is_null() && !self.asks { self.does(cx, json!({ "link": "My computer" })); } }
+    pub fn begin(&mut self, cx: &mut Cx) { if self.v["waits"] != true && self.v["offer"].is_null() && !self.asks { self.code = false; self.does(cx, json!({ "link": "My computer" })); } }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, tips: &mut crate::tips::Tips) {
         let v = self.v.clone(); let waits = v["waits"] == true; cx.every("account", "state", if waits || v["checks"] == true { 1.0 } else { 5.0 }, || Job::Tool(json!({ "account": null }))); if waits { ui.again(0.5); }
         let t = ui.t; let linked = v["linked"] == true; let site = v["site"].as_str().unwrap_or("pcpiper.qudslab.com").to_string(); let mut c = head(ui, p, "account", if tips.name.is_empty() { "Your profile" } else { &tips.name });
         if linked { if ui.press_r(id("account out", 0), &mut c, "Sign out", "", How::Plain) { self.does(cx, json!("out")); } } else if !waits && ui.press_r(id("account in", 0), &mut c, if self.asks { "Asking the server…" } else { "Sign up or in" }, "open", if self.asks { How::Off } else { How::Main }) { self.does(cx, json!({ "link": "My computer" })); }
         let h = ui.para(r(p.x, p.y + 4.0, p.w, 0.0), &if linked { format!("{site} knows this computer as “{}”.", v["name"].as_str().unwrap_or("")) } else { "A free account gives you more:".into() }, 13.0, t.soft); p.cut_top(h + 12.0);
         if waits {
-            let c = p.cut_top(96.0); ui.rect(c, t.inner(), t.hair2, 10.0); ui.word(r(c.x + 14.0, c.y + 8.0, c.w - 28.0, 20.0), "Go on in your browser. If it asks for a code, it is this:", 13.0, t.soft); ui.text(r(c.x + 14.0, c.y + 34.0, c.w - 28.0, 50.0), v["code"].as_str().unwrap_or(""), 30.0, t.ink, N, AL);
-            p.cut_top(10.0); let mut c = p.cut_top(42.0); if ui.press_l(id("account open", 0), &mut c, "Open the website", "open", How::Main) { self.does(cx, json!("open")); } if ui.press_l(id("account copy", 0), &mut c, "Copy the code", "copy", How::Plain) { cx.job("", "", Job::Copy(v["code"].as_str().unwrap_or("").into())); cx.say("Copied."); } if ui.press_l(id("account leave", 0), &mut c, "Cancel", "", How::Plain) { self.does(cx, json!("leave")); }
+            let c = p.cut_top(64.0); ui.rect(c, t.inner(), t.hair2, 10.0); ui.waits(c.x + 30.0, c.mid(), 24.0); ui.text(r(c.x + 56.0, c.y + 11.0, c.w - 70.0, 21.0), "Go on in your browser", 14.5, t.ink, B, AL); ui.word(r(c.x + 56.0, c.y + 33.0, c.w - 70.0, 18.0), "PcPiper signs in by itself when you are done there.", 13.0, t.soft);
+            if self.code { let c = p.cut_top(58.0); ui.text(r(c.x + 2.0, c.y + 10.0, c.w, 44.0), v["code"].as_str().unwrap_or(""), 28.0, t.ink, N, AL); }
+            p.cut_top(10.0); let mut c = p.cut_top(42.0); if ui.press_l(id("account open", 0), &mut c, "Open the website", "open", How::Main) { self.does(cx, json!("open")); } if ui.press_l(id("account leave", 0), &mut c, "Cancel", "", How::Plain) { self.does(cx, json!("leave")); } if !self.code && ui.link(id("account code", 0), c.x + 4.0, c.mid() - 10.0, "Asked for a code?") { self.code = true; }
         }
         if v["checks"] == true { ui.word(p.cut_top(30.0), "Checking the link from the website…", 13.0, t.soft); ui.again(0.3); }
         if let Some(who) = v["offer"].as_str() {
