@@ -19,7 +19,7 @@ fn state<T>(f: impl FnOnce(&mut State) -> T) -> T {
 fn tell(s: &State) { free::site((!s.key.is_empty()).then(|| (format!("{}/api/v1/servers?limit=200", site()), s.key.clone()))); }
 fn hex(b: &[u8]) -> String { b.iter().map(|b| format!("{b:02x}")).collect() }
 fn unhex(s: &str) -> Vec<u8> { (0..s.len() / 2).filter_map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect() }
-fn save(s: &State) { let key = if s.key.is_empty() { Value::Null } else { locked_for_me(s.key.as_bytes(), true).map_or(Value::Null, |k| json!(hex(&k))) }; keep("account", &json!({ "key": key, "name": s.name })); tell(s); }
+fn save(s: &State) { let key = if s.key.is_empty() { Value::Null } else { locked_for_me(s.key.as_bytes(), true).map_or(Value::Null, |k| json!(hex(&k))) }; keep("account", &json!({ "key": key, "name": s.name })); keep(HEARD, &Value::Null); tell(s); if !s.key.is_empty() { std::thread::spawn(here); } }
 /// From time to time the server is asked whether it still knows the token. Without a token nobody is asked anything.
 pub fn resume() { state(|_| ()); std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(20)); loop { look(); here(); std::thread::sleep(Duration::from_secs(3600)); } }); }
 /// The key of this computer in the account. Empty: nobody is signed in.
@@ -36,11 +36,15 @@ fn computer(name: &str) -> Value {
     static SUM: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new(); let sum = SUM.get_or_init(|| whoisthere_core::ids::all().remove("machine").and_then(|l| l.into_iter().next()));
     let mut v = json!({ "name": named(name), "os": report::system(), "app_version": env!("CARGO_PKG_VERSION") }); if let Some(s) = sum { v["machine_id"] = json!(s); } v
 }
-/// Once a day the account hears it again: the system and the version change. A website without this is no mistake.
+/// The account hears it right after the sign-in, after an update and once a day. What did not arrive is tried again every hour,
+/// also after a restart, with what is true then. A no of the website counts as heard: asking again soon changes nothing.
 fn here() {
-    static DAY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0); let day = whoisthere_core::now() / 86400; let (key, name) = state(|s| (s.key.clone(), s.name.clone())); if key.is_empty() || DAY.load(Relaxed) == day { return; }
-    let v = computer(&name); if !v["machine_id"].is_string() { return; } if let Ok((200..=299, _)) = fetch::ask("POST", &format!("{}/api/app/devices", site()), &key, &v.to_string()) { DAY.store(day, Relaxed); }
+    static ONE: Mutex<()> = Mutex::new(()); let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let key = state(|s| s.key.clone()); let told = json!({ "day": whoisthere_core::now() / 86400, "version": env!("CARGO_PKG_VERSION") }); if key.is_empty() || setting(HEARD) == told { return; }
+    let v = computer(""); if !v["machine_id"].is_string() { return; }
+    if let Ok((200..=299 | 400 | 403, _)) = fetch::ask("POST", &format!("{}/api/app/devices", site()), &key, &v.to_string()) { if state(|s| s.key == key) { keep(HEARD, &told); } }
 }
+const HEARD: &str = "accountHeard";
 fn look() { let key = state(|s| s.key.clone()); if !key.is_empty() && matches!(known(&key), Ok(false)) { state(|s| if s.key == key { s.key.clear(); s.name.clear(); s.error = "The server ended the sign-in of this computer. You are a guest now.".into(); save(s); }); } }
 /// Whether the server gave this token: to a person, or to a computer of a person. A website without relays knows only persons.
 fn known(key: &str) -> Result<bool, String> {
@@ -117,16 +121,18 @@ mod tests {
     /// A website that says yes at the second question.
     #[test]
     fn signs_in_and_out() {
-        let l = TcpListener::bind("127.0.0.1:0").unwrap(); let base = format!("http://{}", l.local_addr().unwrap()); let me = base.clone(); static N: AtomicUsize = AtomicUsize::new(0); static OUT: AtomicBool = AtomicBool::new(false);
+        let l = TcpListener::bind("127.0.0.1:0").unwrap(); let base = format!("http://{}", l.local_addr().unwrap()); let me = base.clone(); static N: AtomicUsize = AtomicUsize::new(0); static OUT: AtomicBool = AtomicBool::new(false); static HERE: AtomicUsize = AtomicUsize::new(0);
         std::thread::spawn(move || for mut c in l.incoming().flatten() {
             let mut t = String::new(); let mut b = [0u8; 2048]; loop { let n = c.read(&mut b).unwrap_or(0); t += &String::from_utf8_lossy(&b[..n]); let len = t.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0); if n == 0 || t.split_once("\r\n\r\n").is_some_and(|x| x.1.len() >= len) { break; } }
-            let (code, body) = if t.starts_with("POST /api/v1/device/start") { let v: Value = serde_json::from_str(t.split_once("\r\n\r\n").unwrap().1).unwrap(); let mut keys: Vec<_> = v.as_object().unwrap().keys().map(String::as_str).filter(|k| *k != "machine_id").collect(); keys.sort(); assert!(v["name"] == "My-PC" && keys == ["app_version", "name", "os"] && v["machine_id"].as_str().is_none_or(|m| m.len() == 32)); (200, json!({ "device": "d1", "code": "ABCD-EFGH", "url": format!("{me}/link"), "wait": 1, "until": 1 })) } else if t.starts_with("POST /api/v1/device/token") { if N.fetch_add(1, Relaxed) == 0 { (202, json!({})) } else { (200, json!({ "token": "k-1", "name": "My-PC" })) } } else if t.starts_with("POST /api/v1/device/redeem") { if t.contains("0123456789abcdef") { (200, json!({ "token": "good", "name": "My-PC", "account": "someone" })) } else { (403, Value::Null) } } else if t.starts_with("GET /api/v1/servers?") && t.contains("Bearer k-1") { (200, json!({ "servers": [{ "kind": "socks5", "host": "8.8.4.4", "port": 1080, "ms": 9 }] })) } else if t.starts_with("GET /api/v1/") { (if t.contains("Bearer good") && t.contains("/relay/") { 200 } else if t.contains("/relay/") { 404 } else { 401 }, json!({})) } else if t.starts_with("DELETE /api/v1/session") { OUT.store(t.contains("Authorization: Bearer k-1"), Relaxed); (204, Value::Null) } else { (404, Value::Null) };
+            let (code, body) = if t.starts_with("POST /api/v1/device/start") { let v: Value = serde_json::from_str(t.split_once("\r\n\r\n").unwrap().1).unwrap(); let mut keys: Vec<_> = v.as_object().unwrap().keys().map(String::as_str).filter(|k| *k != "machine_id").collect(); keys.sort(); assert!(v["name"] == "My-PC" && keys == ["app_version", "name", "os"] && v["machine_id"].as_str().is_none_or(|m| m.len() == 32)); (200, json!({ "device": "d1", "code": "ABCD-EFGH", "url": format!("{me}/link"), "wait": 1, "until": 1 })) } else if t.starts_with("POST /api/v1/device/token") { if N.fetch_add(1, Relaxed) == 0 { (202, json!({})) } else { (200, json!({ "token": "k-1", "name": "My-PC" })) } } else if t.starts_with("POST /api/v1/device/redeem") { if t.contains("0123456789abcdef") { (200, json!({ "token": "good", "name": "My-PC", "account": "someone" })) } else { (403, Value::Null) } } else if t.starts_with("POST /api/app/devices ") { if t.contains("Bearer k-1") { let v: Value = serde_json::from_str(t.split_once("\r\n\r\n").unwrap().1).unwrap(); assert!(["machine_id", "name", "os", "app_version"].iter().all(|k| v[k].as_str().is_some_and(|x| !x.is_empty() && x.len() <= 60))); (if HERE.fetch_add(1, Relaxed) == 0 { 503 } else { 200 }, json!({ "device_id": 7 })) } else { (404, Value::Null) } } else if t.starts_with("GET /api/v1/servers?") && t.contains("Bearer k-1") { (200, json!({ "servers": [{ "kind": "socks5", "host": "8.8.4.4", "port": 1080, "ms": 9 }] })) } else if t.starts_with("GET /api/v1/") { (if t.contains("Bearer good") && t.contains("/relay/") { 200 } else if t.contains("/relay/") { 404 } else { 401 }, json!({})) } else if t.starts_with("DELETE /api/v1/session") { OUT.store(t.contains("Authorization: Bearer k-1"), Relaxed); (204, Value::Null) } else { (404, Value::Null) };
             let body = if body.is_null() { String::new() } else { body.to_string() }; let _ = write!(c, "HTTP/1.1 {code} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         });
         unsafe { std::env::set_var("PCPIPER_SITE", &base); } state(|s| (s.read, s.key) = (true, String::new()));
         let v = answer(&json!({ "link": "My-PC<>" })).unwrap(); assert_eq!((v["code"].as_str(), v["waits"].as_bool()), (Some("ABCD-EFGH"), Some(true)));
         for _ in 0..60 { if answer(&Value::Null).unwrap()["linked"] == true { break; } std::thread::sleep(Duration::from_millis(100)); }
         assert_eq!(answer(&Value::Null).unwrap()["name"], "My-PC"); assert!(free::SITE.lock().unwrap().as_ref().is_some_and(|s| s.0.starts_with(&base) && s.1 == "k-1"));
+        // The account hears which computer this is: at once, again when it did not arrive, and then not before tomorrow.
+        if computer("")["machine_id"].is_string() { for _ in 0..50 { if HERE.load(Relaxed) == 1 { break; } std::thread::sleep(Duration::from_millis(100)); } here(); here(); assert_eq!(HERE.load(Relaxed), 2); }
         // The servers of the website come along with the sign-in, without anybody pressing for them, and go with it.
         let l = || free::answer(free::Do::State).good; for _ in 0..50 { if !l().is_empty() { break; } std::thread::sleep(Duration::from_millis(100)); } assert_eq!(l().iter().map(|s| s.host.clone()).collect::<Vec<_>>(), ["8.8.4.4"]);
         assert_eq!(answer(&json!("out")).unwrap()["linked"], false); assert!(OUT.load(Relaxed) && free::SITE.lock().unwrap().is_none() && l().is_empty()); assert_eq!((named("Box 1<>"), named("").is_empty()), ("Box 1".into(), false));
