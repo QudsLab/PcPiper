@@ -106,7 +106,7 @@ pub fn ask(method: &str, url: &str, key: &str, body: &str) -> Res<(u32, String)>
         if WinHttpSendRequest(r.0, null(), 0, if n > 0 { body.as_ptr().cast() } else { null() }, n, n, 0) == 0 || WinHttpReceiveResponse(r.0, null_mut()) == 0 { return Err(trouble(&host)); }
         let (mut code, mut len) = (0u32, 4u32); WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, null(), (&mut code as *mut u32).cast(), &mut len, null_mut());
         let (mut out, mut b) = (vec![], [0u8; 8192]);
-        loop { let mut n = 0u32; if WinHttpReadData(r.0, b.as_mut_ptr().cast(), b.len() as u32, &mut n) == 0 { return Err(trouble(&host)); } if n == 0 { break; } out.extend_from_slice(&b[..n as usize]); if out.len() > 1 << 20 { return Err("The answer is too long.".into()); } }
+        loop { let mut n = 0u32; if WinHttpReadData(r.0, b.as_mut_ptr().cast(), b.len() as u32, &mut n) == 0 { return Err(trouble(&host)); } if n == 0 { break; } out.extend_from_slice(&b[..n as usize]); if out.len() > 4 << 20 { return Err("The answer is too long.".into()); } }
         Ok((code, String::from_utf8_lossy(&out).into_owned()))
     }
 }

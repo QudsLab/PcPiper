@@ -15,7 +15,7 @@ fn state<T>(f: impl FnOnce(&mut State) -> T) -> T {
     f(s)
 }
 /// Whoever is signed in gets the list of the website.
-fn tell(s: &State) { *free::SITE.lock().unwrap_or_else(|e| e.into_inner()) = (!s.key.is_empty()).then(|| format!("{}/api/v1/servers?limit=200", site())); }
+fn tell(s: &State) { *free::SITE.lock().unwrap_or_else(|e| e.into_inner()) = (!s.key.is_empty()).then(|| (format!("{}/api/v1/servers?limit=200", site()), s.key.clone())); }
 fn hex(b: &[u8]) -> String { b.iter().map(|b| format!("{b:02x}")).collect() }
 fn unhex(s: &str) -> Vec<u8> { (0..s.len() / 2).filter_map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect() }
 fn save(s: &State) { let key = if s.key.is_empty() { Value::Null } else { locked_for_me(s.key.as_bytes(), true).map_or(Value::Null, |k| json!(hex(&k))) }; keep("account", &json!({ "key": key, "name": s.name })); tell(s); }
@@ -113,7 +113,7 @@ mod tests {
         unsafe { std::env::set_var("PCPIPER_SITE", &base); } state(|s| (s.read, s.key) = (true, String::new()));
         let v = answer(&json!({ "link": "My-PC<>" })).unwrap(); assert_eq!((v["code"].as_str(), v["waits"].as_bool()), (Some("ABCD-EFGH"), Some(true)));
         for _ in 0..60 { if answer(&Value::Null).unwrap()["linked"] == true { break; } std::thread::sleep(Duration::from_millis(100)); }
-        assert_eq!(answer(&Value::Null).unwrap()["name"], "My-PC"); assert!(free::SITE.lock().unwrap().as_ref().unwrap().starts_with(&base));
+        assert_eq!(answer(&Value::Null).unwrap()["name"], "My-PC"); assert!(free::SITE.lock().unwrap().as_ref().is_some_and(|s| s.0.starts_with(&base) && s.1 == "k-1"));
         assert_eq!(answer(&json!("out")).unwrap()["linked"], false); assert!(OUT.load(Relaxed) && free::SITE.lock().unwrap().is_none());
         // A link from the website: somebody who did not begin it here is asked first, and a stranger's page can not sign anybody in.
         link("pcpiper://other?code=0123456789abcdef"); link("pcpiper://signin?code=short"); link("pcpiper://signin?code=0123456789abcdef%22"); assert!(answer(&Value::Null).unwrap()["offer"].is_null());

@@ -30,8 +30,8 @@ type Key = (u8, Ipv4Addr, u16);
 #[derive(Default)]
 struct All { state: State, /** In how many lists each one is. */ seen: HashMap<Key, u16>, files: HashMap<Key, String>, fetched: i64 }
 static ALL: Mutex<Option<All>> = Mutex::new(None);
-/// Where the list of the website is, when an account is linked.
-pub static SITE: Mutex<Option<String>> = Mutex::new(None);
+/// Where the list of the website is, and the key it is asked with, when an account is linked.
+pub static SITE: Mutex<Option<(String, String)>> = Mutex::new(None);
 /// Hears which addresses are tried next, so the monitor can say what these connections are.
 pub static TELL: std::sync::OnceLock<fn(Vec<String>)> = std::sync::OnceLock::new();
 static STOP: AtomicBool = AtomicBool::new(false);
@@ -62,7 +62,7 @@ fn many<T: Send + Sync>(l: &[T], threads: usize, each: impl Fn(&T) -> bool + Syn
 }
 fn find() {
     let site = SITE.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(l) = site.and_then(|s| text(&s).ok()).map(|t| from_site(&t)).filter(|l| !l.is_empty()) { with(|a| { (a.state.done, a.state.total, a.state.found) = (l.len(), l.len(), l.len()); a.state.good = l; }); return; }
+    if let Some(l) = site.and_then(|(url, key)| fetch::ask("GET", &url, &key, "").ok()).filter(|a| a.0 == 200).map(|a| from_site(&a.1)).filter(|l| !l.is_empty()) { with(|a| { (a.state.done, a.state.total, a.state.found) = (l.len(), l.len(), l.len()); a.state.good = l; }); return; }
     if with(|a| now() - a.fetched > FRESH || a.seen.is_empty()) {
         with(|a| { a.seen.clear(); a.files.clear(); a.state.found = 0; for s in &mut a.state.sources { (s.count, s.error) = (None, String::new()); } });
         let l: Vec<_> = lines().enumerate().collect();

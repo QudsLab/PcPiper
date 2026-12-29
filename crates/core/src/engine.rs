@@ -918,7 +918,7 @@ mod tests {
         let (s, me) = loop {
             // Windows writes later when it likes, unless it is told to do it now. With a rest between, so the engine has the disk too.
             for _ in 0..8 { wrote += block.len() as f64; use std::io::Write; let mut f = std::fs::File::create(dir.join("work")).unwrap(); f.write_all(&block).unwrap(); f.sync_all().unwrap(); std::thread::sleep(Duration::from_millis(40)); }
-            assert!(begun.elapsed().as_secs() < 25, "{why}"); let Reply::Now(s) = e.answer(Request::Now) else { panic!() }; if begun.elapsed().as_secs() < 4 { continue; }
+            assert!(begun.elapsed().as_secs() < 25, "{why}"); let Reply::Now(s) = e.answer(Request::Now) else { panic!() }; if begun.elapsed().as_secs() < 8 { continue; }
             let Some(me) = s.procs.iter().find(|p| p.pid == std::process::id()).cloned() else { why = "this program is not there".into(); continue }; let sum: f64 = s.procs.iter().map(|p| p.cpu).sum();
             // The other tests run in this program too, so it may be more than the one core. When others fill the computer it gets less.
             let least = if s.host.cpu > 90.0 { 0.1 } else { 0.5 };
