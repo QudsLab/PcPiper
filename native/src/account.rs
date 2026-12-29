@@ -28,10 +28,10 @@ pub fn name() -> String { state(|s| s.name.clone()) }
 #[cfg(target_os = "linux")]
 pub fn again() { state(|s| s.read = false); state(|_| ()); }
 fn look() { let key = state(|s| s.key.clone()); if !key.is_empty() && matches!(known(&key), Ok(false)) { state(|s| if s.key == key { s.key.clear(); s.name.clear(); s.error = "The server ended the sign-in of this computer. You are a guest now.".into(); save(s); }); } }
-/// Whether the server gave this token: to a person, or to a computer of a person.
+/// Whether the server gave this token: to a person, or to a computer of a person. A website without relays knows only persons.
 fn known(key: &str) -> Result<bool, String> {
     if key.len() > 400 || key.is_empty() || !key.chars().all(|c| c.is_ascii_graphic()) { return Ok(false); }
-    for path in ["account".to_string(), format!("relay/{}?after=0", "0".repeat(64))] { match call("GET", &path, key, &Value::Null)? { (200..=299, _) => return Ok(true), (401, _) => {} (429, _) => return Err("Too many tries. Wait a few minutes.".into()), (c, _) => return Err(format!("The server answered {c}.")) } } Ok(false)
+    for path in ["account".to_string(), format!("relay/{}?after=0", "0".repeat(64))] { match call("GET", &path, key, &Value::Null)? { (200..=299, _) => return Ok(true), (401, _) => {} (404, _) if path != "account" => {} (429, _) => return Err("Too many tries. Wait a few minutes.".into()), (c, _) => return Err(format!("The server answered {c}.")) } } Ok(false)
 }
 
 fn call(method: &str, path: &str, key: &str, body: &Value) -> Result<(u32, Value), String> {
@@ -44,7 +44,7 @@ pub fn answer(q: &Value) -> Result<Value, String> {
         let name: String = n.chars().filter(|c| c.is_ascii_alphanumeric() || " -_.".contains(*c)).take(40).collect(); let name = if name.trim().is_empty() { "My computer".into() } else { name.trim().to_string() };
         let turn = state(|s| { s.turn += 1; s.error.clear(); s.waits = false; s.turn });
         let (code, v) = call("POST", "device/start", "", &json!({ "name": name }))?;
-        let (Some(device), Some(show), Some(url)) = (v["device"].as_str(), v["code"].as_str(), v["url"].as_str()) else { return Err(if code == 429 { "Too many tries. Wait a few minutes.".into() } else { "The website gave no usable answer.".into() }) };
+        let (Some(device), Some(show), Some(url)) = (v["device"].as_str(), v["code"].as_str(), v["url"].as_str()) else { return Err(match code { 429 => "Too many tries. Wait a few minutes.", 404 | 405 | 500..=599 => "Signing in does not work on the website at the moment. Try again later. Everything else works without it.", _ => "The website gave no usable answer." }.into()) };
         // The page to sign in has to be on the website itself.
         if !url.strip_prefix(site().as_str()).is_some_and(|r| r.is_empty() || r.starts_with(['/', '?'])) { return Err("The website gave no usable answer.".into()); }
         state(|s| { s.code = show.chars().take(20).collect(); s.url = url.into(); s.waits = true; });
@@ -107,7 +107,7 @@ mod tests {
         let l = TcpListener::bind("127.0.0.1:0").unwrap(); let base = format!("http://{}", l.local_addr().unwrap()); let me = base.clone(); static N: AtomicUsize = AtomicUsize::new(0); static OUT: AtomicBool = AtomicBool::new(false);
         std::thread::spawn(move || for mut c in l.incoming().flatten() {
             let mut t = String::new(); let mut b = [0u8; 2048]; loop { let n = c.read(&mut b).unwrap_or(0); t += &String::from_utf8_lossy(&b[..n]); let len = t.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length: ").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0); if n == 0 || t.split_once("\r\n\r\n").is_some_and(|x| x.1.len() >= len) { break; } }
-            let (code, body) = if t.starts_with("POST /api/v1/device/start") { assert!(t.contains(r#"{"name":"My-PC"}"#)); (200, json!({ "device": "d1", "code": "ABCD-EFGH", "url": format!("{me}/link"), "wait": 1, "until": 1 })) } else if t.starts_with("POST /api/v1/device/token") { if N.fetch_add(1, Relaxed) == 0 { (202, json!({})) } else { (200, json!({ "token": "k-1", "name": "My-PC" })) } } else if t.starts_with("POST /api/v1/device/redeem") { if t.contains("0123456789abcdef") { (200, json!({ "token": "good", "name": "My-PC", "account": "someone" })) } else { (403, Value::Null) } } else if t.starts_with("GET /api/v1/") { (if t.contains("Bearer good") && t.contains("/relay/") { 200 } else { 401 }, json!({})) } else if t.starts_with("DELETE /api/v1/session") { OUT.store(t.contains("Authorization: Bearer k-1"), Relaxed); (204, Value::Null) } else { (404, Value::Null) };
+            let (code, body) = if t.starts_with("POST /api/v1/device/start") { assert!(t.contains(r#"{"name":"My-PC"}"#)); (200, json!({ "device": "d1", "code": "ABCD-EFGH", "url": format!("{me}/link"), "wait": 1, "until": 1 })) } else if t.starts_with("POST /api/v1/device/token") { if N.fetch_add(1, Relaxed) == 0 { (202, json!({})) } else { (200, json!({ "token": "k-1", "name": "My-PC" })) } } else if t.starts_with("POST /api/v1/device/redeem") { if t.contains("0123456789abcdef") { (200, json!({ "token": "good", "name": "My-PC", "account": "someone" })) } else { (403, Value::Null) } } else if t.starts_with("GET /api/v1/") { (if t.contains("Bearer good") && t.contains("/relay/") { 200 } else if t.contains("/relay/") { 404 } else { 401 }, json!({})) } else if t.starts_with("DELETE /api/v1/session") { OUT.store(t.contains("Authorization: Bearer k-1"), Relaxed); (204, Value::Null) } else { (404, Value::Null) };
             let body = if body.is_null() { String::new() } else { body.to_string() }; let _ = write!(c, "HTTP/1.1 {code} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         });
         unsafe { std::env::set_var("PCPIPER_SITE", &base); } state(|s| (s.read, s.key) = (true, String::new()));
@@ -122,6 +122,7 @@ mod tests {
         link("pcpiper://signin/?code=0123456789abcdef"); assert_eq!(answer(&json!("yes")).unwrap()["linked"], true); assert!(free::SITE.lock().unwrap().is_some()); look(); assert_eq!(answer(&json!("out")).unwrap()["linked"], false);
         state(|s| (s.waits, s.code) = (true, "ABCD-EFGH".into())); link("pcpiper://signin?for=ABCD-EFGH&code=0123456789abcdef"); let v = answer(&Value::Null).unwrap(); assert!(v["linked"] == true && v["offer"].is_null());
         link("pcpiper://signin?code=fedcba9876543210"); assert!(answer(&Value::Null).unwrap()["error"].as_str().unwrap().contains("different networks"));
+        // This website has no relays: a key it does not know has ended all the same.
         state(|s| s.key = "ended".into()); look(); assert_eq!(answer(&Value::Null).unwrap()["linked"], false); assert!(free::SITE.lock().unwrap().is_none());
     }
 }

@@ -10,6 +10,8 @@ const DAY: i64 = 86400;
 const FRESH: i64 = 30 * DAY;
 /// So many addresses in one message.
 const MOST: usize = 50;
+/// The website may not know this yet. That is no mistake of anybody.
+const NOT_YET: &str = "The website can not look up addresses yet.";
 /// When an address may be asked about again, although nothing is known about it.
 static NEXT: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
 
@@ -32,7 +34,7 @@ fn read(a: &Value, asked: &[String], t: i64) -> (Vec<Whose>, Vec<String>) {
     (l, a["later"].as_array().into_iter().flatten().filter_map(|v| is(v.as_str()?)).collect())
 }
 fn learn(ips: &[String], count: bool) -> Result<(), String> {
-    let a = sealed::post("/api/v1/ip", "", &json!({ "v": 1, "ips": ips, "count": count }), false)?; let t = now(); let (l, later) = read(&a, ips, t);
+    let a = sealed::post("/api/v1/ip", "", &json!({ "v": 1, "ips": ips, "count": count }), false).map_err(|e| if ["404", "405", "501"].iter().any(|c| e.contains(c)) { NOT_YET.into() } else { e })?; let t = now(); let (l, later) = read(&a, ips, t);
     // What is only half known is shown already, and asked for again soon.
     { let mut n = NEXT.lock().unwrap_or_else(|e| e.into_inner()); let n = n.get_or_insert_default(); n.retain(|_, x| *x > t); for ip in ips { if later.contains(ip) { n.insert(ip.clone(), t + 600); } else if !l.iter().any(|w| w.ip == *ip) { n.insert(ip.clone(), t + 6 * 3600); } } }
     let l: Vec<Whose> = l.into_iter().map(|mut w| { if later.contains(&w.ip) { w.at -= FRESH; } w }).collect(); if !l.is_empty() { ask(&Request::KeepWhose { list: l }).map_err(|e| e.to_string())?; }
@@ -54,7 +56,7 @@ pub fn round() -> Result<(), String> {
     learn(&l, count)?; if count && setting("countedAt") != day { keep("countedAt", &day); } Ok(())
 }
 /// As long as the program is open. A server that does not answer is left alone for a while.
-pub fn resume() { std::thread::sleep(Duration::from_secs(25)); loop { let good = report::safely(round).is_some_and(|r| r.is_ok()); std::thread::sleep(Duration::from_secs(if good { 60 } else { 900 })); } }
+pub fn resume() { std::thread::sleep(Duration::from_secs(25)); loop { let rest = match report::safely(round) { Some(Ok(())) => 60, Some(Err(e)) if e == NOT_YET => 6 * 3600, _ => 900 }; std::thread::sleep(Duration::from_secs(rest)); } }
 
 #[cfg(test)]
 mod tests {
@@ -70,13 +72,15 @@ mod tests {
     fn addresses_are_asked_once() {
         use std::{io::{Read, Write}, net::TcpListener, sync::Arc}; let site = std::env::var("PCPIPER_SITE").unwrap(); assert!(std::env::var_os("PCPIPER_DATA").is_some()); let host = TcpListener::bind(site.trim_start_matches("http://")).unwrap(); let got: Arc<Mutex<Vec<(String, Value, Value)>>> = Default::default();
         { let got = got.clone(); std::thread::spawn(move || for s in host.incoming() { let mut s = s.unwrap(); let (mut b, mut c) = (vec![], [0; 65536]); let (path, v): (String, Value) = loop { let n = s.read(&mut c).unwrap(); if n == 0 { break Default::default(); } b.extend(&c[..n]); let t = String::from_utf8_lossy(&b).into_owned(); if let Some((h, v)) = t.split_once("\r\n\r\n").and_then(|x| Some((x.0, serde_json::from_str(x.1).ok()?))) { break (h.split(' ').nth(1).unwrap().into(), v); } }; let d = sealed::opened(&path, &v); got.lock().unwrap().push((path, v["key"].clone(), d.clone()));
-            let a = json!({ "ips": d["ips"].as_array().into_iter().flatten().filter(|i| *i != "9.9.9.9").map(|i| json!({ "ip": i, "owner": "Example Cloud", "country": "US" })).collect::<Vec<_>>(), "later": ["9.9.9.9"], "ask": ["device"] }).to_string(); write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{a}", a.len()).unwrap(); }); }
+            let a = json!({ "ips": d["ips"].as_array().into_iter().flatten().filter(|i| *i != "9.9.9.9").map(|i| json!({ "ip": i, "owner": "Example Cloud", "country": "US" })).collect::<Vec<_>>(), "later": ["9.9.9.9"], "ask": ["device"] }).to_string(); let code = if d["ips"][0] == "9.9.9.8" { 404 } else { 200 }; write!(s, "HTTP/1.1 {code} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{a}", a.len()).unwrap(); }); }
         let take = || std::mem::take(&mut *got.lock().unwrap());
         // Nothing is ticked: nothing goes, not even with a press.
         round().unwrap(); assert_eq!(one("8.8.8.8", true).unwrap(), json!({ "on": false, "at": null, "data": null })); assert!(take().is_empty() && one("192.168.0.1", true).is_err()); keep("whose", &json!(true)); let v = one("8.8.8.8", true).unwrap(); assert!(v["data"]["owner"] == "Example Cloud"); let l = take(); assert_eq!((l.len(), &l[0].2), (1, &json!({ "v": 1, "ips": ["8.8.8.8"], "count": false })), "and no device facts, because nobody agreed");
         // Ticked: a new one by itself, a known one not again, and one that waits is left alone.
         keep("whose", &json!(true)); keep("counted", &json!(true)); one("8.8.8.8", false).unwrap(); assert!(take().is_empty()); assert!(one("9.9.9.9", false).unwrap()["data"].is_null()); one("9.9.9.9", false).unwrap(); assert_eq!(take().len(), 1);
         one("1.1.1.1", false).unwrap(); let a = take(); one("1.0.0.1", false).unwrap(); let b = take(); assert!(a[0].1 != b[0].1 && a[0].2["count"] == true, "a new key each time");
+        // A website without this part is no mistake: it is said in plain words, and nothing is kept.
+        assert_eq!(one("9.9.9.8", true).unwrap_err(), NOT_YET); assert_eq!(take().len(), 1);
         // The server asks which computer this is: only with a name and the tick, and once a day.
         guest::answer(&json!({ "name": "Quiet Otter 42", "whose": true, "counted": true, "facts": false })).unwrap(); one("1.0.0.2", false).unwrap(); assert_eq!(take().len(), 1); keep("facts", &json!(true)); one("1.0.0.3", false).unwrap(); let l = take(); assert_eq!(l.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["/api/v1/ip", "/api/v1/device/facts"]);
         let f = &l[1].2; assert!(f["name"] == "Quiet Otter 42" && !f["device"].as_str().unwrap().is_empty() && f["id"].is_object() && f["computer"]["graphics"].is_array() && f["use"].is_null() && f["mode"].is_null()); one("1.0.0.4", false).unwrap(); assert_eq!(take().len(), 1); let a = guest::answer(&json!({ "all": false })).unwrap(); assert!(a["all"] == false && a["ask"] == false && !one("1.0.0.5", true).unwrap()["on"].as_bool().unwrap()); round().unwrap(); assert!(take().is_empty() && report::hello() && guest::told().is_none()); assert!(guest::answer(&json!({ "all": true })).unwrap()["all"] == true && on() && counted()); backend::close();
