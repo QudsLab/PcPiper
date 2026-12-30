@@ -1,6 +1,6 @@
 # Changes
 
-## 0.0.5
+## 0.0.5, 30 December 2026
 
 - After the first installation a short tour points at the real places: the bar, your internet, the map, the apps, the firewall, the disk, More, and where updates come. Go on, go back or skip as you like. "Show me around" under More starts it again.
 - Settings, Theme and Overlay wait under More, so the bar is shorter. A pin beside each brings it back.
