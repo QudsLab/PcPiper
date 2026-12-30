@@ -1,0 +1,31 @@
+name: VirusTotal
+# Every file of the newest release, after it is published and once a week, because scanners change their minds.
+on:
+  release: {types: [published]}
+  schedule: [{cron: '17 5 * * 1'}]
+  workflow_dispatch: {inputs: {tag: {description: Which release. Empty is the newest., required: false}}}
+  push: {branches: [main], paths: [tools/virustotal.py, .github/workflows/virustotal.yml]}
+permissions: {contents: read}
+concurrency: {group: virustotal}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Only for the branch "badges", where the result is kept.
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Ask VirusTotal
+        env:
+          VIRUSTOTAL_KEY: ${{ secrets.VIRUSTOTAL_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          tag="${TAG:-$(gh release view --json tagName --jq .tagName)}"
+          python3 -u tools/virustotal.py check "$tag" "$RUNNER_TEMP/badges"
+      - name: Keep the result
+        run: |
+          cd "$RUNNER_TEMP/badges"; git init -q -b badges; git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -q -m 'What VirusTotal says'
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)" push -q -f "https://github.com/$GITHUB_REPOSITORY" badges
+        env: {GITHUB_TOKEN: "${{ github.token }}"}

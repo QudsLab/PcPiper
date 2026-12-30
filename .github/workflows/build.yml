@@ -13,10 +13,10 @@ jobs:
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             target/files.json
@@ -45,14 +45,16 @@ jobs:
         run: sleep 8; for f in ~/Library/Logs/DiagnosticReports/*.ips; do echo "== $f"; python3 -c "import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; r=json.loads(t); print(r.get('exception'), r.get('asi')); [print(i, x.get('symbol'), r['usedImages'][x['imageIndex']].get('name')) for i,x in enumerate(r['threads'][r.get('faultingThread',0)]['frames'][:30])]" "$f"; done
 
   windows:
+    # Signs which commit and which run a package comes from, so anybody can check it: gh attestation verify.
+    permissions: {contents: read, id-token: write, attestations: write}
     strategy: {fail-fast: false, matrix: {include: [{on: windows-latest, chip: x64}, {on: windows-11-arm, chip: arm64}]}}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             target/files.json
@@ -78,21 +80,26 @@ jobs:
           Start-Process curl.exe '-s', '--limit-rate', '300k', '-o', 'NUL', 'https://speed.cloudflare.com/__down?bytes=40000000' -WindowStyle Hidden
           $p = Start-Process $exe 'tour', "$PWD\tour" -Wait -PassThru; if ($p.ExitCode -ne 0) { throw "It ended with $($p.ExitCode)" }
           python tools/check_tour.py tour; if ($LASTEXITCODE -ne 0) { throw 'Something was not right' }
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: {name: "tour-windows-${{ matrix.chip }}", path: tour}
-      - uses: actions/upload-artifact@v4
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: {subject-path: output/*.exe}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: {name: "package-windows-${{ matrix.chip }}", path: output/*.exe}
 
   linux:
+    # Signs which commit and which run a package comes from, so anybody can check it: gh attestation verify.
+    permissions: {contents: read, id-token: write, attestations: write}
     strategy: {fail-fast: false, matrix: {include: [{on: ubuntu-22.04, chip: x64}, {on: ubuntu-22.04-arm, chip: arm64}]}}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             target/files.json
@@ -118,10 +125,13 @@ jobs:
           pcpiper remote status | grep -q 'is off'; pcpiper remote show | grep -q '"processor"'; if pcpiper remote on; then exit 1; fi
           pcpiper --version; desktop-file-validate /usr/share/applications/pcpiper.desktop || true
           sudo apt-get remove -y pcpiper; test ! -e /usr/bin/pcpiper
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: {name: "tour-linux-${{ matrix.chip }}", path: tour}
-      - uses: actions/upload-artifact@v4
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: {subject-path: "output/*.deb\noutput/*.rpm"}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: {name: "package-linux-${{ matrix.chip }}", path: "output/*.deb\noutput/*.rpm"}
 
   # The packages on other Linux systems than the one they were built on.
@@ -131,8 +141,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with: {name: package-linux-x64, path: package}
       - run: |
           cat > run.sh <<'S'
@@ -150,14 +160,16 @@ jobs:
           docker run --rm --pid=host --network=host -v "$PWD:/w" '${{ matrix.image }}' bash /w/run.sh '${{ matrix.image }}'
 
   macos:
+    # Signs which commit and which run a package comes from, so anybody can check it: gh attestation verify.
+    permissions: {contents: read, id-token: write, attestations: write}
     strategy: {fail-fast: false, matrix: {include: [{on: macos-15, chip: arm64}, {on: macos-15-intel, chip: x64}]}}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
-      - uses: actions/cache@v4
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             target/files.json
@@ -179,10 +191,13 @@ jobs:
           /Applications/PcPiper.app/Contents/MacOS/PcPiper tour "$PWD/tour"
           python3 tools/check_tour.py tour --traffic
           open -a PcPiper; sleep 6; pgrep -x PcPiper; screencapture -x tour/opened.png || true; open 'pcpiper://signin?code=short'; sleep 2; screencapture -x tour/screen.png || true; pkill -x PcPiper; sleep 2; ! pgrep -x PcPiper
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with: {name: "tour-macos-${{ matrix.chip }}", path: tour}
-      - uses: actions/upload-artifact@v4
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: {subject-path: output/*.dmg}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with: {name: "package-macos-${{ matrix.chip }}", path: output/*.dmg}
       - if: always() && matrix.chip == 'arm64'
         run: cargo test --locked --no-fail-fast -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui -- --test-threads=1 --nocapture
