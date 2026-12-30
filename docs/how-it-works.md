@@ -17,6 +17,7 @@ While it runs, any program of a person signed in at this computer can ask it for
 - **Ask before new apps go online:** a new app is noticed by its first connection, so its first packets may get out before it is blocked. Programs in the Windows folder are left alone.
 - **Profiles:** each has its own blocked apps and its own "ask before new apps go online". A new one begins as a copy of the one in use.
 - **Your router:** every 5 seconds PcPiper compares the hardware address of the router with the one it had before, from the list Windows keeps. Another one while you stay in the same network gives a warning, because that is how ARP spoofing looks; a new router looks the same. Nothing is sent for it.
+- **Your own devices:** every third minute each device that is known gets one small question whether it is still there, so its times are right. Only "Look for devices" and "Ask again" ask more: what the device calls itself, and which of a few usual doors are open. Nothing about them leaves your network.
 - **Copies of your Wi-Fi:** off until you turn it on. Every 30 seconds it looks whether a network with the name of yours has no password, or whether yours comes from a device that was not there before. Windows counts this as knowing your location and may ask for it. A copy that also imitates the number of the device is not found.
 - **WireGuard for chosen apps:** takes a WireGuard `.conf` file and needs [WireSock](https://www.wiresock.net), which is free for personal use only. It will not start while another WireSock tunnel runs.
 
@@ -44,6 +45,13 @@ None of them is part of PcPiper or of its build. When a profile needs one, the p
 | OpenVPN Community | swupdate.openvpn.org | signature of OpenVPN Inc. | Windows installs the tunnel and its drivers, without the OpenVPN window |
 | WireSock | wiresock.net | a valid signature, whose name is shown | its own installer opens |
 | ProxiFyre and its driver | github.com/wiresock | SHA-256 that GitHub lists, and the signature of the driver | driver installer opens, the rest is unpacked into `%LocalAppData%\PcPiper\programs` |
+| cloudflared | github.com/cloudflare | SHA-256 that GitHub lists | one file in `%LocalAppData%\PcPiper\programs`, no administrator rights |
+
+## Tunnels
+
+A tunnel goes out from cloudflared on this computer to Cloudflare, so no port of the router is opened. Whoever has the address reaches the one program you chose, and nothing else. It can only lead to this computer or to a device of your own network. "Only these" lets Cloudflare ask each visitor for a code it sends to their e-mail address. What goes through is encrypted on the way, but Cloudflare itself could read it, as with every website behind it.
+
+No tunnel opens by itself, and all of them close with PcPiper, also when it is ended by force. A quick address is new each time. For your own domain you make the tunnel in your Cloudflare account and paste its token; it is kept locked for your Windows account and given to cloudflared without appearing in its command line. Who opened what is only in memory and gone when the tunnel closes. Cookies, keys and what stands after a question mark in an address are not taken. A settings file of cloudflared you have for other things is left alone.
 
 ## Free servers
 
@@ -207,6 +215,8 @@ These can go to `https://pcpiper.qudslab.com`:
 | Mistakes of PcPiper, `/api/error` | Unless you turn off "Error reports", and only when there is a new one, at most three times a day | The same without your words |
 | That it runs, `/api/alive` | Unless you turn off "Daily security update", once a day. PcPiper then looks for a new version too | Version, system, kind of processor, and how many mistakes there were since yesterday |
 | You as a guest, along with it | Only with a name, and while "Server details and tips" is on | See below |
+| The first word, `/api/v1/init` | At each start, once a day while it is open, and when your name changes. Only while "Daily security update" or "Server details and tips" is on | Version, system and kind of processor; with a name also what stands under [Your name as a guest](#your-name-as-a-guest). The server notes the computer and gives a pass |
+| Is the server there, `/api/v1/ready` | Only while it did not answer the first word: every minute for 10 minutes, every 5 minutes up to an hour, every 10 minutes up to a day, then once an hour | Nothing |
 | Addresses that apps connect to, `/api/v1/ip` | Only while "Server details and tips" is on, for each new address | See [Who your apps talk to](#who-your-apps-talk-to) |
 | Which computer this is, `/api/v1/device/facts` | Only with a name and while "Server details and tips" is on, only when the server asks for it, and once a day at most | The computer's own name, your name, the version and the system, the numbers, the record and the hardware |
 | Your speed tests, `/api/v1/speed` | Only while "Keep my tests on the server too" is ticked, or when you press "Load from the server" | See [Speed test](#speed-test) |
@@ -220,7 +230,7 @@ Reports and mistakes have no name or number that would tell two of them come fro
 
 This is about the servers on the other side, never about your own address. Whose a server's address is, its network, place and kind stand beside it in the log and under "Why this connection?". Our server looks that up, because it has the lists; the country alone comes from a table inside PcPiper and needs nobody. The server does not have this part yet; until then only the country is shown.
 
-- **What goes:** the address, up to 50 in one message, and that this computer may be counted as one in use. Not which app it was, not the name it asked for, not the port, and not your name or number. Each message is signed with a key of its own that is thrown away. The server still sees the address your own connection comes from, as with every website.
+- **What goes:** the address, up to 50 in one message, and that this computer may be counted as one in use. Not which app it was, not the name it asked for, not the port, and not your name or number. The pass from the first word goes along: the server gave it to this computer, so it can tell which one asks. Each message is signed with a key of its own that is thrown away. The server still sees the address your own connection comes from, as with every website.
 - **What does not go:** addresses of your own network and others that are not on the open net.
 - **How often:** what came back is kept in the history file, so an address is asked about once a month at most. It is forgotten after 90 days without that.
 - **Counting:** if there was no new address, an empty message goes once a day, so the server knows how many computers use PcPiper.

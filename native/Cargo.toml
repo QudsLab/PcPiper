@@ -28,3 +28,6 @@ resvg = { version = "0.49", default-features = false }
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 # Looks for fontconfig when it starts, so building needs nothing of it.
 fontique = { version = "0.12", default-features = false, features = ["fontconfig-dlopen"] }
+
+[lints]
+workspace = true

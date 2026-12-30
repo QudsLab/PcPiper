@@ -35,6 +35,7 @@ https://github.com/user-attachments/assets/5d8c70d8-f28b-4205-9623-648063b78d18
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/packets.svg" width="22" height="22" alt=""></a> | **Why does this app talk to that server?** | The name it asked for, who owns the address, and the packets themselves in plain words, with the files and answer times in them |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/firewall.svg" width="22" height="22" alt=""></a> | **Can I stop it?** | One switch for each app, one red button for everything |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/vpn.svg" width="22" height="22" alt=""></a> | **Can only my browser use Tor?** | Yes. Tor, WireGuard, OpenVPN or a proxy, for the apps you choose |
+| <a href="https://pcpiper.qudslab.com"><img src="docs/icons/tunnel.svg" width="22" height="22" alt=""></a> | **Can a friend see the website on my PC?** | Yes. A tunnel gives it an address in seconds, and shows who opened it |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/disk.svg" width="22" height="22" alt=""></a> | **Where did my disk go?** | The whole drive as a map, copies found, junk cleaned |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/speed.svg" width="22" height="22" alt=""></a> | **Is my internet slow, or is it me?** | Three speed tests in one, with average, peak, ping and lost packets |
 

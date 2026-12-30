@@ -7,7 +7,7 @@
 import pathlib, re, subprocess, sys
 import logo
 ROOT = pathlib.Path(__file__).parent.parent; DOCS = ROOT / 'docs'
-SIGNS = 'traffic map apps log system firewall vpn disk packets screen speed ai lock record heat all small windows down file program'.split()
+SIGNS = 'traffic map apps log system firewall vpn tunnel disk packets screen speed ai lock record heat all small windows down file program'.split()
 
 def looks():
     turn = [logo.small(logo.cut(p, logo.TURN), 360) for p in logo.pictures('logo-turn.webm')[logo.STILL - 1:logo.LOOK]]

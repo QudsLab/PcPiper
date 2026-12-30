@@ -4,7 +4,7 @@ d = pathlib.Path(sys.argv[1]); r = json.loads((d / "report.json").read_text(enco
 def want(ok, what):
     print("ok  " if ok else "BAD ", what)
     if not ok: bad.append(what)
-pages = {"Windows": 14, "Linux": 11, "macOS": 10}[r["system"]] + 1
+pages = {"Windows": 15, "Linux": 12, "macOS": 11}[r["system"]] + 1
 pictures = list(d.glob("*.png")); want(len(pictures) == pages, f"{len(pictures)} of {pages} pictures")
 for p in pictures: want(p.stat().st_size > 5000, f"{p.name} is not empty ({p.stat().st_size} bytes)")
 want(r["traffic"] == "On" or r["system"] == "Windows", f"traffic of each app: {r['traffic']}")

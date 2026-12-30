@@ -43,8 +43,10 @@ impl Tones {
         let [page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid] = t.map(|v| 0xff00_0000 | v);
         let kinds = if dark { [0xff7d7d7d, 0xff3f93f0, 0xffd9801f, 0xff1fa37a, 0xff9a6cf0, 0xffe0568a, 0xffa88a1a] } else { [0xffaeb5be, 0xff5a9fe6, 0xffe39a55, 0xff4bb291, 0xffa284ea, 0xffe27b9f, 0xffc2a63c] }; let bare = c.fx.ramps.is_none() && look::is_bare([c.rx, c.tx]);
         let kinds = if !bare { kinds } else if dark { [0xff85888d, 0xffb9bcc1, 0xffa0a3a8, 0xff929599, 0xffd2d5d9, 0xffacafb4, 0xffc5c8cd] } else { [0xffc9ccd1, 0xff8f949b, 0xffa9adb4, 0xff757a81, 0xffb9bdc3, 0xff9ca1a8, 0xffd3d6da] };
-        Tones { page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid, rx: 0xff00_0000 | c.rx, tx: 0xff00_0000 | c.tx, bad: if dark { 0xffe5484d } else { 0xffc42b3a }, good: if bare { 0xff00_0000 | c.rx } else if dark { 0xff3cc27e } else { 0xff17854a }, fresh: if bare { 0xff00_0000 | c.tx } else if dark { 0xffe8b04b } else { 0xffa66e00 }, chosen: 0x1a00_0000 | ink & 0xff_ffff, dark, bare, fx: c.fx, kinds }
+        let all = Tones { page, panel, bar, raise, hair, hair2, ink, body, soft, faint, land, grid, rx: 0xff00_0000 | c.rx, tx: 0xff00_0000 | c.tx, bad: if dark { 0xffe5484d } else { 0xffc42b3a }, good: if bare { 0xff00_0000 | c.rx } else if dark { 0xff3cc27e } else { 0xff17854a }, fresh: if bare { 0xff00_0000 | c.tx } else if dark { 0xffe8b04b } else { 0xffa66e00 }, chosen: 0x1a00_0000 | ink & 0xff_ffff, dark, bare, fx: c.fx, kinds }; if fx.contains("picture") { all.over_picture() } else { all }
     }
+    /// The same words over a picture, where the ground is never even: the quiet ones speak up.
+    pub fn over_picture(mut self) -> Tones { self.faint = look::between(self.soft, self.ink, 0.2); self.soft = look::between(self.soft, self.ink, 0.62); self.body = look::between(self.body, self.ink, 0.6); self.hair2 = look::between(self.hair2, self.ink, 0.22); self }
     /// A box on glass: thinner glass, so what lies behind both still shows.
     pub fn inner(&self) -> u32 { thin(self.bar, 0.45) }
     /// The edge of glass, and where light falls on it.
@@ -158,7 +160,7 @@ impl Ui {
         let was = self.hot; self.aim();
         w.set_cursor(self.old.iter().rev().find(|h| h.id == self.hot).map_or(0, |h| h.cursor as i32));
         // Large pictures take megabytes, so they go soon after their page was left. Small ones may wait for it to come back.
-        if self.turn % 8 == 0 { let t = self.turn; self.cache.retain(|_, k| { let s = k.pic.i.size(); t - k.used < if s.width as u64 * s.height as u64 > 60_000 { 8 } else { 240 } }); }
+        if self.turn.is_multiple_of(8) { let t = self.turn; self.cache.retain(|_, k| { let s = k.pic.i.size(); t - k.used < if s.width as u64 * s.height as u64 > 60_000 { 8 } else { 240 } }); }
         again || was != self.hot
     }
     fn aim(&mut self) { self.hot = if self.held != 0 { self.held } else if !self.inside { 0 } else { self.old.iter().rev().find(|h| h.r.has(self.mouse)).map_or(0, |h| h.id) }; }

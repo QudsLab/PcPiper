@@ -5,7 +5,7 @@ use std::{net::{Ipv4Addr, Ipv6Addr}, ptr::null_mut};
 use windows_sys::Win32::{NetworkManagement::IpHelper::*, Networking::WinSock::*};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Neighbour { pub mac: String, pub ip: Ipv4Addr }
+pub struct Neighbour { pub mac: String, pub ip: Ipv4Addr, /** It answered a moment ago. Windows also remembers those that left long ago. */ pub sure: bool }
 
 fn mac(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02X}")).collect::<Vec<_>>().join(":") }
 
@@ -19,7 +19,7 @@ pub fn neighbours() -> Vec<Neighbour> {
             let ip = Ipv4Addr::from(r.Address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes());
             let known = (NlnsProbe..=NlnsReachable).contains(&r.State);
             if !known || r.PhysicalAddressLength != 6 || r.PhysicalAddress[0] & 1 == 1 || !ip.is_private() || !card_of(r.InterfaceIndex) { continue; }
-            out.push(Neighbour { mac: mac(&r.PhysicalAddress[..6]), ip });
+            out.push(Neighbour { mac: mac(&r.PhysicalAddress[..6]), ip, sure: r.State == NlnsReachable });
         }
         FreeMibTable(t.cast());
     }
@@ -68,6 +68,18 @@ pub fn ours6() -> Vec<(Ipv6Addr, u32)> {
     out
 }
 
+/// Asks these addresses once whether they are still there, and gives back who answered.
+pub fn ask(list: &[Ipv4Addr]) -> Vec<Neighbour> {
+    let mut cards = vec![];
+    unsafe { let mut t: *mut MIB_UNICASTIPADDRESS_TABLE = null_mut(); if GetUnicastIpAddressTable(AF_INET, &mut t) == 0 && !t.is_null() { for r in std::slice::from_raw_parts((*t).Table.as_ptr(), (*t).NumEntries as usize) { cards.push((u32::from(Ipv4Addr::from(r.Address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes())), r.OnLinkPrefixLength, r.InterfaceIndex)); } FreeMibTable(t.cast()); } }
+    let (next, out) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(vec![]));
+    std::thread::scope(|s| for _ in 0..list.len().min(8) { s.spawn(|| while let Some(ip) = list.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+        let n = u32::from(*ip); let Some(card) = cards.iter().find(|c| (1..=32).contains(&c.1) && card_of(c.2) && (c.0 ^ n) >> (32 - c.1) == 0) else { continue };
+        unsafe { let mut row: MIB_IPNET_ROW2 = std::mem::zeroed(); row.InterfaceIndex = card.2; row.Address.Ipv4.sin_family = AF_INET; row.Address.Ipv4.sin_addr.S_un.S_addr = u32::from_ne_bytes(ip.octets()); if ResolveIpNetEntry2(&mut row, std::ptr::null()) == 0 && row.PhysicalAddressLength == 6 { out.lock().unwrap_or_else(|e| e.into_inner()).push(Neighbour { mac: mac(&row.PhysicalAddress[..6]), ip: *ip, sure: true }); } }
+    }); });
+    out.into_inner().unwrap_or_else(|e| e.into_inner())
+}
+
 /// Asks every address of the own network who has it. At most 254 addresses for each card.
 pub fn ask_all() {
     let mut all = vec![];
@@ -109,6 +121,6 @@ mod tests {
     #[test]
     fn knows_the_own_network() {
         for n in super::neighbours() { assert_eq!(n.mac.len(), 17); assert!(n.ip.is_private()); }
-        if let Some(r) = super::router() { assert!(super::ours().iter().any(|o| !o.0.is_loopback()), "{r}"); }
+        if let Some(r) = super::router() { let l = super::ask(&[r]); assert!(l.iter().all(|n| n.ip == r && n.mac.len() == 17), "{l:?}");  assert!(super::ours().iter().any(|o| !o.0.is_loopback()), "{r}"); }
     }
 }

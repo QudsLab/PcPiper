@@ -2,20 +2,21 @@
 //! Programs of others that some ways out need. None of them is inside this program. When the person agrees, the
 //! official file for this kind of computer is taken from its maker, checked, and then used. Where the makers have
 //! none, that is said and nothing else is tried.
-use crate::{fyre, ovpn, tor, vpn, win::{fetch::{self, get}, process}, Res};
+use crate::{cloud, fyre, ovpn, tor, vpn, win::{fetch::{self, get}, process}, Res};
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::{Read, Write}, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex, MutexGuard, OnceLock}};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
-pub enum Id { Tor, Ovpn, Wire, Fyre }
+pub enum Id { Tor, Ovpn, Wire, Fyre, Cloud }
 /// What the person is told before anything is taken.
 #[derive(Serialize)]
 pub struct Part { pub id: Id, pub name: &'static str, pub maker: &'static str, pub what: &'static str, pub licence: &'static str, pub terms: &'static str, pub from: &'static str, pub size: &'static str, /** What installing it changes. */ pub changes: &'static str, pub admin: bool }
-pub const ALL: [Part; 4] = [
+pub const ALL: [Part; 5] = [
     Part { id: Id::Tor, name: "Tor", maker: "The Tor Project", what: "Finds the way through the Tor network. This is only the part without a browser.", licence: "Free, open source (BSD)", terms: "https://gitlab.torproject.org/tpo/core/tor/-/raw/main/LICENSE", from: "dist.torproject.org", size: "about 23 MB", changes: "It is unpacked into the folder of PcPiper. Nothing is installed.", admin: false },
     Part { id: Id::Ovpn, name: "OpenVPN Community", maker: "OpenVPN Inc.", what: "Makes the tunnel for profiles with an .ovpn file.", licence: "Free, open source (GPL 2)", terms: "https://openvpn.net/community-license/", from: "swupdate.openvpn.org", size: "about 6 MB", changes: "It adds a program and a network driver to Windows, without its own window and without a start at sign-in.", admin: true },
     Part { id: Id::Wire, name: "WireSock Secure Connect", maker: "NTKernel / WireSock", what: "Sends single apps through a WireGuard tunnel, also apps that ignore proxies.", licence: "Free for personal use only, not open source", terms: "https://www.wiresock.net/license/wiresock_eula", from: "wiresock.net", size: "about 19 MB", changes: "Its own installer opens and shows its terms. It adds a program and a network driver to Windows.", admin: true },
     Part { id: Id::Fyre, name: "ProxiFyre", maker: "Vadim Smirnov (WireSock)", what: "Takes in apps that ignore the proxy setting of Windows and brings them to a profile here.", licence: "Free, open source (AGPL 3)", terms: "https://github.com/wiresock/proxifyre/blob/main/LICENSE", from: "github.com/wiresock", size: "about 3 MB", changes: "It is unpacked into the folder of PcPiper. The first time, the installer of its network driver, Windows Packet Filter, opens as well.", admin: true },
+    Part { id: Id::Cloud, name: "cloudflared", maker: "Cloudflare", what: "Gives a program on this computer an address in the internet.", licence: "Free, open source (Apache 2)", terms: "https://github.com/cloudflare/cloudflared/blob/master/LICENSE", from: "github.com/cloudflare", size: if cfg!(windows) { "about 56 MB" } else if cfg!(target_os = "macos") { "about 22 MB" } else { "about 41 MB" }, changes: "It is one file in the folder of PcPiper. Nothing is installed.", admin: false },
 ];
 fn part(id: Id) -> &'static Part { ALL.iter().find(|p| p.id == id).unwrap() }
 
@@ -29,6 +30,8 @@ fn official(id: Id, os: &str, cpu: &str) -> Option<&'static str> {
         (Id::Ovpn, "windows", "x86_64") => "amd64", (Id::Ovpn, "windows", "aarch64") => "arm64", (Id::Ovpn, "windows", "x86") => "x86",
         (Id::Wire, "windows", "x86_64") => "windows_x64", (Id::Wire, "windows", "aarch64") => "windows_arm64", (Id::Wire, "windows", "x86") => "windows_x32",
         (Id::Fyre, "windows", "x86_64") => "x64", (Id::Fyre, "windows", "aarch64") => "ARM64", (Id::Fyre, "windows", "x86") => "x86",
+        (Id::Cloud, "windows", "x86_64" | "aarch64") => "cloudflared-windows-amd64.exe", (Id::Cloud, "windows", "x86") => "cloudflared-windows-386.exe", (Id::Cloud, "linux", "x86_64") => "cloudflared-linux-amd64", (Id::Cloud, "linux", "aarch64") => "cloudflared-linux-arm64",
+        (Id::Cloud, "macos", "x86_64") => "cloudflared-darwin-amd64.tgz", (Id::Cloud, "macos", "aarch64") => "cloudflared-darwin-arm64.tgz",
         _ => return None,
     })
 }
@@ -45,7 +48,7 @@ fn find(dir: &Path, name: &str, deep: u8) -> Option<PathBuf> {
     if deep == 0 { return None; }
     std::fs::read_dir(dir).ok()?.flatten().filter(|d| d.file_type().is_ok_and(|t| t.is_dir())).find_map(|d| find(&d.path(), name, deep - 1))
 }
-pub fn found(id: Id) -> Option<PathBuf> { match id { Id::Tor => tor::program(), Id::Ovpn => ovpn::program(), Id::Wire => vpn::program(), Id::Fyre => fyre::program() } }
+pub fn found(id: Id) -> Option<PathBuf> { match id { Id::Tor => tor::program(), Id::Ovpn => ovpn::program(), Id::Wire => vpn::program(), Id::Fyre => fyre::program(), Id::Cloud => cloud::program() } }
 
 #[derive(Serialize, Clone, Default)]
 pub struct Work { pub says: String, pub done: u64, pub total: u64 }
@@ -130,7 +133,7 @@ fn bring(id: Id, word: &str, temp: &Path, home: &Path) -> Res<()> {
         Id::Fyre => {
                         if !fyre::driver() {
                 says("Asking github.com for the driver");
-                let a = release("ndisapi", &format!(".{word}.msi"))?;
+                let a = release("wiresock", "ndisapi", &format!(".{word}.msi"))?;
                 let (file, held) = load(&a.url, &temp.join(&a.name), Some(&a.sum))?;
                 let who = fetch::signer(&file).ok_or("The driver is not signed by its maker, so it was not opened.")?;
                 says(&format!("The installer of the driver is open, signed by {who}"));
@@ -138,19 +141,26 @@ fn bring(id: Id, word: &str, temp: &Path, home: &Path) -> Res<()> {
                 if !fyre::driver() { return Err("The driver was not installed.".into()); }
             }
             says("Asking github.com");
-            let a = release("proxifyre", &format!("-{word}.zip"))?;
+            let a = release("wiresock", "proxifyre", &format!("-{word}.zip"))?;
             let (file, _held) = load(&a.url, &temp.join(&a.name), Some(&a.sum))?;
             unpack(&file, temp, home, &a.version, fyre::EXE)
+        }
+        Id::Cloud => {
+            says("Asking github.com"); let a = release("cloudflare", "cloudflared", word)?; let (file, held) = load(&a.url, &temp.join(&a.name), Some(&a.sum))?;
+            if word.ends_with(".tgz") { return unpack(&file, temp, home, &a.version, "cloudflared"); }
+            // It is the program itself.
+            let out = temp.join("new"); std::fs::create_dir_all(&out)?; let to = out.join(if cfg!(windows) { "cloudflared.exe" } else { "cloudflared" }); drop(held); std::fs::rename(&file, &to)?; #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o755))?; }
+            std::fs::write(out.join("version"), &a.version)?; if home.exists() { away(home)?; } Ok(std::fs::rename(out, home)?)
         }
     }
 }
 /// The newest file of a project. GitHub answers its API only 60 times an hour for one address, which all people behind
 /// a VPN share. Its ordinary page tells the same.
-fn release(repo: &str, end: &str) -> Res<Asset> {
-    let at = format!("https://github.com/wiresock/{repo}/releases/");
-    if let Ok(j) = page(&format!("https://api.github.com/repos/wiresock/{repo}/releases/latest")) { return asset(&j, &format!("{at}download/"), end); }
-    let tag = tag_of(&page(&format!("{at}latest"))?, repo).ok_or("Its maker shows no version now.")?;
-    asset_of(&page(&format!("{at}expanded_assets/v{tag}"))?, repo, &tag, end).ok_or_else(|| "Its maker shows no file with a checksum for this kind of computer now.".into())
+fn release(who: &str, repo: &str, end: &str) -> Res<Asset> {
+    let at = format!("https://github.com/{who}/{repo}/releases/");
+    if let Ok(j) = page(&format!("https://api.github.com/repos/{who}/{repo}/releases/latest")) { return asset(&j, &format!("{at}download/"), end); }
+    let tag = tag_of(&page(&format!("{at}latest"))?, who, repo).ok_or("Its maker shows no version now.")?;
+    asset_of(&page(&format!("{at}expanded_assets/{tag}"))?, who, repo, &tag, end).ok_or_else(|| "Its maker shows no file with a checksum for this kind of computer now.".into())
 }
 /// A short text of a page, up to 4 MB.
 fn page(url: &str) -> Res<String> {
@@ -203,7 +213,7 @@ fn unpack(file: &Path, temp: &Path, home: &Path, version: &str, must: &str) -> R
     says("Unpacking");
     let out = temp.join("new");
     std::fs::create_dir_all(&out)?;
-    let r = std::process::Command::new(fetch::system_folder().join("tar.exe")).arg("-xf").arg(file).arg("-C").arg(&out).creation_flags(0x0800_0000).output().map_err(|_| "This Windows has no program to unpack it.")?;
+    let r = std::process::Command::new(fetch::system_folder().join(if cfg!(windows) { "tar.exe" } else { "tar" })).arg("-xf").arg(file).arg("-C").arg(&out).creation_flags(0x0800_0000).output().map_err(|_| "This Windows has no program to unpack it.")?;
     if !r.status.success() || find(&out, must, 3).is_none() { return Err("The file could not be unpacked.".into()); }
     std::fs::write(out.join("version"), version)?;
     if home.exists() { away(home)?; }
@@ -242,14 +252,15 @@ fn asset(json: &str, at: &str, end: &str) -> Res<Asset> {
     Ok(Asset { name: name.into(), url: url.into(), sum: sum.into(), version })
 }
 
-fn tag_of(html: &str, repo: &str) -> Option<String> { let m = format!("/wiresock/{repo}/releases/tag/v"); let t: String = html.split_once(&m)?.1.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.').collect(); plain(&t).then_some(t) }
+/// With the "v" that some makers write in front.
+fn tag_of(html: &str, who: &str, repo: &str) -> Option<String> { let m = format!("/{who}/{repo}/releases/tag/"); let t: String = html.split_once(&m)?.1.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.').collect(); plain(t.trim_start_matches('v')).then_some(t) }
 /// The link to the file, and the first checksum after it, before the next link.
-fn asset_of(html: &str, repo: &str, version: &str, end: &str) -> Option<Asset> {
-    let mark = format!("href=\"/wiresock/{repo}/releases/download/v{version}/");
+fn asset_of(html: &str, who: &str, repo: &str, tag: &str, end: &str) -> Option<Asset> {
+    let mark = format!("href=\"/{who}/{repo}/releases/download/{tag}/");
     html.split(&mark).skip(1).find_map(|r| {
         let (name, after) = r.split_once('"')?;
         let sum = after.split_once("sha256:")?.1.get(..64)?;
-        (name.ends_with(end) && name.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) && sum.chars().all(|c| c.is_ascii_hexdigit())).then(|| Asset { name: name.into(), url: format!("https://github.com/wiresock/{repo}/releases/download/v{version}/{name}"), sum: sum.into(), version: version.into() })
+        (name.ends_with(end) && name.chars().all(|c| c.is_ascii_alphanumeric() || ".-_".contains(c)) && sum.chars().all(|c| c.is_ascii_hexdigit())).then(|| Asset { name: name.into(), url: format!("https://github.com/{who}/{repo}/releases/download/{tag}/{name}"), sum: sum.into(), version: tag.trim_start_matches('v').into() })
     })
 }
 
@@ -277,9 +288,9 @@ mod tests {
         assert_eq!(asset(&j("https://good/x"), "https://good/", "-x64.zip").unwrap().version, "2.12.0");
         assert!(asset(&j("https://bad/x"), "https://good/", "-x64.zip").is_err() && asset(&j("https://good/x"), "https://good/", "-ARM64.zip").is_err());
         let html = format!("<a href=\"/wiresock/p/releases/tag/v2.1\">..<a href=\"/wiresock/p/releases/download/v2.1/p-x86.zip\"> no sum <a href=\"/wiresock/p/releases/download/v2.1/p-x64.zip\"> <b>sha256:{s}</b>");
-        let t = tag_of(&html, "p").unwrap();
-        assert_eq!(asset_of(&html, "p", &t, "-x64.zip").unwrap(), Asset { name: "p-x64.zip".into(), url: "https://github.com/wiresock/p/releases/download/v2.1/p-x64.zip".into(), sum: s.clone(), version: "2.1".into() });
-        assert_eq!(asset_of(&html, "p", &t, "-x86.zip"), None); // never the sum of another file
+        let t = tag_of(&html, "wiresock", "p").unwrap();
+        assert_eq!(asset_of(&html, "wiresock", "p", &t, "-x64.zip").unwrap(), Asset { name: "p-x64.zip".into(), url: "https://github.com/wiresock/p/releases/download/v2.1/p-x64.zip".into(), sum: s.clone(), version: "2.1".into() });
+        assert_eq!(asset_of(&html, "wiresock", "p", &t, "-x86.zip"), None); // never the sum of another file
     }
     /// Asks the real makers, and takes the real Tor. Only by hand: `cargo test -- --ignored makers`.
     #[test]
@@ -300,7 +311,7 @@ mod tests {
         println!("{url} signed by {:?}", fetch::signer(&file));
         assert!(fetch::signer(&file).unwrap().contains("OpenVPN"));
         println!("WireSock {:?}", newest_wire(&page("https://wiresock.net/wiresock-secure-connect/download").unwrap(), "windows_x64").unwrap());
-        for (repo, end) in [("ndisapi", ".x64.msi"), ("proxifyre", "-x64.zip")] { println!("{:?}", release(repo, end).unwrap()); }
+        for (repo, end) in [("ndisapi", ".x64.msi"), ("proxifyre", "-x64.zip")] { println!("{:?}", release("wiresock", repo, end).unwrap()); }
         assert!(load("https://dist.torproject.org/robots.txt", &dir.join("x"), Some(&"0".repeat(64))).is_err());
         drop(_held);
         remove(Id::Tor).unwrap();

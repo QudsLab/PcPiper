@@ -26,7 +26,7 @@ pub fn badge(w: &slint::Window) {
         // The taskbar shows 24 points. A larger picture would be made smaller there, and look washed out.
         for (kind, size) in [(ICON_SMALL, 16.0), (ICON_BIG, 24.0)] { unsafe {
             let n = (size * k) as i32;
-            let i = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as *const u16, IMAGE_ICON, n, n, LR_SHARED);
+            let i = LoadImageW(GetModuleHandleW(std::ptr::null()), std::ptr::dangling::<u16>(), IMAGE_ICON, n, n, LR_SHARED);
             if !i.is_null() { SendMessageW(h.hwnd.get() as _, WM_SETICON, kind as usize, i as isize); }
         } }
     });

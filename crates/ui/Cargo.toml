@@ -26,3 +26,6 @@ slint = { version = "1.19", default-features = false, features = ["backend-andro
 
 [dev-dependencies]
 slint = { version = "1.19", default-features = false, features = ["backend-winit", "renderer-software"] }
+
+[lints]
+workspace = true

@@ -93,7 +93,7 @@ impl Under {
     fn line(&self, n: usize, w: usize, out: &mut Vec<[i32; 3]>) {
         let down = self.tones.len() / self.across; let place = |p: usize, most: usize| { let v = (p as f32 + 0.5) / SQUARE as f32 - 0.5; let i = v.floor().max(0.0) as usize; (i.min(most - 1), (i + 1).min(most - 1), ((v - i as f32).clamp(0.0, 1.0) * 256.0) as i32) };
         let (j, jj, v) = place(n, down); let at = |i: usize| -> [i32; 3] { let (a, b) = (self.tones[j * self.across + i], self.tones[jj * self.across + i]); std::array::from_fn(|c| a[c] * 256 + (b[c] - a[c]) * v) };
-        out.clear(); out.extend((0..w).map(|p| { let (i, ii, u) = place(p, self.across); (i, ii, u) }).scan((usize::MAX, usize::MAX, [0; 3], [0; 3]), |s, (i, ii, u)| { if (s.0, s.1) != (i, ii) { *s = (i, ii, at(i), at(ii)); } Some(std::array::from_fn(|c| (s.2[c] + ((s.3[c] - s.2[c]) * u >> 8)) >> 8)) }));
+        out.clear(); out.extend((0..w).map(|p| { let (i, ii, u) = place(p, self.across); (i, ii, u) }).scan((usize::MAX, usize::MAX, [0; 3], [0; 3]), |s, (i, ii, u)| { if (s.0, s.1) != (i, ii) { *s = (i, ii, at(i), at(ii)); } Some(std::array::from_fn(|c| (s.2[c] + (((s.3[c] - s.2[c]) * u) >> 8)) >> 8)) }));
     }
 }
 /// A few squares that are the same by chance would stand bright while all around them goes: only a large piece, such as a panel that stays, is kept.

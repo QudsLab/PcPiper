@@ -95,6 +95,8 @@ pub fn hsl(h: f32, s: f32, l: f32) -> u32 {
     let a = s * l.min(1.0 - l); let f = |n: f32| { let k = (n + h * 12.0).rem_euclid(12.0); ((l - a * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)) * 255.0).round() as u32 }; f(0.0) << 16 | f(8.0) << 8 | f(4.0)
 }
 /// How well words of one colour are seen on another, from 1 to 21.
+/// Part of the way from one colour to the other. It covers whatever is below, as both do.
+pub fn between(a: u32, b: u32, part: f32) -> u32 { let f = |s: u32| { let (a, b) = ((a >> s & 255) as f32, (b >> s & 255) as f32); ((a + (b - a) * part).round() as u32) << s }; 0xff00_0000 | f(16) | f(8) | f(0) }
 pub fn contrast(a: u32, b: u32) -> f32 {
     let light = |c: u32| [(16, 0.2126), (8, 0.7152), (0, 0.0722)].into_iter().map(|(s, k)| { let v = (c >> s & 255) as f32 / 255.0; k * if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } }).sum::<f32>();
     let (a, b) = (light(a), light(b)); (a.max(b) + 0.05) / (a.min(b) + 0.05)
@@ -116,11 +118,11 @@ pub fn dress<'a, W: ComponentHandle>(window: &'a W, theme: &str, pair: &str, fx:
     let (t, c) = colours(theme, pair, fx);
     let l = window.global::<crate::Look>();
     let of = |v: u32| Color::from_argb_encoded(0xff00_0000 | v);
-    l.set_page(of(t[0])); l.set_panel(of(t[1])); l.set_bar(of(t[2])); l.set_raise(of(t[3])); l.set_hair(of(t[4])); l.set_hair2(of(t[5]));
-    l.set_ink(of(t[6])); l.set_body(of(t[7])); l.set_soft(of(t[8])); l.set_faint(of(t[9])); l.set_land(of(t[10])); l.set_grid(of(t[11]));
+    l.set_page(of(t[0])); l.set_panel(of(t[1])); l.set_bar(of(t[2])); l.set_raise(of(t[3])); l.set_hair(of(t[4]));
+    l.set_ink(of(t[6])); l.set_land(of(t[10])); l.set_grid(of(t[11]));
     l.set_rx(of(c.rx)); l.set_tx(of(c.tx));
     let light = |s: u32| (c.rx >> s & 255) as f32; l.set_on_rx(of(if light(16) * 0.299 + light(8) * 0.587 + light(0) * 0.114 > 150.0 { 0x0c0c0d } else { 0xffffff }));
-    let n = crate::scene::Tones::of(theme, pair, fx); let (main, _, on_main) = n.main(); l.set_fill(of(n.fill())); l.set_on_fill(of(n.on_fill())); l.set_track(of(n.track())); l.set_knob(of(n.knob(true))); l.set_main(of(main)); l.set_on_main(of(on_main));
+    let n = crate::scene::Tones::of(theme, pair, fx); l.set_body(of(n.body)); l.set_soft(of(n.soft)); l.set_faint(of(n.faint)); l.set_hair2(of(n.hair2)); let (main, _, on_main) = n.main(); l.set_fill(of(n.fill())); l.set_on_fill(of(n.on_fill())); l.set_track(of(n.track())); l.set_knob(of(n.knob(true))); l.set_main(of(main)); l.set_on_main(of(on_main));
     // What is chosen: the ink, a tenth of it.
     l.set_chosen(of(t[6]).with_alpha(0.1));
     c

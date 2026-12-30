@@ -1,14 +1,27 @@
 [workspace]
 resolver = "2"
-members = ["crates/model", "crates/core", "crates/ui", "app", "native"]
-default-members = ["crates/core", "app"]
+members = ["crates/model", "crates/core", "crates/ui", "native"]
+default-members = ["crates/core", "native"]
+exclude = ["app"]
 
 [workspace.package]
-version = "0.0.3"
+version = "0.0.4"
 edition = "2021"
 license = "GPL-3.0-only"
 repository = "https://github.com/QudsLab/PcPiper"
 publish = false
+
+# `cargo clippy --workspace --all-targets -- -D warnings` has to be silent. Left out is only what is about the look of the code.
+[workspace.lints.clippy]
+possible_missing_else = "allow"
+chunks_exact_to_as_chunks = "allow"
+missing_transmute_annotations = "allow"
+unnecessary_cast = "allow"
+type_complexity = "allow"
+too_many_arguments = "allow"
+large_enum_variant = "allow"
+needless_range_loop = "allow"
+new_ret_no_self = "allow"
 
 [workspace.dependencies]
 whoisthere-core = { path = "crates/core" }
@@ -20,7 +33,7 @@ version = "0.61"
 features = [
     "Wdk_Graphics_Direct3D", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization",
     "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes",
-    "Win32_System_Threading", "Win32_System_Console", "Win32_System_SystemInformation", "Win32_System_Performance",
+    "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_SystemInformation", "Win32_System_Performance",
     "Win32_System_Services", "Win32_System_Time", "Win32_System_Com",
     "Win32_System_Diagnostics_Etw", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_NetManagement", "Win32_NetworkManagement_Dns",
     "Win32_NetworkManagement_Ndis", "Win32_NetworkManagement_WiFi", "Win32_Security_ExtensibleAuthenticationProtocol", "Win32_System_RemoteDesktop", "Win32_NetworkManagement_WindowsFilteringPlatform", "Win32_System_Rpc", "Win32_System_ProcessStatus", "Win32_Security_Cryptography", "Win32_Networking_WinSock", "Win32_Networking_WinInet", "Win32_Networking_WinHttp", "Win32_Security_WinTrust", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_System_LibraryLoader",

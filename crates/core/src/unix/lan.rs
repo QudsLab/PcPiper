@@ -4,25 +4,30 @@ use super::net::{cards as all, real};
 use std::{ffi::CStr, net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket}};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Neighbour { pub mac: String, pub ip: Ipv4Addr }
+pub struct Neighbour { pub mac: String, pub ip: Ipv4Addr, /** It answered a moment ago. The system also remembers those that left. */ pub sure: bool }
 
 /// "0:1b:2:.." as macOS writes it, or "00:1b:02:..".
 fn mac(s: &str) -> Option<String> { let b: Vec<u8> = s.split(':').map(|x| u8::from_str_radix(x, 16)).collect::<Result<_, _>>().ok()?; (b.len() == 6 && b[0] & 1 == 0 && b.iter().any(|x| *x != 0)).then(|| b.iter().map(|x| format!("{x:02X}")).collect::<Vec<_>>().join(":")) }
 /// Devices this computer has heard of lately. The system keeps this list itself, nothing is sent.
 #[cfg(target_os = "linux")]
 pub fn neighbours() -> Vec<Neighbour> {
-    std::fs::read_to_string("/proc/net/arp").unwrap_or_default().lines().skip(1).filter_map(|l| { let w: Vec<&str> = l.split_whitespace().collect(); let ip: Ipv4Addr = w.first()?.parse().ok()?; (ip.is_private() && real(w.get(5)?) && *w.get(2)? != "0x0").then_some(Neighbour { mac: mac(w.get(3)?)?, ip }) }).collect()
+    std::fs::read_to_string("/proc/net/arp").unwrap_or_default().lines().skip(1).filter_map(|l| { let w: Vec<&str> = l.split_whitespace().collect(); let ip: Ipv4Addr = w.first()?.parse().ok()?; (ip.is_private() && real(w.get(5)?) && *w.get(2)? != "0x0").then_some(Neighbour { mac: mac(w.get(3)?)?, ip, sure: false }) }).collect()
 }
 #[cfg(target_os = "macos")]
 pub fn neighbours() -> Vec<Neighbour> {
     // ? (192.168.1.1) at 0:11:22:33:44:55 on en0 ifscope [ethernet]
-    super::told("/usr/sbin/arp", &["-an"]).lines().filter_map(|l| { let ip: Ipv4Addr = l.split_once('(')?.1.split_once(')')?.0.parse().ok()?; let mut w = l.split_once(" at ")?.1.split_whitespace(); let m = mac(w.next()?)?; w.next(); (ip.is_private() && real(w.next()?)).then_some(Neighbour { mac: m, ip }) }).collect()
+    super::told("/usr/sbin/arp", &["-an"]).lines().filter_map(|l| { let ip: Ipv4Addr = l.split_once('(')?.1.split_once(')')?.0.parse().ok()?; let mut w = l.split_once(" at ")?.1.split_whitespace(); let m = mac(w.next()?)?; w.next(); (ip.is_private() && real(w.next()?)).then_some(Neighbour { mac: m, ip, sure: false }) }).collect()
 }
 pub fn cards() -> Vec<(String, String, Option<Ipv4Addr>)> { all().into_iter().filter(|c| c.up && !c.ip.is_loopback()).filter_map(|c| match c.ip { IpAddr::V4(i) => Some((c.name.clone(), c.name, Some(i))), _ => None }).collect() }
 pub fn card_ip(name: &str) -> Option<Ipv4Addr> { cards().into_iter().find(|c| c.0 == name)?.2 }
 /// Our own addresses on real network cards, with the length of the network part.
 pub fn ours() -> Vec<(Ipv4Addr, u8)> { all().into_iter().filter(|c| c.up && real(&c.name)).filter_map(|c| match c.ip { IpAddr::V4(i) if i.is_private() => Some((i, c.long)), _ => None }).collect() }
 pub fn ours6() -> Vec<(Ipv6Addr, u32)> { all().into_iter().filter(|c| c.up).filter_map(|c| match c.ip { IpAddr::V6(i) if !i.is_loopback() => Some((i, c.index)), _ => None }).collect() }
+/// Says a word to these addresses. The system then asks whether they are still there, and forgets those that do not answer.
+pub fn ask(list: &[Ipv4Addr]) -> Vec<Neighbour> {
+    let Ok(s) = UdpSocket::bind("0.0.0.0:0") else { return vec![] }; for a in list { let _ = s.send_to(&[0], (*a, 9)); } if list.is_empty() { return vec![]; } std::thread::sleep(std::time::Duration::from_secs(10));
+    neighbours().into_iter().filter(|n| list.contains(&n.ip)).map(|n| Neighbour { sure: true, ..n }).collect()
+}
 /// Says a word to every address of the own network, so the system has to ask who has it. At most 254 addresses for each card.
 pub fn ask_all() {
     let Ok(s) = UdpSocket::bind("0.0.0.0:0") else { return };

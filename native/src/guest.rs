@@ -88,6 +88,7 @@ pub fn answer(q: &Value) -> Result<Value, String> {
     }
     // The numbers go, and the record with them. Whoever agrees again later begins anew.
     if q == "forget" { s = json!({ "met": true, "parts": s["parts"] }); keep("guest", &s); sealed::forget(); }
+    if !q.is_null() { greet::again(); }
     // Nobody sits in front of the tour, which opens every page by itself.
     let ask = !asked(&s) && std::env::args().nth(1).as_deref() != Some("tour"); let you = person();
     Ok(json!({ "agreed": agreed(&s), "name": s["name"], "you": if you.is_empty() { perf::computer() } else { you }, "ask": ask, "hello": report::hello(), "all": ask || whose::on(), "parts": PARTS.map(|p| goes(&s, p)), "more": MORE.map(setting) }))

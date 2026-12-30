@@ -18,7 +18,7 @@ fn lists(dir: &Path) -> Vec<PathBuf> {
     let browser = browsers().into_iter().filter_map(|e| e.ancestors().nth(2).map(|d| d.join("Data").join("Tor")));
     let ours = dir.parent().and_then(|d| std::fs::read_dir(d).ok()).into_iter().flatten().flatten().map(|d| d.path());
     let mut all: Vec<_> = ours.chain(browser).filter_map(|d| Some((std::fs::metadata(d.join(LIST)).ok()?.modified().ok()?, d))).collect();
-    all.sort_by(|a, b| b.0.cmp(&a.0));
+    all.sort_by_key(|a| std::cmp::Reverse(a.0));
     all.into_iter().map(|d| d.1).collect()
 }
 fn seed(dir: &Path) {

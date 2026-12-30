@@ -13,6 +13,7 @@ ALL = [
     ('system', 'System', 'Processor, memory, graphics, disks, heat and network on one page.'),
     ('firewall', 'Firewall', 'A switch for each app, ads and trackers blocked, data limits and profiles.'),
     ('vpn', 'VPN', 'Tor, WireGuard, OpenVPN or a proxy, for the apps you choose.'),
+    ('tunnel', 'Tunnels', 'A program of your PC gets an address in the internet, and you see who opens it.'),
     ('disk', 'Disk', 'Where the room went: the whole drive as a tree and as a map.'),
     ('packets', 'Packets', 'Every packet in plain words, kept as long as you want.'),
     ('screens', 'Screens', 'Brightness, colours and evening light of every screen.'),

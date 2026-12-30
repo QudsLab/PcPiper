@@ -62,7 +62,7 @@ fn behind(cx: &Cx, state: &WallState) -> (bool, bool) {
     (s.ts as i64 - (last as i64) < 900 && open(&["chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "chromium.exe", "chrome", "chromium", "Google Chrome"]), open(&["firefox.exe", "firefox"]))
 }
 #[derive(Default)]
-pub struct Wall { /** 0 apps, 1 websites, 2 the own network. */ part: usize, cap: Cap, /** A name for a new profile is asked. */ naming: bool, /** The profile goes when it is pressed again. */ sure: Option<String>, state: Option<WallState>, devices: Option<Devices>, /** What was switched and is not told back yet. */ hopes: HashMap<String, bool>, /** Was added just now, so it stands first. Nothing is searched for it: that would hide all the others. */ added: Option<String>, /** What was searched before goes. */ clear: bool, /** Which kind of app is shown. */ tab: Option<usize> }
+pub struct Wall { /** 0 apps, 1 websites, 2 the own network. */ part: usize, cap: Cap, /** A name for a new profile is asked. */ naming: bool, /** The profile goes when it is pressed again. */ sure: Option<String>, state: Option<WallState>, devices: Option<Devices>, /** When each device was there. */ stays: Option<Stays>, /** The history of the devices is shown: one of `SPANS`. */ past: Option<usize>, /** Its hardware address. */ opened: String, /** The device that is looked at. */ one: Option<crate::device::Sheet>, /** What was switched and is not told back yet. */ hopes: HashMap<String, bool>, /** Was added just now, so it stands first. Nothing is searched for it: that would hide all the others. */ added: Option<String>, /** What was searched before goes. */ clear: bool, /** Which kind of app is shown. */ tab: Option<usize> }
 impl Wall {
     pub fn show_net(&mut self) { self.part = 2; }
     pub fn show_sites(&mut self) { self.part = 1; }
@@ -98,6 +98,7 @@ impl Wall {
         match (what, a) {
             ("state", Answer::Reply(Reply::Wall(w))) => { cx.paused = w.paused; self.state = Some(w); let ads = self.hopes.remove("\u{3}").filter(|_| cx.runs("wall", "Ads and trackers may come again.") || cx.runs("wall", ADS_ON)); self.hopes.clear(); if let Some(a) = ads { self.hopes.insert("\u{3}".into(), a); } }
             ("devices", Answer::Reply(Reply::Devices(d))) => { self.hopes.remove("\u{2}"); self.devices = Some(d); } ("find", _) => cx.stale("wall", "devices"),
+            ("stays", Answer::Reply(Reply::Stays(s))) => self.stays = Some(s), ("one stays" | "one talks", a @ Answer::Reply(_)) => if let Some(o) = &mut self.one { o.got(what, a); }, ("looked at", Answer::Reply(Reply::Done)) => cx.stale("wall", "devices"), ("stays" | "one stays" | "one talks", _) => {}
             ("add", Answer::Json(v)) => if let Some(t) = v["title"].as_str() { cx.say(format!("{t} is in the list now.")); self.added = Some(v["app"].as_str().unwrap_or("").into()); self.clear = true; cx.stale("shell", "met"); },
             (w, Answer::Bad(e)) => { self.hopes.clear(); if w != "devices" { cx.say(e); } cx.stale("wall", "state"); }
             (w, _) => { if !w.is_empty() { cx.say(w); } cx.stale("wall", "state"); cx.stale("wall", "devices"); }
@@ -162,26 +163,34 @@ impl Wall {
     }
     fn network(&mut self, ui: &mut Ui, cx: &mut Cx, bar: R, body: R) {
         cx.every("wall", "devices", 2.0, || Job::Ask(Request::Devices)); let Some(d) = self.devices.clone() else { return ui.loads(body, "Looking for devices") }; let t = ui.t; let mut bar = bar; if ui.press_r(id("find devices", 0), &mut bar, if d.looking { "Looking…" } else { "Look for devices" }, "", if d.looking { How::Off } else { How::Plain }) { cx.ask("wall", "find", Request::FindDevices); }
+        let span = self.past.map_or(SPANS[0].1, |i| SPANS[i].1); cx.every("wall", "stays", 15.0, || Job::Ask(Request::Stays { secs: span, mac: None })); if let Some(i) = ui.pick_r("devices as", &mut bar, &["Devices", "History"], usize::from(self.past.is_some())) { self.past = (i == 1).then_some(0); self.stays = None; cx.stale("wall", "stays"); } let mut opens = None;
         let number = |a: &str| a.split('.').map(|p| p.parse::<u32>().unwrap_or(999)).collect::<Vec<_>>(); let mut all: Vec<&Device> = d.all.iter().collect(); all.sort_by_key(|x| (!x.router, !x.new, number(&x.ip))); let now = cx.now; let (here, gone): (Vec<_>, Vec<_>) = all.into_iter().partition(|x| now - (x.last as f64) < 600.0);
         ui.flow(id("devices", 0), body, |ui, p| {
             let top = p.y; let mut p = r(p.x + 18.0, p.y + 4.0, p.w - 38.0, 1e6); let n = cols(p.w);
+            if let Some(k) = self.past { let mut c = p.cut_top(44.0); if let Some(i) = ui.pick_r("devices span", &mut c, &SPANS.map(|s| s.0), k) { self.past = Some(i); self.stays = None; cx.stale("wall", "stays"); } ui.title(c, "When each device was there", &d.all.len().to_string()); match &self.stays { None => ui.loads(p.cut_top(220.0), "Reading the history"), Some(s) => { let l: Vec<&Device> = here.iter().chain(&gone).copied().collect(); let h = p; opens = crate::device::history(ui, &l, s, &mut p, now); if s.all.is_empty() && p.y - h.y < 60.0 { ui.none(p, "Nothing is written down yet. It begins now, as long as PcPiper runs."); p.cut_top(56.0); } } } p.cut_top(14.0); return p.y - top; }
             for w in &d.warns { let c = p.cut_top(60.0); p.cut_top(12.0); ui.rect(c, thin(t.bad, 0.12), t.bad, 9.0); let mut b = r(c.x + 16.0, c.y, c.w - 26.0, c.h); if ui.press_r(id("trust", w), &mut b, "This is fine", "", How::Plain) { cx.ask("wall", "It counts as right from now on.", Request::Trust); } ui.sign("router", b.x, c.mid() - 11.0, 22.0, t.bad); let b = r(b.x + 34.0, b.y, b.w - 34.0, b.h); ui.word(r(b.x, c.y + 10.0, b.w, 20.0), &format!("{w}."), 14.0, t.ink); ui.word(r(b.x, c.y + 31.0, b.w, 19.0), "Until you know why, better do not sign in anywhere on this network.", 13.0, t.soft); }
             let c = p.cut_top(60.0); p.cut_top(16.0); ui.rect(c, t.inner(), t.hair, 9.0); ui.text(r(c.x + 16.0, c.y + 10.0, c.w - 90.0, 20.0), "Watch for copies of your Wi-Fi", 14.0, t.ink, B, AL); let sad = d.wifi && !d.wifi_error.is_empty(); ui.word(r(c.x + 16.0, c.y + 31.0, c.w - 90.0, 19.0), if sad { &d.wifi_error } else { "Your router is always watched. For Wi-Fi, Windows may count this as knowing your location." }, 13.0, if sad { t.fresh } else { t.soft });
             let on = self.hopes.get("\u{2}").copied().unwrap_or(d.wifi); if ui.toggle(id("wifi watch", 0), c.right() - 16.0, c.mid(), on, true, "Watch for copies of your Wi-Fi") { self.hopes.insert("\u{2}".into(), !on); cx.ask("wall", "", Request::WatchWifi { on: !on }); }
             for (name, l) in [("In your network now", &here), ("Not seen lately", &gone)] {
                 if l.is_empty() && name.starts_with("Not") { continue; } let h = p.cut_top(34.0); ui.title(h, name, &l.len().to_string()); if l.is_empty() { ui.none(p, if d.me.is_empty() { "This computer is not in a local network now." } else { "No other device so far. Look for devices asks every address of your network." }); p.cut_top(56.0); continue; }
                 for (i, x) in l.iter().enumerate() {
-                    let c = tile(p, i, n); if !ui.seen(c) { continue; } ui.rect(c, t.inner(), if x.new { t.fresh } else { t.hair }, 9.0); ui.rect(r(c.x + 14.0, c.mid() - 16.0, 32.0, 32.0), t.raise, 0, 8.0); ui.sign(if x.router { "router" } else { "devices" }, c.x + 20.0, c.mid() - 10.0, 20.0, t.ink); let title = if !x.name.is_empty() { &x.name } else if x.router { "Router" } else { "Without a name" };
-                    // An address that a phone makes up itself has one of these letters in the second place.
-                    let random = x.mac.as_bytes().get(1).is_some_and(|b| b"26AEae".contains(b)); let about = if x.new { "new today".into() } else if x.router && !x.name.is_empty() { "router".into() } else if random { "random address".into() } else { format!("since {}", day(x.first as f64).split(',').next().unwrap_or("")) };
-                    ui.word(r(c.x + 58.0, c.y + 11.0, c.w - 68.0, 20.0), title, 14.0, t.ink); ui.word(r(c.x + 58.0, c.y + 32.0, c.w - 68.0, 18.0), &format!("{}, {about}", x.ip), 12.0, t.soft); if ui.hit_as(id("device", &x.mac), c, 0).over { ui.tip(&[(x.mac.clone(), 0, true), (format!("Seen {}", ago(x.last as f64, now)), 0, false)]); }
+                    let c = r(p.x, p.y + (i / n) as f32 * (HIGH + 10.0), p.w, HIGH).col(i % n, n, 10.0); if !ui.seen(c) { continue; } if ui.spot(id("device", &x.mac), c, &crate::device::name(x), 9.0, 0, 0).click { opens = Some(x.mac.clone()); } let over = ui.is_over(id("device", &x.mac)); ui.rect(c, if over { t.raise } else { t.inner() }, if x.new { t.fresh } else { t.hair }, 9.0); ui.rect(r(c.x + 14.0, c.y + 14.0, 34.0, 34.0), t.raise, 0, 8.0); ui.sign(crate::device::sign_of(x), c.x + 21.0, c.y + 21.0, 20.0, t.ink); let title = crate::device::name(x); let random = crate::device::random(&x.mac); let made = [&x.told.maker, &x.told.model].into_iter().find(|s| !s.is_empty() && **s != title); let about = if x.new { "new today".into() } else if let Some(m) = made { m.clone() } else if x.router && title != "Router" { "router".into() } else if random { "random address".into() } else { format!("since {}", day(x.first as f64).split(',').next().unwrap_or("")) };
+                    ui.word(r(c.x + 60.0, c.y + 12.0, c.w - 70.0, 20.0), &title, 14.0, t.ink); ui.word(r(c.x + 60.0, c.y + 32.0, c.w - 70.0, 18.0), &format!("{}, {about}", x.ip), 12.0, t.soft);
+                    if let Some(s) = &self.stays { crate::device::strip(ui, r(c.x + 14.0, c.low() - 18.0, c.w - 28.0, 6.0), s.to - 86400, s.to, &s.watched, &crate::device::times(s, &x.mac)); } if over { ui.tip(&[(x.mac.clone(), 0, true), (format!("Seen {}", ago(x.last as f64, now)), 0, false), ("The line is its last 24 hours".into(), 0, false)]); }
                 }
-                p.cut_top(l.len().div_ceil(n) as f32 * (TILE + 10.0) + 10.0);
+                p.cut_top(l.len().div_ceil(n) as f32 * (HIGH + 10.0) + 10.0);
             }
             p.y - top
         });
+        if let Some(m) = opens { self.one = Some(crate::device::Sheet::new(&m)); self.opened = m; }
+        if let Some(x) = d.all.iter().find(|x| x.mac == self.opened) { if let Some(o) = &mut self.one { if o.draw(ui, cx, x) { self.one = None; } } }
     }
+    /// Opens one device, for pictures.
+    pub fn show_one(&mut self) { self.part = 2; if let Some(x) = self.devices.as_ref().and_then(|d| d.all.get(1)) { self.opened = x.mac.clone(); self.one = Some(crate::device::Sheet::new(&x.mac)); } }
+    pub fn show_past(&mut self) { self.part = 2; self.past = Some(1); self.stays = None; }
 }
+const HIGH: f32 = 84.0;
+const SPANS: [(&str, i64); 3] = [("24 hours", 86400), ("Week", 7 * 86400), ("Month", 30 * 86400)];
 
 #[cfg(test)]
 mod tests {

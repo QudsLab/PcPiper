@@ -361,4 +361,11 @@ mod tests {
         for seed in 0..3000u32 { let b: Vec<u8> = (0..90u32).map(|i| (seed.wrapping_mul(2654435761).wrapping_add(i.wrapping_mul(40503)) >> 7) as u8).collect(); dns(&b); server_name(&[&[22, 3, 1, 0, 80, 1][..], &b].concat()); parse(&[&[0x45][..], &b].concat()); }
         assert!(dns(&[&[0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0][..], &[0xc0, 12]].concat()).is_none(), "a name that points at itself");
     }
+    /// Whatever somebody in the network sends, reading it must not end the program.
+    #[test]
+    fn nothing_it_reads_stops_it() {
+        let ask = [&[1, 2, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0][..], &[7], b"example", &[3], b"com", &[0, 0, 1, 0, 1]].concat(); let good = [packet(true, 0, (50000, 53), &ask), packet(false, 24, (50000, 443), &hello("example.com")), packet(false, 24, (50000, 80), b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"), packet(true, 0, (68, 67), &[1; 300]), packet(true, 0, (137, 137), &[32; 80]), packet(false, 24, (50000, 445), &[0, 0, 0, 90, 0xfe, b'S', b'M', b'B', 0, 0, 0, 0]), packet(true, 0, (50000, 443), &[0xc3; 1200])];
+        let mut x = 0x9e37_79b9_7f4a_7c15u64; let mut any = |n: usize| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; (x >> 9) as usize % n.max(1) };
+        for i in 0..60_000 { let mut b = good[i % good.len()].clone(); for _ in 0..1 + any(6) { let at = any(b.len()); b[at] = any(256) as u8; } if any(3) == 0 { b.truncate(any(b.len() + 1)); } let _ = read(&b); let _ = foreign(&b, 1.0); }
+    }
 }

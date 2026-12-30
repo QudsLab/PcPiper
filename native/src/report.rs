@@ -49,7 +49,7 @@ fn hidden(w: &str) -> Option<&'static str> {
     // Our own files say where a mistake is.
     if [".rs", ".db"].iter().any(|e| host.ends_with(e)) && !host.contains(['/', '\\']) { return None; }
     let l: Vec<&str> = bare.split('.').collect(); let word = |s: &&str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_');
-    if l.len() > 1 && l.iter().all(|s| word(&s)) && l.last().is_some_and(|e| e.chars().count() > 1 && !e.chars().any(|c| c.is_ascii_digit())) { return Some("<server>"); }
+    if l.len() > 1 && l.iter().all(word) && l.last().is_some_and(|e| e.chars().count() > 1 && !e.chars().any(|c| c.is_ascii_digit())) { return Some("<server>"); }
     (w.len() >= 20 && w.chars().any(|c| c.is_ascii_digit()) && w.chars().all(|c| c.is_ascii_alphanumeric() || "+/=_-".contains(c))).then_some("<key>")
 }
 /// Where a folder begins in this line.

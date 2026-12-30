@@ -1,5 +1,15 @@
 # Changes
 
+## 0.0.4, 30 December 2026
+
+- Tunnels is a new page beside the VPN: a program of this computer gets an address in the internet with cloudflared, for everybody or only for certain e-mail addresses, or on your own domain. It shows who opened what. All tunnels close with PcPiper.
+- Your own network: every device has its kind, sign, maker, model, hardware address, open doors, and what it sends to and gets from this computer. Give it a name of your own. All of it is on one sheet without scrolling. History shows when each was there, day by day.
+- Words can be read over any picture you choose as the background. The glass in both upper corners is equally wide.
+- Disk: the map in full view fills the page and not the screen. The installer shows each step while it updates.
+- The first word to the server is tried again when it can not be reached: every minute, then less and less often.
+- Newer parts by others: SQLite and D-Bus without the problems that were known.
+- Packages say which build made them, and VirusTotal looks at every file.
+
 ## 0.0.3, 30 December 2026
 
 - Theme has a page of its own, with the look of the overlay beside it. "Grey" is a new pair of colours: with it the map, the kinds of files and all graphs are without colour.

@@ -45,7 +45,7 @@ use super::screens;
 pub fn stop() { TURN.fetch_add(1, Relaxed); }
 pub fn resume() {
     let turn = TURN.fetch_add(1, Relaxed) + 1; let mut p = plan(); if !p.on { return; } screens::evening(share(&p) * p.warm, true);
-    std::thread::spawn(move || { let mut n = 0u32; loop { std::thread::sleep(Duration::from_secs(15)); n += 1; if TURN.load(Relaxed) != turn { return; } if n % 4 == 0 { p = plan(); } let to = share(&p) * p.warm; if TURN.load(Relaxed) != turn { return; } screens::evening(to, n % 4 == 0); } });
+    std::thread::spawn(move || { let mut n = 0u32; loop { std::thread::sleep(Duration::from_secs(15)); n += 1; if TURN.load(Relaxed) != turn { return; } if n.is_multiple_of(4) { p = plan(); } let to = share(&p) * p.warm; if TURN.load(Relaxed) != turn { return; } screens::evening(to, n.is_multiple_of(4)); } });
 }
 
 #[test]

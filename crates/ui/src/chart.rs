@@ -87,7 +87,7 @@ pub fn wave(v: &[[f64; 2]], size: (f32, f32), scale: f32, kind: Kind, c: Colours
         return image(&m);
     }
     let step = w / v.len().max(1) as f32;
-    let wide = (step * 0.62).min(5.0).max(1.5);
+    let wide = (step * 0.62).clamp(1.5, 5.0);
     let inks = inks(c); let mut bars: Vec<PathBuilder> = inks.iter().map(|_| PathBuilder::new()).collect(); let n = inks.len() / 2;
     for (k, p) in v.iter().enumerate() {
         let mut y = base;

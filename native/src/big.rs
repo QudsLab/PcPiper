@@ -56,7 +56,7 @@ pub fn go(to: To) { if let Some(w) = WINDOW.get() { let _ = w.upgrade_in_event_l
 /// Colours and kinds of graphs, for the whole window.
 fn dress(w: &BigWindow, l: &Look) {
     // All of the Traffic page is about the network.
-    let c = look::dress(w, l.theme(), l.pair_of(look::NET), &l.fx()); let hair = look::colours(l.theme(), &l.pair, "").0[4];
+    let c = look::dress(w, l.theme(), l.pair_of(look::NET), &l.worn_fx()); let hair = look::colours(l.theme(), &l.pair, "").0[4];
     with(w, |p, w| { (p.colours, p.hair, p.kind, p.small) = (c, hair, l.graph, l.small); p.restyle(w); });
 }
 /// What the shell wants from the window.

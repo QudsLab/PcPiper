@@ -44,10 +44,30 @@ pub fn glass(v: &[[f32; 3]], sw: usize, each: usize, (w, h): (usize, usize), own
 #[test]
 fn words_can_be_read_on_any_glass() { for behind in [0.0f32, 90.0, 255.0] { for (own, dark) in [(0x1b1b1b, true), (0xf4f4f4, false)] { let o = glass(&[[behind; 3]; 80 * 50], 80, 3, (240, 150), own, 0.1, dark); assert_eq!(o.as_slice().len(), 240 * 150); assert!(o.as_slice().iter().all(|p| if dark { p.g < 98 } else { p.g > 157 }), "{behind} {dark}"); } } }
 
+/// How light a place looks, as a grey.
+fn light_of(v: [f32; 3]) -> f32 { let q = v.map(|q| (q.clamp(0.0, 255.0) / 255.0).powf(2.2)); (q[0] * 0.2126 + q[1] * 0.7152 + q[2] * 0.0722).powf(1.0 / 2.2) * 255.0 }
+/// Keeps glass on the side where the quiet words of a theme can be read: what is too light behind them gets darker, and the other way round.
+/// Light and dark still move in it, only closer together, so the picture stays a picture.
+struct Calm { dark: bool, /** The last grey on which they are easy to read. */ end: f32, /** From here on it is held back. */ knee: f32 }
+impl Calm {
+    fn of(t: &Tones) -> Calm {
+        let fits = |g: u32| crate::look::contrast(g << 16 | g << 8 | g, t.soft & 0xff_ffff) >= 4.6; let end = if t.dark { (0..256).take_while(|g| fits(*g)).last().unwrap_or(0) } else { (0..256).rev().take_while(|g| fits(*g)).last().unwrap_or(255) } as f32;
+        Calm { dark: t.dark, end, knee: if t.dark { end * 0.45 } else { 255.0 - (255.0 - end) * 0.45 } }
+    }
+    fn on(&self, v: [f32; 3]) -> [f32; 3] {
+        let was = light_of(v); let over = if self.dark { was - self.knee } else { self.knee - was }; if over <= 0.0 { return v; }
+        let room = (self.end - self.knee).abs().max(1.0); let to = room * (1.0 - (-over / room).exp());
+        // A colour keeps its shade: all three go the same way.
+        if self.dark { let k = (self.knee + to) / was.max(1.0); v.map(|q| q * k) } else { let k = (255.0 - self.knee + to) / (255.0 - was).max(1.0); v.map(|q| 255.0 - (255.0 - q) * k) }
+    }
+}
+
 /// The grounds one can choose, by the name that is kept and the one that is shown.
 pub const GROUNDS: [(&str, &str); 16] = [("terraces", "Terraces"), ("dunes", "Dunes"), ("ripples", "Ripples"), ("cells", "Cells"), ("honeycomb", "Honeycomb"), ("dots", "Dots"), ("weave", "Weave"), ("mist", "Mist"), ("waves", "Waves"), ("scales", "Scales"), ("facets", "Facets"), ("loops", "Loops"), ("grid", "Grid"), ("bricks", "Bricks"), ("stars", "Stars"), ("rain", "Rain")];
 /// Before the number of a picture of one's own.
 pub const OWN: &str = "own ";
+/// One's own picture lies there, and it can be opened.
+pub fn is_picture(name: &str) -> bool { name.starts_with(OWN) }
 /// Nothing on it: the colour of the theme, or the one that is named after it.
 pub const PLAIN: &str = "plain";
 /// Where the pictures come from, by their number. A file is only opened when the window needs it.
@@ -164,10 +184,10 @@ fn photo(t: &Tones, i: &image::RgbImage, name: &str, scale: f32, size: (f32, f32
     let mut ground = Buffer::new(w, h); for (o, p) in ground.make_mut_slice().iter_mut().zip(c.pixels()) { let v: [u8; 3] = std::array::from_fn(|k| (page[k] + (p.0[k] as f32 - page[k]) * much) as u8); *o = Rgb8Pixel::new(v[0], v[1], v[2]); } drop(c);
     // Behind the glass everything is soft, so it is blurred at a quarter of the size, which takes a sixteenth of the time.
     let (sw, sh) = ((w / 4).max(4), (h / 4).max(4)); let small = image::imageops::resize(&cut(i, sw, sh), sw, sh, image::imageops::FilterType::Triangle); let l: Vec<[f32; 3]> = small.pixels().map(|p| std::array::from_fn(|k| page[k] + (p.0[k] as f32 - page[k]) * much)).collect(); let l = blur(l, sw as usize, ((3.5 * scale) as usize).max(3), false);
-    let own = own * 0.62 + 0.38; let mut glass = Buffer::new(w, h); let (sw, sh) = (sw as usize, sh as usize);
+    let own = own * 0.62 + 0.38; let calm = Calm::of(t); let l: Vec<[f32; 3]> = l.into_iter().map(|v| calm.on(std::array::from_fn(|k| panel[k] * own + v[k] * (1.0 - own)))).collect(); let mut glass = Buffer::new(w, h); let (sw, sh) = (sw as usize, sh as usize);
     for (n, o) in glass.make_mut_slice().iter_mut().enumerate() {
         let (px, py) = (n % w as usize, n / w as usize); let (fx, fy) = ((px as f32 / 4.0 - 0.375).clamp(0.0, sw as f32 - 1.001), (py as f32 / 4.0 - 0.375).clamp(0.0, sh as f32 - 1.001)); let (ix, iy) = (fx as usize, fy as usize); let (dx, dy) = (fx - ix as f32, fy - iy as f32); let a = iy * sw + ix; let g = grain(px, py) * 1.6;
-        let c: [u8; 3] = std::array::from_fn(|k| { let v = (l[a][k] * (1.0 - dx) + l[a + 1][k] * dx) * (1.0 - dy) + (l[a + sw][k] * (1.0 - dx) + l[a + sw + 1][k] * dx) * dy; (panel[k] * own + v * (1.0 - own) + g).round().clamp(0.0, 255.0) as u8 }); *o = Rgb8Pixel::new(c[0], c[1], c[2]);
+        let c: [u8; 3] = std::array::from_fn(|k| { let v = (l[a][k] * (1.0 - dx) + l[a + 1][k] * dx) * (1.0 - dy) + (l[a + sw][k] * (1.0 - dx) + l[a + sw + 1][k] * dx) * dy; (v + g).round().clamp(0.0, 255.0) as u8 }); *o = Rgb8Pixel::new(c[0], c[1], c[2]);
     }
     Made { ground, glass, scale, size: (w as f32 / scale, h as f32 / scale) }
 }
@@ -205,11 +225,11 @@ impl Back {
     }
     /// A piece of it as frosted glass with round corners.
     pub fn glass(&self, at: R, t: &Tones, scale: f32) -> Image {
-        let (w, h) = (((at.w * scale).round() as usize).max(1), ((at.h * scale).round() as usize).max(1)); let (x0, y0) = ((at.x * scale).round(), (at.y * scale).round()); let panel = parts(t.panel); let own = if t.dark { 0.48 } else { 0.38 }; let round = ROUND * scale;
+        let (w, h) = (((at.w * scale).round() as usize).max(1), ((at.h * scale).round() as usize).max(1)); let (x0, y0) = ((at.x * scale).round(), (at.y * scale).round()); let panel = parts(t.panel); let own = if t.dark { 0.48 } else { 0.38 }; let round = ROUND * scale; let calm = Calm::of(t);
         let mut o = SharedPixelBuffer::<Rgba8Pixel>::new(w as u32, h as u32); let k = self.step as f32;
         for (i, p) in o.make_mut_slice().iter_mut().enumerate() {
             let (px, py) = (i % w, i / w); let (fx, fy) = (((x0 + px as f32) / k - 0.5).clamp(0.0, self.w as f32 - 1.001), ((y0 + py as f32) / k - 0.5).clamp(0.0, self.h as f32 - 1.001)); let (ix, iy) = (fx as usize, fy as usize); let (dx, dy) = (fx - ix as f32, fy - iy as f32); let a = iy * self.w + ix; let (r1, r2) = ((ix + 1 < self.w) as usize, if iy + 1 < self.h { self.w } else { 0 });
-            let g = grain(px, py) * 1.6; let c: [u8; 3] = std::array::from_fn(|j| { let l = &self.l; let v = (l[a][j] * (1.0 - dx) + l[a + r1][j] * dx) * (1.0 - dy) + (l[a + r2][j] * (1.0 - dx) + l[a + r2 + r1][j] * dx) * dy; (panel[j] * own + v * (1.0 - own) + g).round().clamp(0.0, 255.0) as u8 });
+            let g = grain(px, py) * 1.6; let c: [f32; 3] = std::array::from_fn(|j| { let l = &self.l; let v = (l[a][j] * (1.0 - dx) + l[a + r1][j] * dx) * (1.0 - dy) + (l[a + r2][j] * (1.0 - dx) + l[a + r2 + r1][j] * dx) * dy; panel[j] * own + v * (1.0 - own) }); let c = calm.on(c).map(|v| (v + g).round().clamp(0.0, 255.0) as u8);
             let (ex, ey) = (px as f32 + 0.5, py as f32 + 0.5); let (cx, cy) = (ex.clamp(round, (w as f32 - round).max(round)), ey.clamp(round, (h as f32 - round).max(round))); let out = (ex - cx).hypot(ey - cy) - round; let a = (0.5 - out).clamp(0.0, 1.0);
             // Slint takes the colours as they are, not yet thinned by the last number.
             *p = Rgba8Pixel::new(c[0], c[1], c[2], (a * 255.0) as u8);
@@ -228,6 +248,16 @@ mod tests {
         let small = shrink(f.get_ref()).unwrap(); let back = image::load_from_memory(&small).unwrap(); assert_eq!((back.width(), back.height()), (2560, 853)); assert!(shrink(b"no picture").is_err());
         let t = Tones::of("ash", "liquid", ""); keep_small(5, &small); assert_eq!((super::small(), small_of(5).size().width), (vec![5], 172)); from(move |n| (n == 5).then(|| small.clone())); let m = make(&t, "own 5 full", 1.0, (400.0, 300.0), ""); assert_eq!(m.size, (400.0, 300.0)); let (a, b) = lay(m); let (a, b) = (a.to_rgb8().unwrap(), b.to_rgb8().unwrap()); let (l, r) = (a.as_slice()[150 * 400 + 40], a.as_slice()[150 * 400 + 360]); assert!(l.r > 230 && l.b < 40 && r.b > 230 && r.r < 40); let g = b.as_slice()[150 * 400 + 40]; assert!(g.r > g.b + 40 && g.r < 150, "{g:?}");
         assert_eq!(corner(390.0, 290.0, 3).size().width, 12); drop_small(5); assert!(super::small().is_empty()); assert_eq!(make(&t, "own 6 full", 1.0, (400.0, 300.0), "").size, (SIZE, SIZE), "a lost picture is no trouble");
+    }
+    /// The quiet words too, on the glass over any picture, however bright it is, in every theme.
+    #[test]
+    fn words_can_be_read_over_every_picture() {
+        for (theme, dark, _) in crate::look::THEMES { for much in ["soft", "half", "full"] { for (glass, ..) in GLASS {
+            let t = Tones::of(theme, "sky", "").over_picture(); let mut i = image::RgbImage::new(160, 120); for (x, y, p) in i.enumerate_pixels_mut() { p.0 = match (x / 40 + y / 40) % 5 { 0 => [255; 3], 1 => [0; 3], 2 => [250, 220, 30], 3 => [20, 250, 60], _ => [30, 40, 250] }; }
+            let own = GLASS.iter().find(|g| g.0 == glass).unwrap().2; let m = photo(&t, &i, &format!("own 1 {much}"), 1.0, (320.0, 240.0), own);
+            let worst = m.glass.as_slice().iter().map(|p| crate::look::contrast((p.r as u32) << 16 | (p.g as u32) << 8 | p.b as u32, t.soft & 0xff_ffff)).fold(99.0, f32::min); assert!(worst >= 4.2, "{theme} {dark} {much} {glass} {worst}");
+            let l: Vec<u8> = m.glass.as_slice().iter().map(|p| p.g).collect(); assert!(glass == "solid" || much == "soft" || l.iter().max().unwrap() - l.iter().min().unwrap() > 8, "{theme}: nothing of the picture is left");
+        } } }
     }
     #[test]
     fn words_can_be_read_on_every_colour() {

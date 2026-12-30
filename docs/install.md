@@ -5,8 +5,8 @@ Take the newest file from [Releases](https://github.com/QudsLab/PcPiper/releases
 ## Linux
 
 ```bash
-sudo apt install ./PcPiper-linux-0.0.3-x64.deb      # Debian, Ubuntu, Mint
-sudo dnf install ./PcPiper-linux-0.0.3-x64.rpm      # Fedora
+sudo apt install ./PcPiper-linux-0.0.4-x64.deb      # Debian, Ubuntu, Mint
+sudo dnf install ./PcPiper-linux-0.0.4-x64.rpm      # Fedora
 ```
 
 It is then among your programs, and `pcpiper` opens it too. On a computer without a screen, `pcpiper headless` counts and keeps the history without a window; `systemctl --user enable --now pcpiper` does that at every start. [More](how-it-works.md#without-a-window). It needs no administrator rights to run. A newer package goes over the old one; `sudo apt remove pcpiper` takes it away and leaves your history in `~/.local/share/PcPiper`.

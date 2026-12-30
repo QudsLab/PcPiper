@@ -12,14 +12,15 @@ Security problems go [here](SECURITY.md), not into an issue.
 
 1. For anything large, open an issue first, so nobody works for nothing.
 2. Fork, make a branch, and keep one change in one pull request.
-3. Run `cargo test --workspace`. Some tests read your real hardware, so run them on Windows.
+3. Run `cargo test --workspace`. Some tests read your real hardware, so run them on Windows. What is new and more than small needs a test of its own in the same change.
+   Then run `cargo clippy --workspace --all-targets -- -D warnings`; it has to stay silent.
 4. Look at every page you changed at 1280 and at 1920 pixels, dark and light, and add a picture.
 
 The most important rule is in [DESIGN.md](DESIGN.md): **simple first.** What few people need goes behind one settings button.
 
 ## Where things are
 
-- `crates/core`: `win` asks Windows (`wall` blocks apps, `lan` finds devices), `engine` makes rates and history, `store` is the database, `vpn` runs WireSock, `relay`, `tor` and `ovpn` send apps through proxies, `fyre` runs ProxiFyre, `parts` fetches programs of others, `disk` measures drives, `ipc` is the pipe between window and collector.
+- `crates/core`: `win` asks Windows (`wall` blocks apps, `lan` finds devices), `engine` makes rates and history, `store` is the database, `vpn` runs WireSock, `relay`, `tor` and `ovpn` send apps through proxies, `fyre` runs ProxiFyre, `parts` fetches programs of others, `cloud` runs tunnels, `meet` gets to know devices, `disk` measures drives, `ipc` is the pipe between window and collector.
 - `crates/ui`: everything that is seen, drawn with Slint and tiny-skia. It knows nothing of Windows, so a phone can use it too.
 - `crates/model`: what core and window say to each other.
 - `native`: the program: its windows, the installer (`setup.rs`), and example data for pictures (`demo.rs`, `PCPIPER_DEMO=1` in a debug build).

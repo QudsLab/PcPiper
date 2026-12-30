@@ -99,7 +99,7 @@ fn place(w: &TrayWindow) {
 fn note(h: HWND, what: u32) {
     unsafe {
         let mut n: NOTIFYICONDATAW = std::mem::zeroed(); n.cbSize = size_of::<NOTIFYICONDATAW>() as u32; (n.hWnd, n.uID, n.uFlags, n.uCallbackMessage) = (h, 1, NIF_ICON | NIF_MESSAGE | NIF_TIP, TOLD);
-        let size = GetSystemMetrics(SM_CXSMICON); n.hIcon = LoadImageW(GetModuleHandleW(std::ptr::null()), 1 as *const u16, IMAGE_ICON, size, size, LR_SHARED); let t = wide("PcPiper"); n.szTip[..t.len()].copy_from_slice(&t); Shell_NotifyIconW(what, &n);
+        let size = GetSystemMetrics(SM_CXSMICON); n.hIcon = LoadImageW(GetModuleHandleW(std::ptr::null()), std::ptr::dangling::<u16>(), IMAGE_ICON, size, size, LR_SHARED); let t = wide("PcPiper"); n.szTip[..t.len()].copy_from_slice(&t); Shell_NotifyIconW(what, &n);
     }
 }
 unsafe extern "system" fn told(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {

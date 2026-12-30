@@ -157,9 +157,13 @@ impl Engine {
             Request::AskFirst { on } => done((|| { if on { lock(&self.shared.gate).wall.as_ref().map_err(|e| e.clone())?; } store().set("ask", if on { "true" } else { "false" }) })().map(|_| Reply::Done)),
             Request::Devices => done(self.devices().map(Reply::Devices)),
             Request::FindDevices => {
-                if !self.shared.looking.swap(true, Relaxed) { let s = Arc::downgrade(&self.shared); std::thread::spawn(move || { lan::ask_all(); note_devices(&s, &mut HashMap::new()); if let Some(s) = s.upgrade() { s.looking.store(false, Relaxed); } }); }
+                if !self.shared.looking.swap(true, Relaxed) { let s = Arc::downgrade(&self.shared); std::thread::spawn(move || { lan::ask_all(); note_devices(&s, &mut HashMap::new(), true); meet_all(&s); if let Some(s) = s.upgrade() { s.looking.store(false, Relaxed); } }); }
                 Reply::Done
             }
+            Request::Stays { secs, mac } => { let to = now(); done(store().stayed(to - secs.clamp(3600, 366 * 86400), to, mac.as_deref()).map(Reply::Stays)) }
+            Request::With { ip, secs } => done(store().talked(&ip, now() - secs).map(Reply::Talks)),
+            Request::NameDevice { mac, name, kind } => { let short = |s: String| s.trim().chars().take(40).collect::<String>(); done(store().name_device(&mac, name.map(short).as_deref(), kind.as_deref(), None).map(|_| Reply::Done)) }
+            Request::LookAt { mac } => done(self.look_at(&mac).map(|_| Reply::Done)),
             Request::Trust => { let mut n = lock(&self.shared.near); n.router.trust(); n.wifi.clear(); Reply::Done }
             Request::WatchWifi { on } => done((|| { store().set(WIFI, if on { "true" } else { "false" })?; let mut n = lock(&self.shared.near); n.wifi.clear(); n.error.clear(); Ok(Reply::Done) })()),
             Request::Lasting { on } => done((|| { let s = store(); let l: Vec<String> = if on { s.blocked()?.into_iter().map(|a| a.path).collect() } else { vec![] }; lock(&self.shared.gate).wall.as_mut().map_err(|e| e.clone())?.last(&l).map_err(say)?; s.set(LASTS, if on { "true" } else { "false" })?; Ok(Reply::Done) })()),
@@ -305,9 +309,16 @@ impl Engine {
     fn devices(&self) -> Res<Devices> {
         let (mut all, born) = { let s = lock(&self.shared.store); (s.devices()?, s.born()?) };
         let router = lan::router().map(|r| r.to_string());
-        for d in &mut all { d.router = Some(&d.ip) == router.as_ref() && d.last > now() - 86400; d.new = d.first > born + LEARN_SECS && d.first > now() - 86400; }
+        for d in &mut all { d.router = Some(&d.ip) == router.as_ref() && d.last > now() - 86400; d.new = d.first > born + LEARN_SECS && d.first > now() - 86400; if !d.sure { d.kind = crate::meet::kind(d).into(); } }
         let wifi = yes(&lock(&self.shared.store), WIFI); let n = lock(&self.shared.near);
         Ok(Devices { warns: [&n.router.bad, &n.wifi].into_iter().filter(|w| !w.is_empty()).cloned().collect(), wifi, wifi_error: n.error.clone(), looking: self.shared.looking.load(Relaxed), me: lan::ours().iter().map(|o| o.0.to_string()).collect(), all })
+    }
+
+    /// Takes about two seconds, and only one device is asked.
+    fn look_at(&self, mac: &str) -> Res<()> {
+        let d = lock(&self.shared.store).devices()?.into_iter().find(|d| d.mac == mac).ok_or("This device is not known any more.")?; let ip: std::net::Ipv4Addr = d.ip.parse()?;
+        if !ip.is_private() { return Err("Only devices of your own network are asked.".into()); } if !lan::ask(&[ip]).iter().any(|n| n.mac == mac) { return Err("It does not answer now. It may be off, asleep or away.".into()); }
+        let mut t = d.told; t.doors = crate::meet::doors(ip); t.at = now(); if t.name.is_empty() { t.name = crate::meet::windows_name(ip).unwrap_or_default(); } lock(&self.shared.store).name_device(mac, None, None, Some(&t))
     }
 
     /// The profiles, by number and name. The very first version had one without a number.
@@ -409,20 +420,41 @@ fn secret(id: &str) -> String { if id.is_empty() { "vpn".into() } else { format!
 
 /// Writes down who is in the network. New ones are asked for their name, known ones once an hour.
 /// Asking takes seconds, so nothing is held meanwhile: the file must be free as soon as the engine ends.
-fn note_devices(s: &Weak<Shared>, asked: &mut HashMap<String, Instant>) -> Option<()> {
-    for n in lan::neighbours() {
+/// Those that the system only remembers are asked whether they are still there, now and then: one small question for each.
+fn note_devices(s: &Weak<Shared>, asked: &mut HashMap<String, Instant>, ask: bool) -> Option<()> {
+    let mut here: Vec<_> = lan::neighbours(); let maybe: Vec<_> = here.iter().filter(|n| !n.sure).map(|n| n.ip).collect(); here.retain(|n| n.sure);
+    if ask {
+        let ours: Vec<u32> = lan::ours().iter().map(|o| u32::from(o.0) >> 8).collect(); let known = lock(&s.upgrade()?.store).devices().unwrap_or_default();
+        let mut l: Vec<std::net::Ipv4Addr> = known.iter().filter(|d| d.last > now() - 7 * 86400).filter_map(|d| d.ip.parse().ok()).filter(|i: &std::net::Ipv4Addr| ours.contains(&(u32::from(*i) >> 8))).chain(maybe).filter(|i| !here.iter().any(|n| n.ip == *i)).collect(); l.sort_unstable(); l.dedup(); l.truncate(128);
+        here.extend(lan::ask(&l));
+    }
+    { let s = s.upgrade()?; let r = lock(&s.store).stays("", "", now()); if let Err(e) = r { crate::note(&format!("The time was not written: {e}")); } }
+    for n in here {
         let new = asked.get(&n.mac).is_none_or(|t| t.elapsed().as_secs() > 3600);
         let name = if new { asked.insert(n.mac.clone(), Instant::now()); lan::name(n.ip) } else { String::new() };
         let s = s.upgrade().filter(|s| !s.stop.load(Relaxed))?;
-        let r = lock(&s.store).device(&n.mac, &n.ip.to_string(), &name, now());
+        let r = { let db = lock(&s.store); db.device(&n.mac, &n.ip.to_string(), &name, now()).and_then(|_| db.stays(&n.mac, &n.ip.to_string(), now())) };
         if let Err(e) = r { crate::note(&format!("The device was not written: {e}")); }
     }
     Some(())
 }
+/// After the person asked who is there: what the devices say about themselves.
+fn meet_all(s: &Weak<Shared>) -> Option<()> {
+    let ours: Vec<_> = lan::ours().into_iter().map(|o| o.0).collect(); let said = crate::meet::call(&ours); let all = lock(&s.upgrade()?.store).devices().ok()?; let here: Vec<_> = all.into_iter().filter(|d| d.last > now() - 300).collect();
+    let names: Vec<_> = std::thread::scope(|s| here.iter().take(100).map(|d| s.spawn(|| if d.name.is_empty() && d.told.name.is_empty() { d.ip.parse().ok().and_then(crate::meet::windows_name) } else { None })).collect::<Vec<_>>().into_iter().map(|t| t.join().ok().flatten()).collect());
+    let s = s.upgrade()?; for (d, name) in here.iter().zip(names.into_iter().chain(std::iter::repeat(None))) {
+        let mut t = d.told.clone(); if let Some(x) = d.ip.parse().ok().and_then(|i: std::net::Ipv4Addr| said.get(&i)) { (t.name, t.maker, t.model, t.about) = (x.name.clone(), x.maker.clone(), x.model.clone(), x.about.clone()); } else if let Some(n) = name { t.name = n; }
+        if t != d.told { if let Err(e) = lock(&s.store).name_device(&d.mac, None, None, Some(&t)) { crate::note(&format!("What a device said was not written: {e}")); } }
+    } Some(())
+}
 fn watch_devices(s: Weak<Shared>) {
+    let (mut round, mut waits) = (0u32, None::<std::sync::mpsc::Receiver<HashMap<String, Instant>>>);
     let (mut asked, mut next, mut look, mut air) = (HashMap::new(), Instant::now(), Instant::now(), Instant::now()); let (mut full, mut list) = (Instant::now() + Duration::from_secs(5), Instant::now() + Duration::from_secs(120));
     while s.upgrade().is_some_and(|s| !s.stop.load(Relaxed)) {
-        if Instant::now() >= next { note_devices(&s, &mut asked); next = Instant::now() + Duration::from_secs(30); }
+        if Instant::now() >= next { // Every third minute also those that may have left. The other watches do not wait for them.
+            if round % 6 == 0 { let (s, mut a) = (s.clone(), std::mem::take(&mut asked)); round += 1; next = Instant::now() + Duration::from_secs(30); let (tell, back) = std::sync::mpsc::channel(); std::thread::spawn(move || { note_devices(&s, &mut a, true); let _ = tell.send(a); }); waits = Some(back); }
+            else if let Some(b) = &waits { match b.try_recv() { Ok(a) => { asked = a; waits = None; } Err(std::sync::mpsc::TryRecvError::Disconnected) => waits = None, _ => {} } next = Instant::now() + Duration::from_secs(1); }
+            else { note_devices(&s, &mut asked, false); round += 1; next = Instant::now() + Duration::from_secs(30); } }
         if Instant::now() >= look { look = Instant::now() + Duration::from_secs(5); if watch_router(&s).is_none() { return; } }
         if Instant::now() >= full { full = Instant::now() + Duration::from_secs(30); let Some(s) = s.upgrade() else { return }; if let Err(e) = watch_limits(&s) { crate::note(&format!("The limits were not looked at: {e}")); } }
         if Instant::now() >= list { list = Instant::now() + Duration::from_secs(3600); let s = s.clone(); std::thread::spawn(move || { if let Some(s) = s.upgrade() { renew_ads(&s); } }); }

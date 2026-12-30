@@ -9,3 +9,6 @@ publish.workspace = true
 # Only words that the collector and the windows share, for every system.
 [dependencies]
 serde.workspace = true
+
+[lints]
+workspace = true

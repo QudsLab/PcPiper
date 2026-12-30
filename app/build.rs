@@ -35,7 +35,7 @@ pub fn main() {
 /// What Windows shows about the file: in its properties, in the Task Manager, and when it asks for permission.
 fn about() -> Vec<u8> {
     fn wide(s: &str) -> Vec<u8> { s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect() }
-    fn pad(v: &mut Vec<u8>) { while v.len() % 4 != 0 { v.push(0); } }
+    fn pad(v: &mut Vec<u8>) { while !v.len().is_multiple_of(4) { v.push(0); } }
     // Length, length of the value (text is counted in letters), kind, name, value, and what is inside.
     fn node(key: &str, text: bool, value: &[u8], inside: &[Vec<u8>]) -> Vec<u8> {
         let mut v = vec![0, 0];

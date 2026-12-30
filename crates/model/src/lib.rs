@@ -394,7 +394,24 @@ pub struct Device {
     pub router: bool,
     /// It came after this program already knew the network.
     pub new: bool,
+    /// The name and the kind the person gave it.
+    #[serde(default)] pub own: String,
+    /// One of router, phone, computer, tv, printer, storage, camera, speaker, game, home, or nothing.
+    #[serde(default)] pub kind: String,
+    /// The person chose the kind, it is no guess.
+    #[serde(default)] pub sure: bool,
+    #[serde(default)] pub told: Told,
 }
+/// What a device said about itself when it was asked.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Told { pub name: String, pub maker: String, pub model: String, pub about: String, /** Open ports. */ pub doors: Vec<u16>, /** When the ports were looked at. */ pub at: i64 }
+/// When a device was in the network, at one address.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Stay { pub mac: String, pub from: i64, pub to: i64, pub ip: String }
+/// `watched` is when this program looked at all.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Stays { pub from: i64, pub to: i64, pub watched: Vec<[i64; 2]>, pub all: Vec<Stay> }
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Devices { pub looking: bool, pub me: Vec<String>, pub all: Vec<Device>, /** What is wrong with the network now. */ #[serde(default)] pub warns: Vec<String>, /** Copies of the Wi-Fi network are looked for, and why that does not work. */ #[serde(default)] pub wifi: bool, #[serde(default)] pub wifi_error: String }
 
@@ -451,6 +468,14 @@ pub enum Request {
     AskFirst { on: bool },
     Devices,
     FindDevices,
+    /// When which device was in the network, or only one of them.
+    Stays { secs: i64, mac: Option<String> },
+    /// What this computer exchanged with an address of the own network.
+    With { ip: String, secs: i64 },
+    /// The person gives a device a name or a kind. Empty: as it was found.
+    NameDevice { mac: String, name: Option<String>, kind: Option<String> },
+    /// Asks one device what it is and which doors are open.
+    LookAt { mac: String },
     /// The person knows why the router or the Wi-Fi is another one.
     Trust,
     /// Looks for copies of the own Wi-Fi network.
@@ -513,6 +538,7 @@ pub enum Reply {
     Wall(WallState),
     Programs(Vec<Named>),
     Devices(Devices),
+    Stays(Stays),
     Vpn(VpnState),
     Ovpn(Vec<Tunneled>),
     Setting(Option<String>),

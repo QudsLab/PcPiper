@@ -39,7 +39,7 @@ mod tools;
 mod tour;
 #[cfg_attr(unix, path = "unix/tray.rs")]
 mod tray;
-mod update; mod whose;
+mod update; mod whose; mod greet;
 
 use desk::{badge, first, menu_theme, old_runs, round, select, show_other, tidy};
 use pcpiper_ui::{graph::Point, traffic::Wish, BigWindow, SmallWindow};
@@ -163,7 +163,7 @@ fn start(only_small: bool) -> Result<(), slint::PlatformError> {
     if let Some(dir) = tour::wanted() { let (b, s) = both.clone(); std::thread::spawn(move || tour::go(dir, b, s)); }
     std::thread::spawn(move || work_on(both.0, both.1, wake));
     std::thread::spawn(mcp::resume);
-    if !example() { std::thread::spawn(tools::resume); std::thread::spawn(update::resume); std::thread::spawn(report::resume); std::thread::spawn(whose::resume); std::thread::spawn(remote::resume); std::thread::spawn(setup::wait_to_close); #[cfg(windows)] std::thread::spawn(tray::mend); std::thread::spawn(setup::wait_for_links); std::thread::spawn(tray::wait); }
+    if !example() { std::thread::spawn(tools::resume); std::thread::spawn(update::resume); std::thread::spawn(report::resume); std::thread::spawn(greet::resume); std::thread::spawn(whose::resume); std::thread::spawn(remote::resume); std::thread::spawn(setup::wait_to_close); #[cfg(windows)] std::thread::spawn(tray::mend); std::thread::spawn(setup::wait_for_links); std::thread::spawn(tray::wait); }
     slint::run_event_loop_until_quit()?;
     tray::close(); mcp::stop();
     if !example() { tools::close(); tunnels::close(); }

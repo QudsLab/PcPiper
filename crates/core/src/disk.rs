@@ -223,7 +223,7 @@ impl Shared {
 }
 impl Drop for Scan { fn drop(&mut self) { self.0.stop.store(true, Relaxed); self.0.more.notify_all(); } }
 
-fn path(f: &[Folder], mut i: u32) -> Option<String> { let mut p = vec![&*f.get(i as usize)?.name]; while i != 0 { i = f[i as usize].up; p.push(&f[i as usize].name); } p.reverse(); Some(p.join(&SEP.to_string())) }
+fn path(f: &[Folder], mut i: u32) -> Option<String> { let mut p = vec![&*f.get(i as usize)?.name]; while i != 0 { i = f[i as usize].up; p.push(&f[i as usize].name); } p.reverse(); Some(p.join(std::path::MAIN_SEPARATOR_STR)) }
 /// The files below 1 MB of this one folder by their names too: the scan only counted them.
 fn small_ones(p: &mut Piece, dir: &str) {
     if p.k.is_empty() && p.f > 0 { p.k.push(Piece { s: p.s, f: p.f, m: p.f, t: p.t, ..Default::default() }); }
@@ -338,7 +338,7 @@ fn work(s: &Shared) {
         let mut i = at as usize;
         loop { let f = &mut w.folders[i]; f.size += own.size; f.files += own.files; f.dirs += own.dirs; f.changed = f.changed.max(own.changed); for k in 0..7 { f.kinds[k] += (sorts[k] as f64 / MB) as f32; } if i == 0 { break; } i = f.up as usize; }
         seen += 1;
-        if seen % 256 == 0 { merge(&mut w, &mut kinds); }
+        if seen.is_multiple_of(256) { merge(&mut w, &mut kinds); }
         w.busy -= 1;
         s.more.notify_all();
     }

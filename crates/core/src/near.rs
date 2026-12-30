@@ -39,7 +39,7 @@ pub fn twin(now: &Air, near: &[Air], known: &mut HashMap<String, Known>) -> (Opt
 
 #[test]
 fn notices_another_router() {
-    let (a, z) = (Ipv4Addr::new(192, 168, 0, 5), Ipv4Addr::new(192, 168, 0, 1)); let n = |ip: [u8; 4], mac: &str| Neighbour { mac: mac.into(), ip: ip.into() }; let t = Instant::now(); let s = |n: u64| t + Duration::from_secs(n); let mut r = Router::default();
+    let (a, z) = (Ipv4Addr::new(192, 168, 0, 5), Ipv4Addr::new(192, 168, 0, 1)); let n = |ip: [u8; 4], mac: &str| Neighbour { mac: mac.into(), ip: ip.into(), sure: true }; let t = Instant::now(); let s = |n: u64| t + Duration::from_secs(n); let mut r = Router::default();
     let good = [n([192, 168, 0, 1], "AA"), n([192, 168, 0, 9], "BB")]; let bad = [n([192, 168, 0, 1], "BB"), n([192, 168, 0, 9], "BB")];
     assert_eq!(r.step(&[a], Some(z), &good, s(0)), None); assert_eq!(r.step(&[a], Some(z), &good, s(5)), None); let w = r.step(&[a], Some(z), &bad, s(10)).unwrap(); assert!(w.ends_with("is now BB, the device at 192.168.0.9"), "{w}"); assert_eq!((r.step(&[a], Some(z), &bad, s(15)), r.bad.is_empty()), (None, false)); assert_eq!((r.step(&[a], Some(z), &good, s(20)), r.bad.as_str()), (None, ""));
     // Somewhere else, after a pause, or because the person said so, it is right.

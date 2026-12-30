@@ -63,6 +63,10 @@ pub struct Store { db: Connection, ids: HashMap<String, i64> }
 const FINE_PARTS: i64 = 400;
 /// What was told about an address is asked anew after a month; after this long without that it is forgotten.
 const KEEP_WHOSE: i64 = 90 * 86400;
+/// A device that did not answer for so long was away. Phones sleep for minutes.
+const STAY_GAP: i64 = 900;
+/// So long after the last look this program did not run.
+const WATCH_GAP: i64 = 300;
 impl Store {
     /// The speed tests of earlier versions get a line of their own.
     pub fn sort_out(&mut self) -> Res<usize> { crate::tested::sort_out(&mut self.db) }
@@ -80,6 +84,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS event(id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, kind TEXT NOT NULL, app INTEGER NOT NULL, detail TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS blocked(app INTEGER PRIMARY KEY, since INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, last INTEGER, remote TEXT NOT NULL DEFAULT '');
             CREATE TABLE IF NOT EXISTS device(mac TEXT PRIMARY KEY, ip TEXT NOT NULL, name TEXT NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS device_own(mac TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL DEFAULT '', told TEXT NOT NULL DEFAULT '') WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS stay(mac TEXT, begin INTEGER, till INTEGER NOT NULL, ip TEXT NOT NULL, PRIMARY KEY(mac, begin)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS address(ip TEXT PRIMARY KEY, at INTEGER NOT NULL, owner TEXT NOT NULL, data TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS secret(key TEXT PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;")?;
@@ -237,8 +243,26 @@ impl Store {
         self.db.prepare_cached("INSERT INTO device VALUES(?1, ?2, ?3, ?4, ?4) ON CONFLICT DO UPDATE SET ip = excluded.ip, last = excluded.last, name = CASE excluded.name WHEN '' THEN name ELSE excluded.name END")?.execute(params![mac, ip, name, ts])?;
         Ok(())
     }
+    /// It is in the network at this moment. A phone sleeps for minutes, so short gaps count as stayed. An empty `mac` stands for this program looking.
+    pub fn stays(&self, mac: &str, ip: &str, ts: i64) -> Res<()> {
+        use rusqlite::OptionalExtension; let gap = if mac.is_empty() { WATCH_GAP } else { STAY_GAP }; let last: Option<(i64, i64, String)> = self.db.prepare_cached("SELECT begin, till, ip FROM stay WHERE mac = ?1 ORDER BY begin DESC LIMIT 1")?.query_row([mac], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
+        match last { Some((b, t, i)) if i == ip && ts - t <= gap && ts >= b => { self.db.prepare_cached("UPDATE stay SET till = MAX(till, ?3) WHERE mac = ?1 AND begin = ?2")?.execute(params![mac, b, ts])?; } _ => { self.db.prepare_cached("INSERT INTO stay VALUES(?1, ?2, ?2, ?3) ON CONFLICT DO UPDATE SET ip = excluded.ip")?.execute(params![mac, ts, ip])?; } } Ok(())
+    }
+    pub fn stayed(&self, from: i64, to: i64, mac: Option<&str>) -> Res<Stays> {
+        let mut all: Vec<Stay> = self.db.prepare_cached("SELECT mac, begin, till, ip FROM stay WHERE till >= ?1 AND begin <= ?2 AND (?3 IS NULL OR mac = ?3 OR mac = '') ORDER BY begin LIMIT 20000")?.query_map(params![from, to, mac], |r| Ok(Stay { mac: r.get(0)?, from: r.get(1)?, to: r.get(2)?, ip: r.get(3)? }))?.collect::<Result<_, _>>()?;
+        let watched = all.iter().filter(|s| s.mac.is_empty()).map(|s| [s.from, s.to]).collect(); all.retain(|s| !s.mac.is_empty()); Ok(Stays { from, to, watched, all })
+    }
+    pub fn name_device(&self, mac: &str, name: Option<&str>, kind: Option<&str>, told: Option<&Told>) -> Res<()> {
+        self.db.execute("INSERT INTO device_own(mac) VALUES(?1) ON CONFLICT DO NOTHING", [mac])?; let told = told.map(serde_json::to_string).transpose()?;
+        self.db.execute("UPDATE device_own SET name = IFNULL(?2, name), kind = IFNULL(?3, kind), told = IFNULL(?4, told) WHERE mac = ?1", params![mac, name, kind, told])?; Ok(())
+    }
+    /// What went between this computer and one address, by app and port.
+    pub fn talked(&self, ip: &str, from: i64) -> Res<Vec<Talk>> {
+        Ok(self.db.prepare_cached("SELECT p.key, p.title, p.path, remote, ip, port, udp, MIN(first), MAX(last), SUM(rx), SUM(tx) FROM talk t JOIN app p ON p.id = t.app WHERE step = ?1 AND ts >= ?2 AND ip = ?3 GROUP BY t.app, port, udp ORDER BY SUM(rx) + SUM(tx) DESC LIMIT 60")?
+            .query_map(params![HOUR, from / HOUR * HOUR, ip], |r| Ok(Talk { app: r.get(0)?, title: r.get(1)?, path: r.get(2)?, remote: r.get(3)?, ip: r.get(4)?, country: String::new(), owner: String::new(), port: r.get(5)?, udp: r.get(6)?, first: r.get(7)?, last: r.get(8)?, rx: r.get(9)?, tx: r.get(10)? }))?.collect::<Result<_, _>>()?)
+    }
     pub fn devices(&self) -> Res<Vec<Device>> {
-        let out = self.db.prepare_cached("SELECT mac, ip, name, first, last FROM device ORDER BY last DESC, ip LIMIT 1000")?.query_map([], |r| Ok(Device { mac: r.get(0)?, ip: r.get(1)?, name: r.get(2)?, first: r.get(3)?, last: r.get(4)?, router: false, new: false }))?.collect::<Result<_, _>>()?;
+        let out = self.db.prepare_cached("SELECT mac, ip, d.name, first, last, IFNULL(o.name, ''), IFNULL(o.kind, ''), IFNULL(o.told, '') FROM device d LEFT JOIN device_own o USING(mac) ORDER BY last DESC, ip LIMIT 1000")?.query_map([], |r| Ok(Device { mac: r.get(0)?, ip: r.get(1)?, name: r.get(2)?, first: r.get(3)?, last: r.get(4)?, router: false, new: false, own: r.get(5)?, sure: r.get_ref(6)?.as_str().is_ok_and(|s| !s.is_empty()), kind: r.get(6)?, told: serde_json::from_str(r.get_ref(7)?.as_str().unwrap_or("")).unwrap_or_default() }))?.collect::<Result<_, _>>()?;
         Ok(out)
     }
 
@@ -297,7 +321,7 @@ impl Store {
     pub fn forget_old(&self, now: i64) -> Res<()> {
         let long = self.keeps().map_or(i64::MIN / 4, |k| now - k);
         self.db.execute("DELETE FROM address WHERE at < ?1", [now - KEEP_WHOSE])?;
-        self.db.execute("DELETE FROM app_time WHERE ts < ?1", [long])?;
+        self.db.execute("DELETE FROM app_time WHERE ts < ?1", [long])?; self.db.execute("DELETE FROM stay WHERE till < ?1", [long])?;
         self.db.execute("DELETE FROM part WHERE ts < ?1 OR ts < ?2 AND ts / 60 % 10 != 0", [long, now - 2 * 86400])?;
         for t in ["host_use", "app_use"] { for (step, keep) in [(FINE, now - KEEP_FINE), (COARSE, long)] { self.db.execute(&format!("DELETE FROM {t} WHERE step = ?1 AND ts < ?2"), params![step, keep])?; } }
         self.db.execute("DELETE FROM each WHERE ts < ?1", [(now - self.keeps_each()) * 1000])?;
@@ -483,6 +507,11 @@ mod tests {
         s.device("AA", "10.0.0.3", "", 8).unwrap();
         let d = &s.devices().unwrap()[0];
         assert_eq!((d.ip.as_str(), d.name.as_str(), d.first, d.last), ("10.0.0.3", "phone", 5, 8));
+        // It came, slept for a moment, went, came back, and got another address.
+        for (t, ip) in [(1000, "a"), (1030, "a"), (1700, "a"), (9000, "a"), (9030, "b")] { s.stays("AA", ip, t).unwrap(); } for t in [1000, 1030, 1100, 9000] { s.stays("", "", t).unwrap(); }
+        let l = s.stayed(0, 10000, Some("AA")).unwrap(); assert_eq!(l.all.iter().map(|s| (s.from, s.to, s.ip.as_str())).collect::<Vec<_>>(), [(1000, 1700, "a"), (9000, 9000, "a"), (9030, 9030, "b")]); assert_eq!(l.watched, [[1000, 1100], [9000, 9000]]);
+        assert!(s.stayed(2000, 8000, None).unwrap().all.is_empty() && s.stayed(0, 10000, Some("BB")).unwrap().all.is_empty());
+        s.name_device("AA", Some("Mine"), None, None).unwrap(); s.name_device("AA", None, Some("phone"), Some(&Told { model: "One".into(), ..Default::default() })).unwrap(); let d = &s.devices().unwrap()[0]; assert_eq!((d.own.as_str(), d.kind.as_str(), d.sure, d.told.model.as_str(), d.name.as_str()), ("Mine", "phone", true, "One", "phone"));
         s.keep_secret("vpn", Some(b"key")).unwrap();
         assert_eq!(s.secret("vpn").unwrap().unwrap(), b"key");
         assert_ne!(s.db.query_row("SELECT value FROM secret", [], |r| r.get::<_, Vec<u8>>(0)).unwrap(), b"key");

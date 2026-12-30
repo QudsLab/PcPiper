@@ -83,8 +83,8 @@ mod tests {
     }
     #[test]
     fn each_place_keeps_what_it_said() {
-        let r = |d: f64| -> serde_json::Map<String, Value> { [("fast".to_string(), json!({ "down": d, "low": 3.14159, "server": "Netflix,\u{7} Berlin", "other": 1 })), ("speedtest".into(), json!({ "error": "x".repeat(900) }))].into_iter().collect() };
-        let v = with(&Value::Null, 32, &r(5.0), |_| true); assert_eq!(v["32"]["fast"], json!({ "down": 5.0, "low": 3.142, "server": "Netflix, Berlin" })); assert_eq!(v["32"]["speedtest"]["error"].as_str().unwrap().len(), 160);
+        let r = |d: f64| -> serde_json::Map<String, Value> { [("fast".to_string(), json!({ "down": d, "low": 2.34567, "server": "Netflix,\u{7} Berlin", "other": 1 })), ("speedtest".into(), json!({ "error": "x".repeat(900) }))].into_iter().collect() };
+        let v = with(&Value::Null, 32, &r(5.0), |_| true); assert_eq!(v["32"]["fast"], json!({ "down": 5.0, "low": 2.346, "server": "Netflix, Berlin" })); assert_eq!(v["32"]["speedtest"]["error"].as_str().unwrap().len(), 160);
         // One that left the list goes from here too, and a part never becomes too long for a setting.
         assert!(with(&v, 48, &r(6.0), |t| t != 32)["32"].is_null()); let mut v = Value::Null; for i in 0..400 { v = with(&v, i * PARTS, &r(i as f64), |_| true); } assert!(v.to_string().len() < ROOM && v[(399 * PARTS).to_string()].is_object() && v["0"].is_null());
     }

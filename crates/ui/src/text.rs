@@ -54,6 +54,6 @@ pub fn when(ts: f64, span: f64) -> String { moment(ts, span, zone()) }
 pub fn ago(ts: f64, now: f64) -> String { let s = (now - ts).max(0.0) as i64; if s < 60 { "now".into() } else if s < 3600 { format!("{} min ago", s / 60) } else if s < 86400 { format!("{} h ago", s / 3600) } else { day(ts) } }
 pub fn lasting(s: f64) -> String { let s = s.max(0.0) as i64; let (d, h, m) = (s / 86400, s % 86400 / 3600, s % 3600 / 60); if d > 0 { format!("{d}d {h}h") } else if h > 0 { format!("{h}h {m}m") } else { format!("{m}m") } }
 /// 12,345
-pub fn count(n: u64) -> String { let s = n.to_string(); s.char_indices().flat_map(|(i, c)| (i > 0 && (s.len() - i) % 3 == 0).then_some(',').into_iter().chain([c])).collect() }
+pub fn count(n: u64) -> String { let s = n.to_string(); s.char_indices().flat_map(|(i, c)| (i > 0 && (s.len() - i).is_multiple_of(3)).then_some(',').into_iter().chain([c])).collect() }
 #[test]
 fn counts_and_lasts() { assert_eq!([count(1), count(1234567), lasting(90061.0), lasting(59.0), ago(100.0, 400.0)], ["1", "1,234,567", "1d 1h", "0m", "5 min ago"]); }

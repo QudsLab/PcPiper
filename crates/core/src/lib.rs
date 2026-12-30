@@ -7,6 +7,7 @@
 compile_error!("Only 64-bit Windows, Linux and macOS are supported. A new platform needs its own version of the `win` module.");
 
 pub mod beat;
+pub mod cloud;
 pub mod deep;
 pub mod disk;
 pub mod engine;
@@ -22,6 +23,7 @@ pub mod ipc;
 pub mod ipc;
 pub mod junk;
 pub use whoisthere_model as model;
+pub mod meet;
 pub mod near;
 pub mod ovpn;
 pub mod parts;

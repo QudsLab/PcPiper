@@ -57,7 +57,7 @@ pub(super) fn counted() -> Option<Vec<Counted>> {
     let mut out = vec![]; let mut b = vec![0u8; 1 << 16];
     for family in [libc::AF_INET, libc::AF_INET6] {
         // The head of a question, then: family, TCP, "with tcp_info", every state but listening and closed ones.
-        let mut q = vec![0u8; 72]; q[..4].copy_from_slice(&72u32.to_ne_bytes()); q[4..6].copy_from_slice(&20u16.to_ne_bytes()); q[6..8].copy_from_slice(&0x301u16.to_ne_bytes());
+        let mut q = [0u8; 72]; q[..4].copy_from_slice(&72u32.to_ne_bytes()); q[4..6].copy_from_slice(&20u16.to_ne_bytes()); q[6..8].copy_from_slice(&0x301u16.to_ne_bytes());
         (q[16], q[17], q[18]) = (family as u8, libc::IPPROTO_TCP as u8, 2); q[20..24].copy_from_slice(&(0xfffu32 & !(1 << 10 | 1 << 7 | 1 << 6)).to_ne_bytes());
         if unsafe { libc::send(d.0, q.as_ptr().cast(), q.len(), 0) } != 72 { return None; }
         'all: loop {
