@@ -44,6 +44,17 @@ pub fn clean(text: &str) -> Result<(String, String, bool), String> {
 /// Only Program Files, where no ordinary program can put another one in its place.
 pub fn program() -> Option<PathBuf> { Some(win::program_files()?.join("OpenVPN").join("bin").join("openvpn.exe")).filter(|p| p.is_file()) }
 
+/// OpenVPN offers only the newer ciphers by itself. A file for an older server names the one that it needs, and without this the two do not agree.
+fn ciphers(text: &str) -> Vec<String> {
+    const USUAL: &str = "AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305";
+    // These OpenVPN only knows with the old part of its library, and it ends at once over one that it does not know.
+    const OLD: [&str; 5] = ["BF-CBC", "DES-CBC", "DES-EDE3-CBC", "CAST5-CBC", "SEED-CBC"];
+    let word = |k: &str| text.lines().filter_map(|l| l.trim().split_once(char::is_whitespace)).find(|l| l.0 == k).map(|l| l.1.trim().to_uppercase());
+    let Some(one) = word("cipher").filter(|c| OLD.contains(&c.as_str()) || ["AES-", "CAMELLIA-", "CHACHA20-POLY1305"].iter().any(|k| c.starts_with(k)) && c.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) else { return vec![] };
+    let mut l: Vec<String> = vec![]; if OLD.contains(&one.as_str()) && word("providers").is_none() { l.extend(["--providers", "legacy", "default"].map(String::from)); } if word("data-ciphers").or(word("ncp-ciphers")).is_none() && !USUAL.split(':').any(|u| u == one) { l.extend(["--data-ciphers".into(), format!("{USUAL}:{one}")]); }
+    if word("data-ciphers-fallback").is_none() { l.extend(["--data-ciphers-fallback".into(), one]); } l
+}
+
 /// How far a line of the log says it is.
 fn heard(line: &str, t: &mut Tunneled) {
     const STEPS: [(&str, u8, &str); 5] = [("link remote", 20, "Asking the server"), ("TLS: Initial packet", 40, "The server answered"), ("Peer Connection Initiated", 60, "Checked who the server is"), ("PUSH_REPLY", 80, "Got an address"), ("Initialization Sequence Completed", 100, "")];
@@ -64,6 +75,7 @@ impl Ovpn {
         let mut c = Command::new(exe);
         std::fs::write(&files[0], config)?;
         c.arg("--config").arg(&files[0]).args(["--route-nopull", "--route", "0.0.0.0", "0.0.0.0", "vpn_gateway", "9000", "--script-security", "1", "--auth-nocache", "--auth-retry", "none", "--suppress-timestamps", "--verb", "3"]);
+        c.args(ciphers(text));
         if login { std::fs::write(&files[1], format!("{}\n{}\n", user.replace(['\r', '\n'], ""), password.replace(['\r', '\n'], "")))?; c.arg("--auth-user-pass").arg(&files[1]); }
         use crate::win::CommandExt;
         const NO_WINDOW: u32 = 0x0800_0000;
@@ -101,6 +113,14 @@ mod tests {
         assert!(t.contains("cipher AES-256-GCM\n<ca>\n-----BEGIN\nabc\n</ca>\n") && !["evil", "plugin", "redirect", "auth-user"].iter().any(|b| t.contains(b)), "{t}");
         assert!(clean("remote x 1\nca ca.crt\n").unwrap_err().contains("ca.crt"));
         assert!(clean("remote x 1\n<up>\nx\n</up>\n").is_err() && clean("hello").is_err() && clean("remote x\n<ca>\nx").is_err() && clean("remote x\n<ca>\n<connection>\n</ca>").is_err());
+    }
+    #[test]
+    fn older_servers_get_their_cipher() {
+        assert_eq!(ciphers("remote x 1\ncipher AES-128-CBC\n"), ["--data-ciphers", "AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-128-CBC", "--data-ciphers-fallback", "AES-128-CBC"]);
+        assert_eq!(ciphers("cipher AES-256-GCM"), ["--data-ciphers-fallback", "AES-256-GCM"]);
+        assert_eq!(ciphers("cipher AES-256-CBC\ndata-ciphers AES-256-CBC"), ["--data-ciphers-fallback", "AES-256-CBC"]);
+        assert_eq!(ciphers("cipher BF-CBC")[..5], ["--providers", "legacy", "default", "--data-ciphers", "AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:BF-CBC"]);
+        assert!(ciphers("remote x 1").is_empty() && ciphers("cipher MADE-UP").is_empty() && ciphers("cipher none").is_empty() && ciphers("cipher a;b").is_empty());
     }
     #[test]
     fn follows_the_log() {

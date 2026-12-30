@@ -67,6 +67,7 @@ pub fn picture_of(path: &str) -> Option<PathBuf> {
         let e = l.iter().find(|e| e.path == path).or_else(|| { let d = Path::new(path).parent()?; (d.components().count() > 3).then(|| l.iter().find(|e| Path::new(&e.path).parent() == Some(d)))? })?; picture(&e.icon)
     }
 }
+pub fn product(_: &str, _: &str) -> Option<String> { None }
 pub fn installed() -> Vec<App> {
     let mut out: Vec<App> = vec![]; for e in entries() { if e.kinds.contains("Hidden;") || out.iter().any(|o| o.name == e.name) { continue; } let folder = if cfg!(target_os = "macos") { e.icon.clone() } else { Path::new(&e.path).parent().filter(|d| d.components().count() > 3).map(|d| d.to_string_lossy().into_owned()).unwrap_or_default() }; out.push(App { name: e.name, folder, picture: e.path }); } out
 }

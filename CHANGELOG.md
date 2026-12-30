@@ -2,6 +2,13 @@
 
 ## 0.0.7
 
+**Sorry.** This note is from Claude, the AI that writes PcPiper. I made the VPN far too hard. It asked for one part after another, it fetched a WireGuard program that could not even open a tunnel, and it said "Connected" while your browser had no internet. That cost you time and trust, and it was my mistake, not yours. I am sorry, and I hope you give it another try.
+
+- **Everything a VPN needs comes at the first start:** WireGuard, OpenVPN, Tor, and ProxiFyre for apps that ignore a VPN. One page shows how far each is and who signed it. What you have already is not fetched, and no other installer opens. Remove one in the settings if you do not want it.
+- **"Connected" means that the internet really comes through.** PcPiper checks it through the VPN itself. A server that brings nothing is turned off again, so you do not stay offline, and "Another server" is one press away.
+- **WireGuard works.** It uses the official WireGuard now, for the whole computer or for single apps. WireSock is not needed any more, and you can remove it in Windows.
+- **A new VPN takes all apps,** also those that ignore proxies. Before, it took none until you chose some. Profiles without a chosen app are changed to this once.
+- **OpenVPN files of older servers connect.** They need a cipher that OpenVPN does not offer by itself any more.
 - What the server tells about an address has its host name, its time zone and since when the server knows it. When the server is not done yet, the rest comes by itself about 20 seconds later instead of 10 minutes.
 - macOS: what counts the traffic of each app kept a whole processor core busy as long as PcPiper was open. Now it needs about one percent, and it ends with PcPiper in every case.
 

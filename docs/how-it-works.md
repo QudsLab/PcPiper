@@ -19,17 +19,19 @@ While it runs, any program of a person signed in at this computer can ask it for
 - **Your router:** every 5 seconds PcPiper compares the hardware address of the router with the one it had before, from the list Windows keeps. Another one while you stay in the same network gives a warning, because that is how ARP spoofing looks; a new router looks the same. Nothing is sent for it.
 - **Your own devices:** every third minute each device that is known gets one small question whether it is still there, so its times are right. Only "Look for devices" and "Ask again" ask more: what the device calls itself, and which of a few usual doors are open. Nothing about them leaves your network.
 - **Copies of your Wi-Fi:** off until you turn it on. Every 30 seconds it looks whether a network with the name of yours has no password, or whether yours comes from a device that was not there before. Windows counts this as knowing your location and may ask for it. A copy that also imitates the number of the device is not found.
-- **WireGuard for chosen apps:** takes a WireGuard `.conf` file and needs [WireSock](https://www.wiresock.net), which is free for personal use only. It will not start while another WireSock tunnel runs.
+- **WireGuard:** takes a WireGuard `.conf` file and uses the official [WireGuard](https://www.wireguard.com) for Windows. For all apps Windows sends everything through the tunnel, and nothing gets around it. For chosen apps, or all except some, the way below is used, over IPv4. The keys lie in a folder only administrators can read for the moment the tunnel starts. The tunnel ends with the window, and one that was left behind by a crash is removed at the next start.
 
 ## Tor and proxies
 
-These need no administrator rights and no driver. While a profile is on, the program listens on `127.0.0.1` and points the proxy setting of Windows to itself. It sees which app each connection comes from and sends it straight on, to your proxy, or into Tor. When the profile or the program is turned off, the old setting comes back.
+**"Connected" means that the internet really comes through.** After connecting, PcPiper opens a small page of Cloudflare, or one of Microsoft, through the VPN itself, and then every 30 seconds. Until it comes, the profile says "Checking the internet". When a server never brings any, it is turned off again after about 15 seconds, with Tor after a minute, so your computer does not stay offline. When one stops that worked before, the profile says so and stays on, so nothing goes around it without your word. A profile that is "Only for these servers" is not checked.
 
-- Only apps that follow the proxy setting of Windows come through. Browsers and most programs do; games, many command line tools and UDP do not. The app list marks a chosen app that is seen going around it. For those, use a WireGuard profile, or turn on "Apps that ignore proxies" in the settings of the profile.
+While a profile is on, the program listens on `127.0.0.1` and points the proxy setting of Windows to itself. It sees which app each connection comes from and sends it straight on, to your proxy, or into Tor. When the profile or the program is turned off, the old setting comes back.
+
+- Only apps that follow the proxy setting of Windows come through. Browsers and most programs do; games and many command line tools do not. For those ProxiFyre is on in each new profile; "Apps that ignore proxies" in its settings turns that off. The app list marks an app that is seen going around it.
 - If the proxy or Tor does not answer, the connection fails. It is never sent directly instead.
 - Tor needs `tor.exe`. The program can fetch the official one (see below); one in Tor Browser, or in a folder named `tor` next to the program, is used too. Another browser through Tor hides your address, but can still be recognised in other ways. To stay unknown, use Tor Browser.
 - The first start of Tor uses the list of relays that Tor Browser already has, if there is one. In tests it took 5 to 12 seconds. Choosing a country makes it slower, and few countries have many exits.
-- **OpenVPN** needs administrator rights and the free [OpenVPN Community](https://openvpn.net/community/) program; OpenVPN Connect is not enough. Its tunnel only carries the chosen apps, which come through the proxy setting as above. Scripts in the `.ovpn` file are left out.
+- **OpenVPN** needs administrator rights and the free [OpenVPN Community](https://openvpn.net/community/) program; OpenVPN Connect is not enough. Its tunnel only carries the apps that come through the proxy setting as above. A file for an older server names an older cipher; PcPiper offers that one too. Scripts in the `.ovpn` file are left out.
 - **VPN on this PC:** connections of the chosen apps begin at the address of the adapter you choose, so Windows sends them through it. It needs no administrator rights, but its program has to be connected and must have a way to the internet through that adapter. Names are looked up through it first, and by Windows if that finds nothing. IPv4 only.
 - **Only for these servers:** addresses, networks and names, such as `10.0.0.0/8, example.com, -192.168.1.4`. A name counts for everything under it, a minus leaves it out. Everything else goes straight. An app that asks by name is compared by name, not by address.
 - **Apps that ignore the proxy setting:** ProxiFyre can bring them in, for each profile that you choose. It holds back UDP, because the relay only carries TCP. Names of websites are still looked up the normal way, and apps that run as administrator may go around it.
@@ -37,15 +39,9 @@ These need no administrator rights and no driver. While a profile is on, the pro
 
 ## Programs of others
 
-None of them is part of PcPiper or of its build. When a profile needs one, the page says who makes it, its licence, where it comes from and what it changes. Tor and OpenVPN can also be chosen in the installer, which names their makers; then they are fetched when PcPiper opens. WireSock has terms of its own, so its page always asks first. Otherwise, only after you press Download is the newest official file fetched, checked and used. Where the makers have no file for your kind of computer, it says that it is not officially supported.
+None of them is part of PcPiper or of its build. WireGuard, OpenVPN, ProxiFyre and Tor come at the first start, each from its maker, checked, and with its progress shown. The part with administrator rights installs what goes into Windows, so no other installer opens. While it does, the files lie in a folder that only administrators can change. Remove one under "VPN programs" in the settings and it stays away. Who made them, their licences and how each is checked: [The programs for the VPN](vpn-programs.md).
 
-| Program | From | Checked by | Then |
-| --- | --- | --- | --- |
-| Tor | dist.torproject.org | SHA-256 of the Tor Project | unpacked into `%LocalAppData%\PcPiper\programs`, no administrator rights |
-| OpenVPN Community | swupdate.openvpn.org | signature of OpenVPN Inc. | Windows installs the tunnel and its drivers, without the OpenVPN window |
-| WireSock | wiresock.net | a valid signature, whose name is shown | its own installer opens |
-| ProxiFyre and its driver | github.com/wiresock | SHA-256 that GitHub lists, and the signature of the driver | driver installer opens, the rest is unpacked into `%LocalAppData%\PcPiper\programs` |
-| cloudflared | github.com/cloudflare | SHA-256 that GitHub lists | one file in `%LocalAppData%\PcPiper\programs`, no administrator rights |
+cloudflared, for the page Tunnels, is fetched from github.com/cloudflare only after you press Download, and checked by the SHA-256 that GitHub lists.
 
 ## Tunnels
 

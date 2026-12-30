@@ -1,6 +1,6 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Looks at the computer twice a second, at its processes once, turns counters into rates, and hands them to the history.
-use crate::{geo, model::*, moment, near, now, ovpn, record, store::*, tested, vpn, win::{lan, net, wifi, perf, process, sensors, sniff::Sniff, trace, wall::{self, Wall}}, relay::{chosen, family}, Res};
+use crate::{geo, model::*, moment, near, now, ovpn, parts, record, store::*, tested, vpn, win::{lan, net, wifi, perf, process, sensors, sniff::Sniff, trace, wall::{self, Wall}}, relay::{chosen, family}, Res};
 use std::{collections::{HashMap, HashSet, VecDeque}, net::IpAddr, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, AtomicI64, Ordering::Relaxed}, Arc, Mutex, MutexGuard, Weak}, thread::JoinHandle, time::{Duration, Instant}};
 
 const LIVE_SECS: i64 = 600;
@@ -108,6 +108,7 @@ impl Engine {
         let (room, short): (u32, bool) = store.setting(ROOMS).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or((record::ROOM, false)); let (on, minutes) = was.unwrap_or((false, 30));
         let rec = Rec { state: Recording { on, minutes, room, short, ..Default::default() }, next: None };
         let shared = Arc::new(Shared { live: Mutex::default(), gate: Mutex::new(Gate::open(&store)), store: Mutex::new(store), vpn: Mutex::default(), ovpn: Mutex::default(), relay: Mutex::default(), sniff: Mutex::default(), record: Mutex::new(rec), used: Mutex::default(), who: Default::default(), looking: AtomicBool::new(false), near: Mutex::default(), dir: dir.into(), stop: AtomicBool::new(false), asked: AtomicI64::new(now()) });
+        if crate::win::process::me().1 { std::thread::spawn(vpn::sweep); }
         let s = Arc::downgrade(&shared);
         std::thread::Builder::new().name("devices".into()).spawn(move || watch_devices(s))?;
         let s = shared.clone();
@@ -168,6 +169,8 @@ impl Engine {
             Request::WatchWifi { on } => done((|| { store().set(WIFI, if on { "true" } else { "false" })?; let mut n = lock(&self.shared.near); n.wifi.clear(); n.error.clear(); Ok(Reply::Done) })()),
             Request::Lasting { on } => done((|| { let s = store(); let l: Vec<String> = if on { s.blocked()?.into_iter().map(|a| a.path).collect() } else { vec![] }; lock(&self.shared.gate).wall.as_mut().map_err(|e| e.clone())?.last(&l).map_err(say)?; s.set(LASTS, if on { "true" } else { "false" })?; Ok(Reply::Done) })()),
             Request::Profile { name, what } => done(self.profile(&what, &name).map(|_| Reply::Done)),
+            Request::Fit { what, away } => done((|| { let w = serde_json::from_value(serde_json::Value::String(what))?; if away { parts::unfit(w)?; } else { parts::fit(w)?; } Ok(Reply::Done) })()),
+            Request::Fits => Reply::Fits(parts::fitting()),
             Request::Vpn => done(self.vpn().map(Reply::Vpn)),
             Request::VpnProfile { id, name, text } => done(self.vpn_profile(&id, &name, &text).map(|_| Reply::Done)),
             Request::VpnApps { id, only, apps } => done(self.vpn_apps(&id, only, &apps).map(|_| Reply::Done)),
@@ -330,8 +333,9 @@ impl Engine {
         let mut v = lock(&self.shared.vpn);
         if let Some(why) = v.tunnel.as_mut().and_then(|t| t.1.ended()) { v.tunnel = None; v.error = why; }
         let s = lock(&self.shared.store);
-        let all = Self::wires(&s)?.into_iter().map(|(id, name)| Ok(Wire { server: s.setting(&key(&id, "server"))?.unwrap_or_default(), only: s.setting(&key(&id, "only"))?.as_deref() != Some("false"), apps: s.secret(&key(&id, "apps")).ok().flatten().and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default(), on: v.tunnel.as_ref().is_some_and(|t| t.0 == id), id, name })).collect::<Res<_>>()?;
-        Ok(VpnState { program: vpn::program().is_some(), all, error: v.error.clone() })
+        let all = Self::wires(&s)?.into_iter().map(|(id, name)| Ok(Wire { server: s.setting(&key(&id, "server"))?.unwrap_or_default(), only: s.setting(&key(&id, "only"))?.as_deref() == Some("true"), apps: s.secret(&key(&id, "apps")).ok().flatten().and_then(|v| serde_json::from_slice(&v).ok()).unwrap_or_default(), on: v.tunnel.as_ref().is_some_and(|t| t.0 == id), id, name })).collect::<Res<_>>()?;
+        let (ip, answered) = v.tunnel.as_mut().map(|t| (t.1.ip.clone(), t.1.answered())).unwrap_or_default();
+        Ok(VpnState { program: vpn::program().is_some(), all, error: v.error.clone(), ip, answered })
     }
     fn vpn_profile(&self, id: &str, name: &str, text: &str) -> Res<()> {
         if id.len() > 12 || !id.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("This profile has no usable number.".into()); }
@@ -356,24 +360,25 @@ impl Engine {
     fn vpn_apps(&self, id: &str, only: bool, apps: &[String]) -> Res<()> {
         { let s = lock(&self.shared.store); if !Self::wires(&s)?.iter().any(|w| w.0 == id) { return Err("This profile is gone.".into()); } s.set(&key(id, "only"), if only { "true" } else { "false" })?; s.keep_secret(&key(id, "apps"), Some(&serde_json::to_vec(apps)?))?; }
         let on = lock(&self.shared.vpn).tunnel.as_ref().is_some_and(|t| t.0 == id);
-        if on { self.vpn_run(id, false)?; self.vpn_run(id, true)?; }
+        if on { self.vpn_run(id, true)?; }
         Ok(())
     }
-    /// One tunnel at a time: WireSock can not hold two.
+    /// One tunnel at a time. One that runs like this already goes on.
     fn vpn_run(&self, id: &str, on: bool) -> Res<()> {
         let mut v = lock(&self.shared.vpn);
         if !on && v.tunnel.as_ref().is_some_and(|t| t.0 != id) { return Ok(()); }
-        *v = Vpn::default();
-        if !on { return Ok(()); }
-        let config = {
+        if !on { *v = Vpn::default(); return Ok(()); }
+        let (profile, whole) = {
             let s = lock(&self.shared.store);
             let profile = String::from_utf8(s.secret(&secret(id))?.ok_or("Add a WireGuard file first.")?)?;
             let keys: Vec<String> = s.secret(&key(id, "apps"))?.map_or(Ok(vec![]), |v| serde_json::from_slice(&v))?;
-            // Only programs this collector has seen itself, by the path it knows.
-            let paths: Vec<String> = keys.iter().filter_map(|k| s.about(k).ok()).map(|a| a.path).filter(|p| !p.is_empty()).collect();
-            vpn::with_apps(&profile, s.setting(&key(id, "only"))?.as_deref() != Some("false"), &paths)?
+            // For chosen apps the relay leads them into it.
+            (profile, s.setting(&key(id, "only"))?.as_deref() != Some("true") && keys.is_empty())
         };
-        v.tunnel = Some((id.into(), vpn::Tunnel::start(&self.shared.dir, &config)?));
+        let with = vpn::config(&profile, whole)?.0;
+        if v.tunnel.as_ref().is_some_and(|t| t.0 == id && t.1.with == with) { return Ok(()); }
+        *v = Vpn::default();
+        v.tunnel = Some((id.into(), vpn::Tunnel::start(&profile, whole)?));
         Ok(())
     }
 
@@ -971,7 +976,7 @@ mod tests {
         for (id, name) in [("a1", "Home"), ("b2", "")] { ok(e.answer(Request::VpnProfile { id: id.into(), name: name.into(), text: file(id) })); }
         ok(e.answer(Request::VpnApps { id: "a1".into(), only: false, apps: vec!["c:\\x.exe".into()] }));
         let l = all();
-        assert_eq!((l.len(), l[0].name.as_str(), l[0].only, l[0].apps.len(), l[1].name.as_str(), l[1].only), (2, "Home", false, 1, "b2:51820", true));
+        assert_eq!((l.len(), l[0].name.as_str(), l[0].only, l[0].apps.len(), l[1].name.as_str(), l[1].only), (2, "Home", false, 1, "b2:51820", false));
         ok(e.answer(Request::VpnProfile { id: "a1".into(), name: String::new(), text: String::new() }));
         assert_eq!(all().iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["b2"]);
         assert!(matches!(e.answer(Request::VpnProfile { id: "../x".into(), name: String::new(), text: file("x") }), Reply::Error(_)));

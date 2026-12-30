@@ -123,7 +123,7 @@ pub fn run(args: &[String]) -> Result<Option<i32>, slint::PlatformError> {
     if !install && !remove { return Ok(None); }
     let old = exe().is_file();
     if has("--silent") {
-        let r = if remove { take_away(has("--history"), &|| ()).map(|_| ()) } else { put((!old).then_some(Wish { background: true, startup: true, desktop: true }), false, None, &[], &|| ()) };
+        let r = if remove { take_away(has("--history"), &|| ()).map(|_| ()) } else { put((!old).then_some(Wish { background: true, startup: true, desktop: true }), false, None, &|| ()) };
         // Opening it starts the counting too.
         if r.is_ok() && !remove { if has("--open") { open(); } else if test_place().is_none() { let _ = schtasks(&["/run", "/tn", TASK]); } }
         return Ok(Some(match r { Ok(()) => 0, Err(e) => { eprintln!("{e}"); if e == NOT_ALLOWED { REFUSED } else { 1 } } }));
@@ -150,15 +150,16 @@ pub fn run(args: &[String]) -> Result<Option<i32>, slint::PlatformError> {
     let me_too = w.as_weak();
     w.on_drag(move || if let Some(w) = me_too.upgrade() { w.window().with_winit_window(|w| w.drag_window()); });
     let me_too = w.as_weak(); w.on_shut(move || { if me_too.upgrade().is_some_and(|w| w.get_busy()) { return; } let _ = slint::quit_event_loop(); });
+    w.on_terms(|| { let _ = backend::browse("https://github.com/QudsLab/PcPiper/blob/main/docs/vpn-programs.md"); });
     let weak = w.as_weak();
     w.on_act(move || {
         let Some(w) = weak.upgrade() else { return }; if w.get_busy() { return; } if w.get_ready() { open(); let _ = slint::quit_event_loop(); return; } w.set_trouble("".into());
         let (names, which) = steps(remove, old); let said = (w.get_heading(), w.get_about()); w.set_steps(slint::ModelRc::from(names.iter().map(|n| slint::SharedString::from(*n)).collect::<Vec<_>>().as_slice())); w.set_step(0); w.set_hint("Press Yes when Windows asks".into());
         w.set_heading(if remove { "Removing PcPiper".into() } else { format!("{} PcPiper {VERSION}", if old { "Updating to" } else { "Installing" }) }.into()); w.set_about("This takes a few seconds.".into()); w.set_busy(true);
         let (at, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false))); let show = { let (w, at, stop) = (w.as_weak(), at.clone(), stop.clone()); std::thread::spawn(move || follow(w, at, stop, names.len(), which)) };
-        let desk = !remove && w.get_desktop_on(); let wish = (!old).then_some(Wish { background: w.get_background_on(), startup: w.get_background_on() && w.get_startup_on(), desktop: w.get_desktop_on() }); let start = (old && !remove).then(|| w.get_startup_on()); let (weak, history) = (w.as_weak(), w.get_history_on()); let get: Vec<&str> = [("Tor", w.get_tor_on()), ("Ovpn", w.get_ovpn_on()), ("Wire", w.get_wire_on())].into_iter().filter(|g| g.1 && !old && !remove).map(|g| g.0).collect();
+        let desk = !remove && w.get_desktop_on(); let wish = (!old).then_some(Wish { background: w.get_background_on(), startup: w.get_background_on() && w.get_startup_on(), desktop: w.get_desktop_on() }); let start = (old && !remove).then(|| w.get_startup_on()); let (weak, history) = (w.as_weak(), w.get_history_on());
         std::thread::spawn(move || {
-            let late = || { at.fetch_max(which[4], Relaxed); }; let r = if remove { take_away(history, &late) } else { put(wish, desk, start, &get, &late).map(|_| counts()) };
+            let late = || { at.fetch_max(which[4], Relaxed); }; let r = if remove { take_away(history, &late) } else { put(wish, desk, start, &late).map(|_| counts()) };
             if r.is_ok() { at.store(names.len(), Relaxed); } else { stop.store(true, Relaxed); } let _ = show.join();
             let _ = weak.upgrade_in_event_loop(move |w| { w.set_busy(false); match r {
                 Ok(on) if !remove => { w.set_done(true); w.set_ready(true); w.set_heading(format!("PcPiper {VERSION} is ready").into()); w.set_about(if old { "You have the newest version." } else { "Thank you for trying it." }.into()); w.set_counts(if on { "It counts already, in the background." } else { "It counts as soon as you open it." }.into()); w.set_go("Open now".into()); w.set_leave("Later".into()); }
@@ -250,13 +251,14 @@ fn with_rights(args: &str) -> Result<(), String> {
 }
 
 /// Installs, or with no wish updates: then everything the person chose stays.
-fn put(wish: Option<Wish>, desk: bool, start: Option<bool>, get: &[&str], late: &dyn Fn()) -> Result<(), String> {
+fn put(wish: Option<Wish>, desk: bool, start: Option<bool>, late: &dyn Fn()) -> Result<(), String> {
     if let Some(w) = wish {
         // A copy from before this installer may be open. Its history comes along.
         close(WINDOW, CLOSE)?; bring()?;
         let data = backend::data_dir(); std::fs::create_dir_all(&data).map_err(say("The folder for the history could not be made"))?;
         let s = Store::open(&data.join("whoisthere.db")).map_err(|e| e.to_string())?; for (k, on) in [("background", w.background), ("startup", w.startup)] { s.set(k, if on { "true" } else { "false" }).map_err(|e| e.to_string())?; }
-        if !get.is_empty() { s.set("wanted", &json!(get).to_string()).map_err(|e| e.to_string())?; }
+        // The programs for a VPN come when it opens: the line above the button says so.
+        if s.setting("ready").ok().flatten().is_none() { s.set("ready", r#"{"agreed":true}"#).map_err(|e| e.to_string())?; }
         // What it is for is asked inside, once, and can be skipped there.
         if wish.is_some() { s.set("asks", "true").map_err(|e| e.to_string())?; }
     }

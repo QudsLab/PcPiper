@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet, VecDeque}, io::{self, Read, Write}, net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs}, sync::{atomic::{AtomicBool, AtomicU64, Ordering::Relaxed}, Arc, Mutex, MutexGuard}, time::Duration};
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
-pub enum Kind { Socks, Socks4, Http, /** An HTTP proxy that is itself reached with encryption. */ Https, Tor, /** `host` is our address inside the tunnel, or empty while it is not there. */ Ovpn, /** A VPN that another program has connected: `host` is the name of its adapter. */ Card }
+pub enum Kind { Socks, Socks4, Http, /** An HTTP proxy that is itself reached with encryption. */ Https, Tor, /** `host` is our address inside the tunnel, or empty while it is not there. */ Ovpn, /** The same for WireGuard. */ Wire, /** A VPN that another program has connected: `host` is the name of its adapter. */ Card }
 /// Where chosen apps are sent. The first one that fits an app is taken.
 #[derive(Clone, Debug)]
 pub struct Route { pub id: String, pub kind: Kind, pub host: String, pub port: u16, pub user: String, pub password: String, /** True: only `apps`. False: all except them. */ pub only: bool, pub apps: HashSet<String>, pub places: Places }
@@ -408,6 +408,7 @@ fn address(a: &[u8]) -> Option<Ipv4Addr> {
 /// Opens a connection to `host` the way `route` says.
 pub fn dial(route: Option<&Route>, app: &str, host: &str, port: u16) -> Result<TcpStream, String> {
     let Some(r) = route else { return reach(host, port) };
+    if r.kind == Kind::Wire { return looked_up(&r.host, host).and_then(|ip| bound(&r.host, (ip, port).into())).map_err(|e| e.replace("OpenVPN", "WireGuard")); }
     if r.kind == Kind::Ovpn { return bound(&r.host, (looked_up(&r.host, host)?, port).into()); }
     if r.kind == Kind::Card {
         let from = lan::card_ip(&r.host).ok_or_else(|| format!("{} is not connected.", r.host))?.to_string();
@@ -426,6 +427,23 @@ pub fn dial(route: Option<&Route>, app: &str, host: &str, port: u16) -> Result<T
         _ => http_ask(&mut s, r, host, port),
     }.map_err(|e| if let Some(m) = e.get_ref() { m.to_string() } else { said(e) })?;
     Ok(s)
+}
+/// Does the internet come through this way? With none: does it come at all? Two pages that are made for such checks are asked, and what they answer is looked at,
+/// because a proxy or a tunnel can take a connection and never bring anything back.
+pub fn reaches(route: Option<&Route>) -> Result<(), String> {
+    let safe = || -> Result<(), String> {
+        const HOST: &str = "cp.cloudflare.com"; let bad = |e: io::Error| e.to_string();
+        let mut t = encrypted(dial(route, "check", HOST, 443)?, HOST)?; t.set_read_timeout(Some(WAIT)).map_err(bad)?;
+        t.write_all(format!("HEAD /generate_204 HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(bad)?;
+        let mut b = [0u8; 12]; t.read_exact(&mut b).map_err(|_| "Nothing came back.".to_string())?; if &b[8..] == b" 204" { Ok(()) } else { Err("Another page answered.".into()) }
+    };
+    let Err(why) = safe() else { return Ok(()) };
+    const HOST: &str = "www.msftconnecttest.com"; let plain = || -> Option<()> {
+        let mut s = dial(route, "check", HOST, 80).ok()?; s.set_read_timeout(Some(WAIT)).ok()?;
+        s.write_all(format!("GET /connecttest.txt HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n").as_bytes()).ok()?;
+        let mut b = vec![]; let _ = s.take(4096).read_to_end(&mut b); String::from_utf8_lossy(&b).contains("Microsoft Connect Test").then_some(())
+    };
+    plain().ok_or(why)
 }
 /// Does this proxy work, and does it leave encrypted connections alone? Asks a page made for such checks.
 /// Windows checks who answers, so a proxy that opens the encryption is found out.
@@ -499,6 +517,20 @@ fn base64(b: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A way that takes connections and brings nothing is not "connected".
+    #[test]
+    fn silent_ways_are_found() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let port = l.local_addr().unwrap().port(); std::thread::spawn(move || for c in l.incoming().flatten() { drop(c); });
+        let way = |port| Route { id: "x".into(), kind: Kind::Socks, host: "127.0.0.1".into(), port, user: String::new(), password: String::new(), only: false, apps: Default::default(), places: Places::read("").unwrap() };
+        assert!(reaches(Some(&way(port))).is_err()); assert!(reaches(Some(&way(1))).is_err());
+    }
+    /// The same through a way that works, and without one.
+    #[test]
+    #[ignore]
+    fn working_ways_are_found() {
+        let way = |name: String| Route { id: "x".into(), kind: Kind::Card, host: name, port: 0, user: String::new(), password: String::new(), only: false, apps: Default::default(), places: Places::read("").unwrap() };
+        let ways: Vec<_> = crate::win::lan::cards().into_iter().filter(|c| c.2.is_some()).map(|c| reaches(Some(&way(c.0)))).collect(); println!("{ways:?}"); assert!(ways.iter().any(|w| w.is_ok())); assert!(reaches(None).is_ok());
+    }
     #[test]
     fn knows_the_places() {
         let p = |t: &str, h: &str| super::Places::read(t).unwrap().fits(h); assert!(p("", "a.example") && p("10.0.0.0/8", "10.9.8.7") && !p("10.0.0.0/8", "11.0.0.1") && !p("10.0.0.0/8", "a.example") && p("example.com", "www.example.com") && p("*.example.com", "example.com") && !p("example.com", "notexample.com"));

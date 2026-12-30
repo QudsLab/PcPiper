@@ -1,7 +1,7 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! VPN and proxies. Three things and no more: a profile, a button to connect it, and the apps that take it.
 //! Everything that is rarely needed is in the window behind the gear of a profile.
-use crate::{sorts, kit::*, scene::*, shell::{Answer, Cx, Job}, text::*, wall::{cols, everyone, fits, needs, tile, Some1, TILE}};
+use crate::{ready, sorts, kit::*, scene::*, shell::{Answer, Cx, Job}, wall::{cols, everyone, fits, needs, tile, Some1, TILE}};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::{HashMap, HashSet}, hash::{BuildHasher, Hasher}};
@@ -10,7 +10,7 @@ use whoisthere_model::{Reply, Request, VpnState};
 /// Kind, name, about, logo, usual port.
 const WHAT: [(&str, &str, &str, &str, u16); 8] = [
     ("Tor", "Tor", "Through three computers of volunteers. Slower, but nobody sees both you and the server.", "tor.png", 0),
-    ("Wire", "WireGuard", "A .conf file from your provider or your own server. Also takes apps that ignore proxies.", "wire.png", 0),
+    ("Wire", "WireGuard", "A .conf file from your provider or your own server. For the whole computer or single apps.", "wire.png", 0),
     ("Ovpn", "OpenVPN", "An .ovpn file from your provider, company or own server.", "ovpn.png", 0),
     ("Card", "VPN on this PC", "A VPN that its own program has connected. Only the apps you choose take it.", "card.svg", 0),
     ("Socks", "SOCKS5", "From a proxy provider, or a program here such as an SSH tunnel.", "socks.svg", 1080),
@@ -24,17 +24,13 @@ const FEW: u64 = 5;
 const TIGHT: &str = "Windows only lets an administrator start a tunnel.";
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
-struct Profile { id: String, name: String, kind: String, host: String, port: u16, user: String, has_password: bool, exit: String, only: bool, apps: HashSet<String>, every: bool, guard: bool, places: String, on: bool, percent: f64, says: String, error: String }
+struct Profile { id: String, name: String, kind: String, host: String, port: u16, user: String, has_password: bool, exit: String, only: bool, apps: HashSet<String>, every: bool, guard: bool, places: String, on: bool, percent: f64, says: String, error: String, note: String }
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
-struct Relay { all: Vec<Profile>, system: bool, port: Option<u16>, tor: bool, ovpn: bool, fyre: bool }
+struct Wired { percent: f64, says: String, error: String, note: String }
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
-struct Work { says: String, done: f64, total: f64 }
-/// A program of others that some profiles need.
-#[derive(Deserialize, Clone, Debug, Default)]
-#[serde(default)]
-struct Part { id: String, name: String, maker: String, what: String, licence: String, from: String, size: String, changes: String, admin: bool, here: bool, ours: bool, version: String, official: bool, work: Option<Work>, error: String }
+struct Relay { all: Vec<Profile>, wires: HashMap<String, Wired>, system: bool, port: Option<u16>, tor: bool, ovpn: bool, fyre: bool }
 impl Profile {
     fn waits(&self) -> bool { self.on && self.error.is_empty() && self.percent < 100.0 }
     fn ready(&self) -> bool { self.on && self.percent >= 100.0 }
@@ -47,11 +43,8 @@ struct Edit { /** The name of the adapter. */ card: String, p: Option<Profile>, 
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
 struct Card { name: String, what: String, on: bool }
-#[derive(Clone, PartialEq)]
-enum Then { Run(String), Every(String), /** Asked for in the installer. */ Next }
-struct Offer { id: &'static str, part: Option<Part>, began: bool, then: Then }
 #[derive(Default)]
-pub struct Vpn { cards: Vec<Card>, relay: Option<Relay>, wire: VpnState, exits: HashMap<String, u64>, chosen: String, busy: HashSet<String>, since: HashMap<String, f64>, last: String, edit: Option<Edit>, offer: Option<Offer>, run_next: String, all: Vec<Profile>, free: Free, /** The servers stand below, also beside own profiles. */ free_open: bool, /** Each server by itself, not each country. */ free_each: bool, /** Only this kind. */ free_kind: usize, /** Signed in on the website. */ linked: bool, /** Helpers that were asked for in the installer, and when to look for the next one. */ wanted: Vec<&'static str>, later: f64, /** Which kind of app is shown. */ tab: usize }
+pub struct Vpn { cards: Vec<Card>, relay: Option<Relay>, wire: VpnState, exits: HashMap<String, u64>, chosen: String, busy: HashSet<String>, since: HashMap<String, f64>, last: String, edit: Option<Edit>, /** What is known about the programs that profiles need. */ ready: ready::State, /** Waits for its program, and connects when it is here. */ run_next: String, all: Vec<Profile>, free: Free, /** The servers stand below, also beside own profiles. */ free_open: bool, /** Each server by itself, not each country. */ free_each: bool, /** Only this kind. */ free_kind: usize, /** Signed in on the website. */ linked: bool, /** Which kind of app is shown. */ tab: usize }
 /// Free servers that work.
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -70,25 +63,25 @@ impl Vpn {
     fn ways(&self, cx: &mut Cx, tag: impl Into<String>, v: Value) { cx.job("vpn", tag, Job::Ways(v)); }
     fn gather(&mut self) {
         let Some(r) = &self.relay else { return }; self.all = r.all.clone();
-        self.all.extend(self.wire.all.iter().map(|w| Profile { id: w.id.clone(), name: w.name.clone(), kind: "Wire".into(), host: w.server.clone(), only: w.only, apps: w.apps.iter().cloned().collect(), on: w.on, percent: if w.on { 100.0 } else { 0.0 }, error: if !w.on && self.last == w.id { self.wire.error.clone() } else { String::new() }, ..Default::default() }));
+        self.all.extend(self.wire.all.iter().map(|w| Profile { id: w.id.clone(), name: w.name.clone(), kind: "Wire".into(), host: w.server.clone(), only: w.only, apps: w.apps.iter().cloned().collect(), on: w.on, ..Default::default() }).map(|p| { let k = r.wires.get(&p.id).cloned().unwrap_or_default(); Profile { percent: if p.on { k.percent } else { 0.0 }, says: k.says, note: k.note, error: if !k.error.is_empty() { k.error } else if !p.on && self.last == p.id { self.wire.error.clone() } else { String::new() }, ..p } }));
         if !self.all.iter().any(|p| p.id == self.chosen) { self.chosen = self.all.iter().find(|p| p.on).or(self.all.first()).map(|p| p.id.clone()).unwrap_or_default(); }
         for p in &self.all { if p.ready() { self.since.remove(&p.id); } }
     }
     fn fresh(&self, cx: &mut Cx) { cx.stale("vpn", "state"); cx.stale("vpn", "wire"); }
-    /// Without its program the offer comes instead of an error.
+    /// Its program is still on its way, or was taken away.
     fn lacks(&self, p: &Profile) -> Option<&'static str> { let r = self.relay.as_ref()?; match p.kind.as_str() { "Tor" if !r.tor => Some("Tor"), "Ovpn" if !r.ovpn => Some("Ovpn"), "Wire" if !self.wire.program => Some("Wire"), _ => None } }
     fn run(&mut self, cx: &mut Cx, p: &Profile, on: bool) {
-        self.chosen = p.id.clone(); if on { if let Some(l) = self.lacks(p) { return self.get(cx, l, Then::Run(p.id.clone())); } self.since.insert(p.id.clone(), cx.now); } else { self.since.remove(&p.id); }
-        self.busy.insert(p.id.clone()); self.last = p.id.clone(); let tag = format!("run {} {}", p.id, if on && what(&p.kind).4 > 0 { "test" } else { "" }); if p.kind == "Wire" { cx.ask("vpn", tag, Request::VpnRun { id: p.id.clone(), on }); } else { self.ways(cx, tag, json!({ "Run": { "id": p.id, "on": on } })); }
+        self.chosen = p.id.clone(); if on { if let Some(l) = self.lacks(p) { self.run_next = p.id.clone(); return self.get(cx, l); } self.since.insert(p.id.clone(), cx.now); } else { self.since.remove(&p.id); }
+        self.busy.insert(p.id.clone()); self.last = p.id.clone(); let tag = format!("run {} {}", p.id, if on && what(&p.kind).4 > 0 { "test" } else { "" }); if p.kind == "Wire" { self.ways(cx, tag, json!({ "Wire": { "id": p.id, "on": on } })); } else { self.ways(cx, tag, json!({ "Run": { "id": p.id, "on": on } })); }
     }
     fn keep(&mut self, cx: &mut Cx, p: &Profile, only: bool, apps: HashSet<String>) {
         for l in self.relay.iter_mut().flat_map(|r| &mut r.all) { if l.id == p.id { l.only = only; l.apps.clone_from(&apps); } } for w in &mut self.wire.all { if w.id == p.id { w.only = only; w.apps = apps.iter().cloned().collect(); } } self.gather();
-        if p.kind == "Wire" { cx.ask("vpn", "keep", Request::VpnApps { id: p.id.clone(), only, apps: apps.into_iter().collect() }); } else { self.ways(cx, "keep", json!({ "Apps": { "id": p.id, "only": only, "apps": apps } })); }
+        if p.kind == "Wire" { self.ways(cx, "keep", json!({ "WireApps": { "id": p.id, "only": only, "apps": apps } })); } else { self.ways(cx, "keep", json!({ "Apps": { "id": p.id, "only": only, "apps": apps } })); }
     }
-    fn get(&mut self, cx: &mut Cx, id: &'static str, then: Then) { self.edit = None; self.offer = Some(Offer { id, part: None, began: false, then }); self.ways(cx, "parts", json!("Parts")); }
-    /// What was chosen in the installer is fetched one after another. What is still to do is written down, so closing the window loses nothing.
-    pub fn bring(&mut self, l: &Value) { self.wanted = l.as_array().map(|l| ["Tor", "Ovpn", "Wire"].into_iter().filter(|k| l.iter().any(|x| x == k)).collect()).unwrap_or_default(); }
-    fn next(&mut self, cx: &mut Cx) { if !self.wanted.is_empty() { self.wanted.remove(0); } cx.save("wanted", &json!(self.wanted)); }
+    /// Fetches a program without asking: whoever presses Connect wants it.
+    fn get(&mut self, cx: &mut Cx, id: &'static str) { if let Some(q) = self.ready.rows.iter_mut().find(|q| q.id == id) { q.error = None; } self.ways(cx, "ready", json!({ "Ready": { "Back": id } })); }
+    /// What is said while it comes. Some: still on its way.
+    fn comes(&self, p: &Profile) -> Option<String> { if self.run_next != p.id { return None; } let l = self.lacks(p)?; let q = self.ready.rows.iter().find(|q| q.id == l); Some(q.and_then(|q| q.work.as_ref()).map_or_else(|| format!("Getting {} first", q.map_or("its program", |q| q.name.as_str())), |w| w.text())) }
     fn change(&mut self, ui: &mut Ui, p: Option<Profile>, kind: &str) {
         let q = p.clone().unwrap_or_default(); ui.put(field("name"), &q.name); ui.put(field("host"), &q.host); ui.put(field("port"), &match if q.port > 0 { q.port } else { what(kind).4 } { 0 => String::new(), p => p.to_string() }); ui.put(field("user"), &q.user); ui.put(field("places"), &q.places); ui.put(field("pass"), "");
         ui.want(if !matches!(kind, "Tor" | "Wire" | "Ovpn" | "Card") && p.is_none() { field("host") } else { field("name") }); self.edit = Some(Edit { card: if kind == "Card" { q.host.clone() } else { String::new() }, id: p.as_ref().map_or_else(number, |p| p.id.clone()), exit: q.exit.to_uppercase(), p, kind: kind.into(), file: None, list: false, sure: false, more: false, testing: false });
@@ -112,23 +105,19 @@ impl Vpn {
             "renew" => cx.say(error.unwrap_or("New connections take a new way now.".into())),
             "key" => match a { Answer::Json(v) => { let port = self.relay.as_ref().and_then(|r| r.port).unwrap_or(41877); cx.jobs.push((crate::shell::Tag { to: "vpn", what: "copy".into() }, Job::Copy(format!("Address: 127.0.0.1\nPort: {port}\nKind: SOCKS5\nUser: {rest}\nPassword: {}", v["key"].as_str().unwrap_or(""))))); cx.say("Copied. Paste it into the other program."); } _ => if let Some(e) = error { cx.say(e) } },
             "file" => if let (Answer::Json(v), Some(e)) = (a, &mut self.edit) { if let (Some(n), Some(t)) = (v["name"].as_str(), v["text"].as_str()) { if ui.typed(field("name")).is_empty() { ui.put(field("name"), n.rsplit_once('.').map_or(n, |n| n.0)); } e.file = Some((n.into(), t.into())); } } else if let Some(e) = error { cx.say(e); },
-            "parts" => {
-                if let Some(e) = &error { cx.say(e.clone()); } let Some(o) = &mut self.offer else { return }; if let Answer::Json(v) = a { if let Ok(l) = serde_json::from_value::<Vec<Part>>(v) {
-                    if matches!(o.then, Then::Next) && o.part.is_none() {
-                        // Another one is still on its way, or this one is here already.
-                        if l.iter().any(|p| p.work.is_some() && p.id != o.id) { self.offer = None; self.later = cx.now + 2.0; return; } if l.iter().any(|p| p.id == o.id && p.here && p.work.is_none()) { self.offer = None; return self.next(cx); }
-                        // What is free and open was agreed to in the installer. WireSock has terms of its own, so its sheet waits for the person.
-                        let go = o.id != "Wire" && l.iter().any(|p| p.id == o.id && p.official && p.work.is_none()); let id = o.id; self.next(cx); if go { self.ways(cx, "parts", json!({ "Take": id })); } let Some(o) = &mut self.offer else { return }; if go { o.began = true; } o.part = l.into_iter().find(|p| p.id == o.id); if let (true, Some(p)) = (go, &mut o.part) { p.error.clear(); p.work = Some(Work { says: "Starting".into(), ..Default::default() }); } return;
-                    } o.part = l.into_iter().find(|p| p.id == o.id); } }
-                if let Some(p) = &o.part { if p.work.is_some() { o.began = true; } else if o.began { o.began = false; if p.here && p.error.is_empty() { cx.say(format!("{} is here.", p.name)); let then = o.then.clone(); self.offer = None; self.fresh(cx); match then { Then::Run(id) => self.run_next = id, Then::Every(id) => self.ways(cx, "keep", json!({ "Every": { "id": id, "on": true } })), Then::Next => {} } } } }
-            }
+            "ready" => { if let Answer::Json(v) = a { self.ready = serde_json::from_value(v).unwrap_or_default(); } if let Some(e) = error { self.run_next.clear(); cx.say(e); } }
             _ => { if let Some(e) = error { cx.say(e); } self.fresh(cx); }
         }
     }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
         let wait = self.all.iter().any(|p| p.waits()); let pace = if wait { 0.4 } else { 1.5 }; if wait { ui.again(0.2); } cx.every("vpn", "state", pace, || Job::Ways(json!("State"))); cx.every("vpn", "wire", pace, || Job::Ask(Request::Vpn)); cx.every("vpn", "exits", 600.0, || Job::Ways(json!("Exits")));
-        cx.every("vpn", "account", 3.0, || Job::Tool(json!({ "account": null }))); if let Some(id) = self.wanted.first().copied().filter(|_| self.offer.is_none() && self.edit.is_none() && self.relay.is_some() && cx.now > self.later) { self.get(cx, id, Then::Next); }
-        if !self.run_next.is_empty() { if let Some(p) = self.all.iter().find(|p| p.id == self.run_next && !p.on).cloned() { if self.lacks(&p).is_none() || self.offer.is_none() { self.run_next.clear(); self.run(cx, &p, true); } } }
+        cx.every("vpn", "account", 3.0, || Job::Tool(json!({ "account": null })));
+        if !self.run_next.is_empty() { if let Some(p) = self.all.iter().find(|p| p.id == self.run_next && !p.on).cloned() { match self.lacks(&p) {
+            None => { self.run_next.clear(); self.run(cx, &p, true); }
+            Some(l) => { ui.again(0.4); cx.every("vpn", "ready", 0.5, || Job::Ways(json!({ "Ready": "State" }))); match self.ready.rows.iter().find(|q| q.id == l).map(|q| (q.work.is_some(), q.error.clone(), q.name.clone())) {
+                Some((false, Some(e), n)) => { self.run_next.clear(); cx.say(format!("{n} did not come: {e}")); }
+                None if !self.ready.rows.is_empty() => { self.run_next.clear(); cx.say("Its makers have no version for this kind of computer."); } _ => {} } }
+        } } }
         ui.panel(at); if self.relay.is_none() { return ui.loads(at, "Looking for your ways out"); } let t = ui.t; let mut new = None; let list = r(at.x + 1.0, at.y + 1.0, at.w - 2.0, at.h - 2.0);
         ui.flow(id("vpn", 0), list, |ui, p| {
             let top = p.y; let mut p = r(p.x + 17.0, p.y + 14.0, p.w - 36.0, 1e6);
@@ -140,15 +129,18 @@ impl Vpn {
             let n = ((p.w + 12.0) / 290.0).floor().max(1.0) as usize; let l = self.all.clone(); let n = n.min(l.len().max(3));
             for (i, q) in l.iter().enumerate() { let c = r(p.x, p.y + (i / n) as f32 * 170.0, p.w, 158.0).col(i % n, n, 12.0); if let Some(e) = self.card(ui, cx, c, q) { new = Some(e); } } p.cut_top(l.len().div_ceil(n) as f32 * 170.0); self.free(ui, cx, &mut p, false); self.apps(ui, cx, &mut p); p.y - top + 14.0
         });
-        if let Some((p, kind)) = new { self.change(ui, p, &kind); } if self.offer.is_some() { self.offering(ui, cx); } else if self.edit.is_some() { self.editing(ui, cx); }
+        if let Some((p, kind)) = new { self.change(ui, p, &kind); } if self.edit.is_some() { self.editing(ui, cx); }
     }
     fn card(&mut self, ui: &mut Ui, cx: &mut Cx, c: R, p: &Profile) -> Option<(Option<Profile>, String)> {
         let t = ui.t; let mut out = None; let on = p.id == self.chosen; let busy = self.busy.contains(&p.id); let wait = p.waits() || busy; let hit = ui.spot_on(id("way", &p.id), c, &p.name, 11.0, t.inner(), t.raise, on); if hit.click { self.chosen = p.id.clone(); } if hit.right { out = Some((Some(p.clone()), p.kind.clone())); } ui.rect(c, 0, if on { t.soft } else { t.hair2 }, 11.0); let c = c.inset(14.0, 12.0);
         ui.art(&format!("logo/{}", what(&p.kind).3), r(c.x, c.y + 1.0, 34.0, 34.0)); let g = r(c.right() - 30.0, c.y, 32.0, 32.0); if ui.spot(id("gear", &p.id), g, &format!("Settings of {}", p.name), 8.0, 0, t.grid).click { out = Some((Some(p.clone()), p.kind.clone())); } ui.sign("gear", g.x + 8.0, g.y + 8.0, 16.0, t.soft); let mut w = c.w - 82.0;
         if p.kind == "Tor" && p.exit.len() == 2 { ui.place(&p.exit.to_uppercase(), c.right() - 62.0, g.mid(), 24.0); w -= 32.0; } ui.text(r(c.x + 46.0, c.y, w, 19.0), &p.name, 14.0, t.ink, B, AL); ui.word(r(c.x + 46.0, c.y + 18.0, w, 18.0), &p.face(), 12.0, t.soft);
-        let says = if !p.error.is_empty() { p.error.clone() } else if busy && !p.on { "One moment…".into() } else if p.waits() { format!("{}, {:.0} s", if p.says.is_empty() { "Starting" } else { &p.says }, cx.now - self.since.get(&p.id).unwrap_or(&cx.now)) } else if p.on { "Connected".into() } else { "Off".into() }; let ink = if !p.error.is_empty() { t.bad } else if p.on && !wait { t.kinds[3] } else if wait { t.fresh } else { t.faint };
-        ui.dot(c.x + 4.0, c.y + 59.0, 8.0, ink); let hit = ui.hit_as(id("way says", &p.id), r(c.x, c.y + 48.0, c.w, 22.0), 1); if hit.over && says.len() > 36 { ui.tip(&[(says.clone(), 0, false)]); } if hit.click { self.chosen = p.id.clone(); } ui.word(r(c.x + 16.0, c.y + 48.0, c.w - 16.0, 22.0), &says, 13.0, if p.error.is_empty() { t.body } else { t.bad }); if p.on && wait { ui.meter(r(c.x, c.y + 78.0, c.w, 4.0), p.percent / 100.0, t.rx); }
-        let ready = !p.tunnel() || cx.counted(); let off = busy || !p.on && !ready; let words = if p.on { if wait { "Stop" } else { "Disconnect" } } else { "Connect" }; if ui.press(id("way go", &p.id), r(c.x, c.low() - 34.0, c.w, 34.0), words, if p.on { "pause" } else { "play" }, if off { How::Off } else if p.on { How::Plain } else { How::Main }) { self.run(cx, p, !p.on); } out
+        let comes = self.comes(p); let says = if let Some(s) = &comes { s.clone() } else if !p.error.is_empty() { p.error.clone() } else if busy && !p.on { "One moment…".into() } else if p.waits() { format!("{}, {:.0} s", if p.says.is_empty() { "Starting" } else { &p.says }, cx.now - self.since.get(&p.id).unwrap_or(&cx.now)) } else if p.on { "Connected".into() } else { "Off".into() }; let bad = comes.is_none() && !p.error.is_empty(); let ink = if comes.is_some() { t.fresh } else if bad { t.bad } else if p.on && !wait { t.kinds[3] } else if wait { t.fresh } else { t.faint };
+        ui.dot(c.x + 4.0, c.y + 59.0, 8.0, ink); let hit = ui.hit_as(id("way says", &p.id), r(c.x, c.y + 48.0, c.w, 22.0), 1); if hit.over && says.len() > if bad { 76 } else { 36 } { ui.tip(&[(says.clone(), 0, false)]); } if hit.click { self.chosen = p.id.clone(); } if bad { ui.para(r(c.x + 16.0, c.y + 51.0, c.w - 16.0, 0.0), &says, 12.5, t.bad); } else { ui.word(r(c.x + 16.0, c.y + 48.0, c.w - 16.0, 22.0), &says, 13.0, t.body); } if p.on && wait { ui.meter(r(c.x, c.y + 78.0, c.w, 4.0), p.percent / 100.0, t.rx); }
+        let ready = !p.tunnel() || cx.counted(); let off = busy || comes.is_some() || !p.on && !ready; let words = if p.on { if wait { "Stop" } else { "Disconnect" } } else { "Connect" }; let mut b = r(c.x, c.low() - 34.0, c.w, 34.0);
+        // A server that brings nothing: the next one is one press away.
+        if bad && !p.host.is_empty() { if let Some(s) = quickest(&self.free.good.iter().filter(|s| s.host != p.host && !self.all.iter().any(|q| q.host == s.host)).cloned().collect::<Vec<_>>()) { let w = Ui::press_width("Another server", ""); if c.w > w + 130.0 && ui.press(id("way other", &p.id), b.cut_right(w), "Another server", "", if off { How::Off } else { How::Main }) { if p.on { self.run(cx, p, false); } self.take(cx, &s, true); } b.cut_right(8.0); } }
+        if ui.press(id("way go", &p.id), b, words, if p.on { "pause" } else { "play" }, if off { How::Off } else if p.on { How::Plain } else { How::Main }) { self.run(cx, p, !p.on); } out
     }
     pub fn each(&mut self) { (self.free_open, self.free_each) = (true, true); }
     /// Free servers. Whoever is signed in finds the tested ones of the website here at once, country by country. `whole`: there is no profile yet, so this is the first thing on the page.
@@ -203,12 +195,13 @@ impl Vpn {
         let n = self.exits.get(&w.exit.to_uppercase()).copied().unwrap_or(0); if w.kind == "Tor" && !w.exit.is_empty() && !self.exits.is_empty() && n < FEW {
             let land = name_of(&w.exit.to_uppercase()).to_string(); let c = p.cut_top(52.0); p.cut_top(12.0); ui.rect(c, t.inner(), t.hair2, 9.0); let mut b = r(c.x + 16.0, c.y, c.w - 26.0, c.h); if ui.press_r(id("any land", 0), &mut b, "Use any country", "", How::Main) { self.ways(cx, "keep", json!({ "Save": { "id": w.id, "name": w.name, "kind": "Tor", "host": "", "port": 0, "user": "", "password": null, "exit": "" } })); } ui.word(b, &if n > 0 { format!("Only {n} volunteers let Tor traffic out in {land} now, so this may take minutes or fail.") } else { format!("Nobody lets Tor traffic out in {land} now, so this can not work.") }, 14.0, t.ink);
         } else if w.tunnel() && !cx.counted() { needs(ui, cx, p, TIGHT); } else if w.ready() && w.only && w.apps.is_empty() { let c = p.cut_top(48.0); p.cut_top(12.0); ui.rect(c, t.inner(), t.hair2, 9.0); ui.word(c.inset(16.0, 0.0), "Connected, but no app uses it yet. Choose some here.", 14.0, t.ink); }
+        if w.ready() && !w.note.is_empty() { let c = p.cut_top(64.0); p.cut_top(12.0); ui.rect(c, t.inner(), t.fresh, 9.0); let b = c.inset(16.0, 0.0); ui.text(r(b.x, b.y + 11.0, b.w, 20.0), "It works, but apps that ignore proxies go around it", 14.0, t.ink, B, AL); ui.word(r(b.x, b.y + 33.0, b.w, 18.0), &w.note, 12.5, t.soft); }
         // Some apps take no notice of the proxy setting of Windows, and nobody should find that out later.
         let past: Vec<String> = if w.on && w.kind != "Wire" && !w.every { let mut l: Vec<_> = everyone(cx).into_iter().filter(|a| w.apps.contains(&a.app) == w.only && around(cx, &a.app)).map(|a| a.title).collect(); l.dedup(); l } else { vec![] };
         if w.guard && w.on || !past.is_empty() {
             let c = p.cut_top(64.0); p.cut_top(12.0); ui.rect(c, t.inner(), if w.guard { t.hair2 } else { t.fresh }, 9.0); let mut b = r(c.x + 16.0, c.y, c.w - 26.0, c.h); let admin = cx.counted();
             if ui.press_r(id("guard", 0), &mut b, if w.guard { "Let them" } else { "Stop that" }, "", if w.guard { How::Plain } else { How::Main }) { if !admin && !w.guard { cx.count(); } else { self.ways(cx, "keep", json!({ "Guard": { "id": w.id, "on": !w.guard } })); } }
-            if !w.guard && ui.press_r(id("take too", 0), &mut b, "Take them too", "", How::Plain) { if self.relay.as_ref().is_some_and(|r| r.fyre) { self.ways(cx, "keep", json!({ "Every": { "id": w.id, "on": true } })); } else { self.get(cx, "Fyre", Then::Every(w.id.clone())); } }
+            if !w.guard && ui.press_r(id("take too", 0), &mut b, "Take them too", "", How::Plain) { if !self.relay.as_ref().is_some_and(|r| r.fyre) { self.get(cx, "Fyre"); } self.ways(cx, "keep", json!({ "Every": { "id": w.id, "on": true } })); }
             let names = past.iter().take(3).cloned().collect::<Vec<_>>().join(", ") + if past.len() > 3 { " and more" } else { "" }; let (a, z) = if w.guard { ("No chosen app gets around it".to_string(), "Direct connections of these apps are closed. An app that knows no proxy stays offline.".to_string()) } else { (format!("{} app{} around {}: {names}", past.len(), if past.len() == 1 { " goes" } else { "s go" }, w.name), "They ignore the proxy setting of Windows, or were connected before. Starting them again often helps.".into()) }; ui.text(r(b.x, b.y + 11.0, b.w, 20.0), &a, 14.0, t.ink, B, AL); ui.word(r(b.x, b.y + 33.0, b.w, 18.0), &z, 12.5, t.soft);
         }
         if some.is_empty() { ui.none(*p, "No app has this name."); p.cut_top(50.0); return; } let n = cols(p.w); let mut turn = None;
@@ -235,7 +228,7 @@ impl Vpn {
         if let (true, Some(q)) = (expert, e.p.clone()) {
             let q = self.all.iter().find(|p| p.id == q.id).cloned().unwrap_or(q); let c = p.cut_top(40.0); let hit = ui.spot(id("experts", 0), r(c.x - 6.0, c.y + 3.0, 130.0, 30.0), "For experts", 7.0, 0, t.raise); ui.sign(if e.more { "down" } else { "right" }, c.x, c.y + 12.0, 12.0, t.soft); ui.word(r(c.x + 20.0, c.y + 3.0, 110.0, 30.0), "For experts", 13.0, t.soft); if hit.click { e.more = !e.more; }
             if e.more { let c = p.cut_top(58.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 9.0, c.w - 250.0, 20.0), "Only for these servers", 14.0, t.ink); ui.word(r(c.x, c.y + 29.0, c.w - 250.0, 18.0), "Empty means all. A minus leaves one out.", 12.0, t.soft); ui.field(field("places"), r(c.right() - 240.0, c.y + 11.0, 240.0, 36.0), "10.0.0.0/8, example.com", false); let system = self.relay.as_ref().is_some_and(|r| r.system); let fyre = self.relay.as_ref().is_some_and(|r| r.fyre); for (i, (a, b)) in [("Browsers and ordinary apps", "Through the proxy setting of Windows, for all profiles. Leave it on."), ("Apps that ignore proxies", "With the free program ProxiFyre. Calls and games may stop working."), ("Use Proxifier instead", "Or a similar program. Leave out PcPiper.exe and tor.exe there.")].into_iter().enumerate() {
-                let c = p.cut_top(58.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 9.0, c.w - 120.0, 20.0), a, 14.0, t.ink); ui.word(r(c.x, c.y + 29.0, c.w - 60.0, 18.0), b, 12.0, t.soft); match i { 0 => if ui.toggle(id("relay system", 0), c.right(), c.mid(), system, true, a) { self.ways(cx, "keep", json!({ "System": { "on": !system } })); }, 1 => if ui.toggle(id("relay every", 0), c.right(), c.mid(), q.every, true, a) { if !q.every && !fyre { return self.get(cx, "Fyre", Then::Every(q.id)); } self.ways(cx, "keep", json!({ "Every": { "id": q.id, "on": !q.every } })); }, _ => { let w = Ui::press_width("Copy login", ""); if ui.press(id("login", 0), r(c.right() - w, c.mid() - 16.0, w, 32.0), "Copy login", "", How::Plain) { self.ways(cx, format!("key {}", q.id), json!("Key")); } } }
+                let c = p.cut_top(58.0); ui.line(c.x, c.y, c.w); ui.word(r(c.x, c.y + 9.0, c.w - 120.0, 20.0), a, 14.0, t.ink); ui.word(r(c.x, c.y + 29.0, c.w - 60.0, 18.0), b, 12.0, t.soft); match i { 0 => if ui.toggle(id("relay system", 0), c.right(), c.mid(), system, true, a) { self.ways(cx, "keep", json!({ "System": { "on": !system } })); }, 1 => if ui.toggle(id("relay every", 0), c.right(), c.mid(), q.every, true, a) { if !q.every && !fyre { self.get(cx, "Fyre"); } self.ways(cx, "keep", json!({ "Every": { "id": q.id, "on": !q.every } })); }, _ => { let w = Ui::press_width("Copy login", ""); if ui.press(id("login", 0), r(c.right() - w, c.mid() - 16.0, w, 32.0), "Copy login", "", How::Plain) { self.ways(cx, format!("key {}", q.id), json!("Key")); } } }
             } }
         }
         // The lowest row
@@ -267,20 +260,5 @@ impl Vpn {
         let h = (l.len() as f32 * 38.0 + 12.0).min(286.0).min(ui.size.1 - c.low() - 14.0); let at = r(c.x, c.low() + 6.0, c.w, h); ui.layer(at); ui.rect(at, t.raise, t.hair2, 10.0); ui.cover(id("land list", 0), at); let mut pick = None;
         ui.scroll(id("land scroll", 0), at.inset(6.0, 6.0), l.len() as f32 * 38.0, |ui, q| for (i, (k, n)) in l.iter().enumerate() { let q = r(q.x, q.y + i as f32 * 38.0, q.w - 8.0, 37.0); if !ui.seen(q) { continue; } let name = if k.is_empty() { "Any country" } else { name_of(k) }; if ui.spot(id("land", k), q, name, 7.0, if *k == e.exit { t.chosen } else { 0 }, t.grid).click { pick = Some(k.clone()); } if k.is_empty() { ui.sign("map", q.x + 10.0, q.mid() - 9.0, 18.0, t.ink); } else { ui.place(k, q.x + 8.0, q.mid(), 22.0); } ui.word(r(q.x + 42.0, q.y, q.w - 200.0, q.h), name, 14.0, t.ink); ui.text(r(q.right() - 160.0, q.y, 150.0, q.h), &if k.is_empty() { "fastest".into() } else if *n == 0 { "no exits now".into() } else if *n < FEW { format!("{n} exits, often fails") } else { format!("{n} exits") }, 12.0, t.soft, W, AR); });
         ui.close(); if let Some(k) = pick { e.exit = k; e.list = false; }
-    }
-    /// Nothing is fetched before the person has seen what it is and agreed.
-    fn offering(&mut self, ui: &mut Ui, cx: &mut Cx) {
-        let t = ui.t; let o = self.offer.as_ref().unwrap(); let Some(p) = o.part.clone() else { return }; let id0 = o.id; let know = match id0 { "Fyre" => "Two such programs or a second VPN can get in each other’s way, so turn others off first. Names of websites are still looked up the normal way, and apps that run as administrator may go around it.", "Wire" => "It can not run beside another WireSock tunnel. You also need a .conf file from your provider or your own server.", "Ovpn" => "You also need an .ovpn file from your provider, company or own server.", _ => "" };
-        if p.work.is_some() { ui.again(0.2); cx.every("vpn", "parts", 0.3, || Job::Ways(json!("Parts"))); }
-        let official = p.official; let (c, mut shut) = Vpn::over(ui, 560.0, if !official { 330.0 } else if know.is_empty() { 374.0 } else { 460.0 }); let mut q = c.inset(24.0, 20.0); let head = q.cut_top(42.0); if id0 == "Fyre" { ui.rect(r(head.x, head.y, 32.0, 32.0), t.raise, 0, 8.0); ui.sign("apps", head.x + 7.0, head.y + 7.0, 18.0, t.ink); } else { ui.art(&format!("logo/{}", what(id0).3), r(head.x, head.y, 32.0, 32.0)); }
-        ui.text(r(head.x + 46.0, head.y, head.w - 46.0, 32.0), &if p.here { p.name.clone() } else if official { if p.work.is_some() { format!("Getting {}", p.name) } else { format!("Get {}?", p.name) } } else { format!("{} is not officially supported here", p.name) }, 18.0, t.ink, B, AL); let h = ui.para(q, &p.what, 13.0, t.soft); q.cut_top(h + 10.0);
-        let mut row = |ui: &mut Ui, k: &str, v: &str| { ui.word(r(q.x, q.y, 120.0, 20.0), k, 13.0, t.soft); let h = ui.para(r(q.x + 128.0, q.y + 1.0, q.w - 128.0, 0.0), v, 13.0, t.ink); let y = q.y; q.cut_top(h.max(20.0) + 6.0); y }; row(ui, "Made by", &p.maker); let y = row(ui, "Licence", &p.licence); if official { row(ui, "Comes from", &format!("{}, {}", p.from, p.size)); row(ui, "What changes", &p.changes); row(ui, "Administrator", if p.admin { "Needed. Windows asks you itself." } else { "Not needed" }); }
-        if ui.link(id("terms", 0), c.right() - 78.0, y, "Read it") { self.ways(cx, "terms", json!({ "Terms": id0 })); } if official && !know.is_empty() { q.cut_top(4.0); let h = ui.para(q, know, 13.0, t.soft); q.cut_top(h + 4.0); }
-        let mut b = q.cut_low(36.0); q.cut_low(12.0); let done = p.here && p.work.is_none(); let s = match &p.work { Some(w) => if w.total > 0.0 { format!("{}, {} of {}", w.says, bytes(w.done), bytes(w.total)) } else { w.says.clone() }, None if !p.error.is_empty() => p.error.clone(), None if !official => "Its makers publish no version for this kind of computer, so there is none that could be trusted. The other kinds of profiles still work.".into(), None if done => if p.version.is_empty() { "It is here.".into() } else { format!("It is here, version {}.", p.version) }, None => "It is not part of PcPiper. Press Download, and the official file is fetched, checked, and used.".into() };
-        let h = ui.para(q, &s, 13.0, if p.work.is_none() && !p.error.is_empty() { t.bad } else { t.ink }); q.cut_top(h + 8.0); let mut take = false;
-        if let Some(w) = &p.work { ui.meter(r(q.x, q.y, q.w, 5.0), if w.total > 0.0 { w.done / w.total } else { 0.0 }, t.rx); shut |= ui.press_r(id("offer on", 0), &mut b, "Go on in the background", "", How::Plain); if w.total > 0.0 && ui.press_l(id("offer stop", 0), &mut b, "Stop", "", How::Plain) { self.ways(cx, "parts", json!("StopTake")); } }
-        else if !official { shut |= ui.press_r(id("offer shut", 0), &mut b, "Close", "", How::Main); } else if done { shut |= ui.press_r(id("offer shut", 0), &mut b, "Close", "", How::Main); if p.ours { if ui.press_l(id("offer drop", 0), &mut b, "Remove", "", How::Plain) { self.ways(cx, "parts", json!({ "Drop": id0 })); } take = ui.press_l(id("offer new", 0), &mut b, "Get the newest", "", How::Plain); } }
-        else { take = ui.press_r(id("offer take", 0), &mut b, if p.error.is_empty() { "Download" } else { "Try again" }, "", How::Main); shut |= ui.press_r(id("offer not", 0), &mut b, "Not now", "", How::Plain); } ui.close();
-        if take { if let Some(o) = &mut self.offer { o.began = true; if let Some(p) = &mut o.part { p.error.clear(); p.work = Some(Work { says: "Starting".into(), ..Default::default() }); } } self.ways(cx, "parts", json!({ "Take": id0 })); } if shut { self.offer = None; }
     }
 }

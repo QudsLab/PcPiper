@@ -37,6 +37,19 @@ jobs:
       - if: runner.os == 'Linux'
         run: cargo test --locked -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui
 
+  # The programs for a VPN are fetched, checked, installed, used and removed for real, on a computer that is thrown away afterwards.
+  vpn:
+    strategy: {fail-fast: false, matrix: {on: [windows-latest, windows-11-arm]}}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: {save-if: "${{ github.ref == 'refs/heads/main' }}"}
+      - run: cargo test --locked -p whoisthere-core -- --ignored --nocapture installs_for_real
+      - run: cargo test --locked -p pcpiper-native -- --ignored --nocapture everything_comes
+        env: {PCPIPER_DATA: "${{ runner.temp }}/pcpiper"}
+
   windows:
     # Signs which commit and which run a package comes from, so anybody can check it: gh attestation verify.
     permissions: {contents: read, id-token: write, attestations: write}

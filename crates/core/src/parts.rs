@@ -6,7 +6,7 @@ use crate::{cloud, fyre, ovpn, tor, vpn, win::{fetch::{self, get}, process}, Res
 use serde::{Deserialize, Serialize};
 use std::{fs::File, io::{Read, Write}, path::{Path, PathBuf}, sync::{atomic::{AtomicBool, Ordering::Relaxed}, Mutex, MutexGuard, OnceLock}};
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Id { Tor, Ovpn, Wire, Fyre, Cloud }
 /// What the person is told before anything is taken.
 #[derive(Serialize)]
@@ -14,8 +14,8 @@ pub struct Part { pub id: Id, pub name: &'static str, pub maker: &'static str, p
 pub const ALL: [Part; 5] = [
     Part { id: Id::Tor, name: "Tor", maker: "The Tor Project", what: "Finds the way through the Tor network. This is only the part without a browser.", licence: "Free, open source (BSD)", terms: "https://gitlab.torproject.org/tpo/core/tor/-/raw/main/LICENSE", from: "dist.torproject.org", size: "about 23 MB", changes: "It is unpacked into the folder of PcPiper. Nothing is installed.", admin: false },
     Part { id: Id::Ovpn, name: "OpenVPN Community", maker: "OpenVPN Inc.", what: "Makes the tunnel for profiles with an .ovpn file.", licence: "Free, open source (GPL 2)", terms: "https://openvpn.net/community-license/", from: "swupdate.openvpn.org", size: "about 6 MB", changes: "It adds a program and a network driver to Windows, without its own window and without a start at sign-in.", admin: true },
-    Part { id: Id::Wire, name: "WireSock Secure Connect", maker: "NTKernel / WireSock", what: "Sends single apps through a WireGuard tunnel, also apps that ignore proxies.", licence: "Free for personal use only, not open source", terms: "https://www.wiresock.net/license/wiresock_eula", from: "wiresock.net", size: "about 19 MB", changes: "Its own installer opens and shows its terms. It adds a program and a network driver to Windows.", admin: true },
-    Part { id: Id::Fyre, name: "ProxiFyre", maker: "Vadim Smirnov (WireSock)", what: "Takes in apps that ignore the proxy setting of Windows and brings them to a profile here.", licence: "Free, open source (AGPL 3)", terms: "https://github.com/wiresock/proxifyre/blob/main/LICENSE", from: "github.com/wiresock", size: "about 3 MB", changes: "It is unpacked into the folder of PcPiper. The first time, the installer of its network driver, Windows Packet Filter, opens as well.", admin: true },
+    Part { id: Id::Wire, name: "WireGuard", maker: "WireGuard LLC", what: "Makes the tunnel for profiles with a .conf file, for the whole computer or for single apps.", licence: "Free, open source (MIT)", terms: "https://github.com/WireGuard/wireguard-windows/blob/master/COPYING", from: "download.wireguard.com", size: "about 8 MB", changes: "It adds a program and a network driver to Windows, without its own window and without a start at sign-in.", admin: true },
+    Part { id: Id::Fyre, name: "ProxiFyre", maker: "Vadim Smirnov (WireSock)", what: "Takes in apps that ignore the proxy setting of Windows and brings them to a profile here.", licence: "Free, open source (AGPL 3). Its driver is free for personal use", terms: "https://github.com/wiresock/proxifyre/blob/main/LICENSE", from: "github.com/wiresock", size: "about 3 MB", changes: "It is unpacked into the folder of PcPiper. Its network driver, Windows Packet Filter, is added to Windows, and the Visual C++ files of Microsoft if they are missing.", admin: true },
     Part { id: Id::Cloud, name: "cloudflared", maker: "Cloudflare", what: "Gives a program on this computer an address in the internet.", licence: "Free, open source (Apache 2)", terms: "https://github.com/cloudflare/cloudflared/blob/master/LICENSE", from: "github.com/cloudflare", size: if cfg!(windows) { "about 56 MB" } else if cfg!(target_os = "macos") { "about 22 MB" } else { "about 41 MB" }, changes: "It is one file in the folder of PcPiper. Nothing is installed.", admin: false },
 ];
 fn part(id: Id) -> &'static Part { ALL.iter().find(|p| p.id == id).unwrap() }
@@ -28,7 +28,7 @@ fn official(id: Id, os: &str, cpu: &str) -> Option<&'static str> {
         (Id::Tor, "macos", "x86_64") => "macos-x86_64", (Id::Tor, "macos", "aarch64") => "macos-aarch64",
         (Id::Tor, "android", "x86_64") => "android-x86_64", (Id::Tor, "android", "aarch64") => "android-aarch64", (Id::Tor, "android", "arm") => "android-armv7",
         (Id::Ovpn, "windows", "x86_64") => "amd64", (Id::Ovpn, "windows", "aarch64") => "arm64", (Id::Ovpn, "windows", "x86") => "x86",
-        (Id::Wire, "windows", "x86_64") => "windows_x64", (Id::Wire, "windows", "aarch64") => "windows_arm64", (Id::Wire, "windows", "x86") => "windows_x32",
+        (Id::Wire, "windows", "x86_64") => "amd64", (Id::Wire, "windows", "aarch64") => "arm64", (Id::Wire, "windows", "x86") => "x86",
         (Id::Fyre, "windows", "x86_64") => "x64", (Id::Fyre, "windows", "aarch64") => "ARM64", (Id::Fyre, "windows", "x86") => "x86",
         (Id::Cloud, "windows", "x86_64" | "aarch64") => "cloudflared-windows-amd64.exe", (Id::Cloud, "windows", "x86") => "cloudflared-windows-386.exe", (Id::Cloud, "linux", "x86_64") => "cloudflared-linux-amd64", (Id::Cloud, "linux", "aarch64") => "cloudflared-linux-arm64",
         (Id::Cloud, "macos", "x86_64") => "cloudflared-darwin-amd64.tgz", (Id::Cloud, "macos", "aarch64") => "cloudflared-darwin-arm64.tgz",
@@ -48,12 +48,13 @@ fn find(dir: &Path, name: &str, deep: u8) -> Option<PathBuf> {
     if deep == 0 { return None; }
     std::fs::read_dir(dir).ok()?.flatten().filter(|d| d.file_type().is_ok_and(|t| t.is_dir())).find_map(|d| find(&d.path(), name, deep - 1))
 }
+pub fn is_official(id: Id) -> bool { official(id, std::env::consts::OS, fetch::processor()).is_some() }
 pub fn found(id: Id) -> Option<PathBuf> { match id { Id::Tor => tor::program(), Id::Ovpn => ovpn::program(), Id::Wire => vpn::program(), Id::Fyre => fyre::program(), Id::Cloud => cloud::program() } }
 
 #[derive(Serialize, Clone, Default)]
 pub struct Work { pub says: String, pub done: u64, pub total: u64 }
 #[derive(Serialize)]
-pub struct Line { #[serde(flatten)] pub about: &'static Part, pub here: bool, /** Taken by us, so it can be thrown away again. */ pub ours: bool, pub version: String, pub official: bool, pub work: Option<Work>, pub error: String }
+pub struct Line { #[serde(flatten)] pub about: &'static Part, pub here: bool, /** Taken by us, so it can be thrown away again. */ pub ours: bool, /** How we know that it is the one of its maker. */ pub proof: String, pub version: String, pub official: bool, pub work: Option<Work>, pub error: String }
 #[derive(Default)]
 struct Now { id: Option<Id>, work: Work, error: Option<(Id, String)> }
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
@@ -68,11 +69,19 @@ pub fn list() -> Vec<Line> {
         let dir = folder(p.id);
         let here = found(p.id);
         Line {
-            ours: here.as_ref().zip(dir.as_ref()).is_some_and(|(h, d)| h.starts_with(d)), here: here.is_some(), official: official(p.id, std::env::consts::OS, fetch::processor()).is_some(),
+            proof: here.as_ref().map(|h| proof(p, h)).unwrap_or_default(), ours: here.as_ref().zip(dir.as_ref()).is_some_and(|(h, d)| h.starts_with(d)), here: here.is_some(), official: official(p.id, std::env::consts::OS, fetch::processor()).is_some(),
             version: dir.and_then(|d| std::fs::read_to_string(d.join("version")).ok()).unwrap_or_default(),
             work: (n.id == Some(p.id)).then(|| n.work.clone()), error: n.error.as_ref().filter(|e| e.0 == p.id).map(|e| e.1.clone()).unwrap_or_default(), about: p,
         }
     }).collect()
+}
+/// Windows checks the signature of an installed program, once for each file. What lies in our folder came with the checksum of its maker, or it would not be there.
+fn proof(p: &Part, at: &Path) -> String {
+    if folder(p.id).is_some_and(|d| at.starts_with(d)) { return format!("Checksum of {} matches", p.maker); }
+    static KNOWN: Mutex<Vec<(PathBuf, String)>> = Mutex::new(vec![]);
+    if let Some(k) = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|k| k.0 == at) { return k.1.clone(); }
+    let s = fetch::signer(at).map_or_else(String::new, |w| format!("Signed by {w}"));
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner()).push((at.into(), s.clone())); s
 }
 pub fn stop() { STOP.store(true, Relaxed); }
 /// Throws away what was taken. Installed programs are left to Windows.
@@ -92,23 +101,101 @@ fn away(d: &Path) -> std::io::Result<()> {
     let _ = std::fs::remove_dir_all(&old);
     Ok(())
 }
+/// What goes into Windows itself. The part with administrator rights does it, so Windows does not ask for each one, and no window opens.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub enum Fit { Ovpn, Wire, /** What ProxiFyre takes hold of connections with. */ Driver, /** The Visual C++ files that ProxiFyre needs. */ Runtime }
+impl Fit {
+    pub fn id(self) -> Id { match self { Fit::Ovpn => Id::Ovpn, Fit::Wire => Id::Wire, _ => Id::Fyre } }
+    pub fn here(self) -> bool { match self { Fit::Ovpn | Fit::Wire => found(self.id()).is_some(), Fit::Driver => fyre::driver(), Fit::Runtime => fyre::runtime() } }
+    /// Its name in the list of installed programs, and its maker there.
+    fn listed(self) -> Option<(&'static str, &'static str)> { match self { Fit::Ovpn => Some(("OpenVPN", "OpenVPN")), Fit::Wire => Some(("WireGuard", "WireGuard LLC")), Fit::Driver => Some(("Windows Packet Filter", "NT KERNEL")), Fit::Runtime => None } }
+}
+/// How to set each one up without a window, for `msiexec` or its own installer.
+const OVPN_PARTS: &str = "ADDLOCAL=OpenVPN,Drivers,Drivers.OvpnDco,Drivers.TAPWindows6";
+fn begin(id: Id, name: &str) -> Res<()> { let mut g = now(); let n = g.as_mut().unwrap(); if n.id.is_some() { return Err("One download at a time.".into()); } *n = Now { id: Some(id), work: Work { says: name.into(), ..Default::default() }, error: None }; STOP.store(false, Relaxed); Ok(()) }
+fn ended(id: Id, r: Res<()>) { let mut g = now(); let n = g.as_mut().unwrap(); n.id = None; if let Err(e) = r { n.error = Some((id, e.to_string())); } }
+/// Only administrators can write there, so nobody can put another file in the place of one that was checked.
+fn safe_place() -> Res<PathBuf> { Ok(crate::win::program_files().ok_or("Windows did not say where programs are.")?.join(if cfg!(debug_assertions) { "PcPiperTest" } else { "PcPiper" }).join("parts")) }
+pub fn fitting() -> crate::model::Fitting { let g = now(); let n = g.as_ref().unwrap(); crate::model::Fitting { busy: n.id.is_some(), says: if n.id.is_some() { n.work.says.clone() } else { String::new() }, done: n.work.done, total: n.work.total, error: n.error.as_ref().map(|e| e.1.clone()).unwrap_or_default() } }
+/// Begins to install one without a window. Only with administrator rights.
+pub fn fit(w: Fit) -> Res<()> {
+    if !process::me().1 { return Err("Windows only lets an administrator install this.".into()); }
+    if w.here() { return Ok(()); }
+    let dir = safe_place()?;
+    begin(w.id(), "Asking its maker")?;
+    std::thread::spawn(move || {
+        let _ = std::fs::remove_dir_all(&dir);
+        let r = std::fs::create_dir_all(&dir).map_err(Into::into).and_then(|_| put_in(w, &dir));
+        let _ = std::fs::remove_dir_all(&dir);
+        ended(w.id(), r);
+    });
+    Ok(())
+}
+fn put_in(w: Fit, dir: &Path) -> Res<()> {
+    let (file, _held) = brought(w, dir)?;
+    says("Installing");
+    let r = match w {
+        Fit::Runtime => run(&file, &["/install", "/quiet", "/norestart"]),
+        _ => { let file = file.to_string_lossy().to_string(); let more = match w { Fit::Ovpn => OVPN_PARTS, Fit::Wire => "DO_NOT_LAUNCH=1", _ => "" }; let all: Vec<&str> = ["/i", &file, "/qn", "/norestart", more].into_iter().filter(|a| !a.is_empty()).collect(); run(&fetch::system_folder().join("msiexec.exe"), &all) }
+    };
+    r?;
+    if w.here() { Ok(()) } else { Err("It was installed, but it is not where it should be. Restart the computer once.".into()) }
+}
+/// Windows installs one program at a time, so another installer is waited for.
+fn run(exe: &Path, args: &[&str]) -> Res<()> {
+    use crate::win::CommandExt;
+    for _ in 0..40 {
+        let code = std::process::Command::new(exe).args(args).creation_flags(0x0800_0000).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status()?.code().unwrap_or(-1);
+        match code {
+            0 | 3010 | 1641 => return Ok(()),
+            // The Visual C++ files: a newer one is here already.
+            1638 => return Ok(()),
+            1618 => { says("Waiting for another installer to end"); std::thread::sleep(std::time::Duration::from_secs(5)); if STOP.load(Relaxed) { return Err("You stopped it.".into()); } says("Installing"); }
+            n => return Err(format!("Windows did not install it ({n}).").into()),
+        }
+    }
+    Err("Another installer is still open. Close it, then try again.".into())
+}
+/// Takes away what `fit` put there.
+pub fn unfit(w: Fit) -> Res<()> {
+    if !process::me().1 { return Err("Windows only lets an administrator do this.".into()); }
+    let (name, maker) = w.listed().ok_or("This one stays: other programs use it too.")?;
+    let code = crate::win::apps::product(name, maker).ok_or_else(|| format!("{name} is not among the installed programs."))?;
+    begin(w.id(), "Taking it away")?;
+    std::thread::spawn(move || ended(w.id(), run(&fetch::system_folder().join("msiexec.exe"), &["/x", &code, "/qn", "/norestart"])));
+    Ok(())
+}
+/// The official file, checked, and held so that nobody changes it any more.
+fn brought(w: Fit, dir: &Path) -> Res<(PathBuf, File)> {
+    let word = official(w.id(), std::env::consts::OS, fetch::processor()).ok_or("There is no official version for this kind of computer.")?;
+    let (got, by) = match w {
+        Fit::Ovpn => { let (url, name) = newest_ovpn(&page("https://swupdate.openvpn.org/community/releases/").or_else(|_| page("https://openvpn.net/community/"))?, word).ok_or("openvpn.net shows no installer for this kind of computer now.")?; (load(&url, &dir.join(name), None)?, "OpenVPN") }
+        Fit::Wire => { let (sum, name) = newest_guard(&page(&format!("{GUARD}latest.sig"))?, word).ok_or("wireguard.com shows no installer for this kind of computer now.")?; (load(&format!("{GUARD}{name}"), &dir.join(&name), Some(&sum))?, "WireGuard LLC") }
+        Fit::Driver => { let a = release("wiresock", "ndisapi", &format!(".{word}.msi"))?; (load(&a.url, &dir.join(&a.name), Some(&a.sum))?, "") }
+        Fit::Runtime => { let word = word.to_lowercase(); (load(&format!("https://aka.ms/vc14/vc_redist.{word}.exe"), &dir.join("vc_redist.exe"), None)?, "Microsoft Corporation") }
+    };
+    let who = fetch::signer(&got.0).ok_or("The file is not signed by its maker, so it was not opened.")?;
+    if !who.contains(by) { return Err(format!("The file is signed by {who}, not by its maker, so it was not opened.").into()); }
+    says(&format!("Signed by {who}")); Ok(got)
+}
+const GUARD: &str = "https://download.wireguard.com/windows-client/";
+/// Checksum and name of the newest installer, from the list of its makers.
+fn newest_guard(list: &str, word: &str) -> Option<(String, String)> {
+    list.lines().filter_map(|l| l.split_once("  ")).filter(|(s, n)| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()) && n.trim().strip_prefix(&format!("wireguard-{word}-")).and_then(|n| n.strip_suffix(".msi")).is_some_and(plain)).max_by_key(|(_, n)| numbers(n.trim().rsplit('-').next().unwrap_or(""))).map(|(s, n)| (s.into(), n.trim().into()))
+}
 /// Begins to take a part. Only after the person has seen what it is and agreed.
 pub fn take(id: Id) -> Res<()> {
     let p = part(id);
     let word = official(id, std::env::consts::OS, fetch::processor()).ok_or_else(|| format!("{} has no official version for this kind of computer.", p.name))?;
     let home = folder(id).ok_or("There is no folder for it.")?;
     if used(&home) { return Err(format!("{} is still in use. Disconnect its profiles first.", p.name).into()); }
-    { let mut g = now(); let n = g.as_mut().unwrap(); if n.id.is_some() { return Err("One download at a time.".into()); } *n = Now { id: Some(id), work: Work { says: format!("Asking {}", p.from), ..Default::default() }, error: None }; }
-    STOP.store(false, Relaxed);
+    begin(id, &format!("Asking {}", p.from))?;
     std::thread::spawn(move || {
         let temp = home.with_extension("part");
         let _ = std::fs::remove_dir_all(&temp);
         let r = std::fs::create_dir_all(&temp).map_err(Into::into).and_then(|_| bring(id, word, &temp, &home));
         let _ = std::fs::remove_dir_all(&temp);
-        let mut g = now();
-        let n = g.as_mut().unwrap();
-        n.id = None;
-        if let Err(e) = r { n.error = Some((id, e.to_string())); }
+        ended(id, r);
     });
     Ok(())
 }
@@ -122,24 +209,12 @@ fn bring(id: Id, word: &str, temp: &Path, home: &Path) -> Res<()> {
             let (file, _held) = load(&format!("{at}{name}"), &temp.join(&name), Some(&sum))?;
             unpack(&file, temp, home, &v, "tor.exe")
         }
-        Id::Ovpn => {
-            let (url, name) = newest_ovpn(&page("https://swupdate.openvpn.org/community/releases/").or_else(|_| page("https://openvpn.net/community/"))?, word).ok_or("openvpn.net shows no installer for this kind of computer now.")?;
-            installer(id, &url, &temp.join(name), None, Some("OpenVPN"))
-        }
-        Id::Wire => {
-            let v = newest_wire(&page("https://wiresock.net/wiresock-secure-connect/download")?, word).ok_or("wiresock.net shows no installer for this kind of computer now.")?;
-            installer(id, &format!("https://wiresock.net/_api/download-release.php?product=wiresock-secure-connect&platform={word}&version={v}"), &temp.join(format!("wiresock-secure-connect-{v}.exe")), None, None)
-        }
+        // Without the part that has the rights Windows asks for each one. Only its progress is shown.
+        Id::Ovpn => asked(Fit::Ovpn, temp, &format!("/qb /norestart {OVPN_PARTS}")),
+        Id::Wire => asked(Fit::Wire, temp, "/qb /norestart DO_NOT_LAUNCH=1"),
         Id::Fyre => {
-                        if !fyre::driver() {
-                says("Asking github.com for the driver");
-                let a = release("wiresock", "ndisapi", &format!(".{word}.msi"))?;
-                let (file, held) = load(&a.url, &temp.join(&a.name), Some(&a.sum))?;
-                let who = fetch::signer(&file).ok_or("The driver is not signed by its maker, so it was not opened.")?;
-                says(&format!("The installer of the driver is open, signed by {who}"));
-                fetch::install(&file, &held, "")?;
-                if !fyre::driver() { return Err("The driver was not installed.".into()); }
-            }
+            if !fyre::runtime() { asked(Fit::Runtime, temp, "/install /passive /norestart")?; }
+            if !fyre::driver() { says("Asking github.com for the driver"); asked(Fit::Driver, temp, "/qb /norestart")?; }
             says("Asking github.com");
             let a = release("wiresock", "proxifyre", &format!("-{word}.zip"))?;
             let (file, _held) = load(&a.url, &temp.join(&a.name), Some(&a.sum))?;
@@ -197,15 +272,10 @@ fn load(url: &str, to: &Path, sum: Option<&str>) -> Res<(PathBuf, File)> {
 fn held(f: &Path) -> std::io::Result<File> { use std::os::windows::fs::OpenOptionsExt; std::fs::OpenOptions::new().read(true).share_mode(1).open(f) }
 #[cfg(unix)]
 fn held(f: &Path) -> std::io::Result<File> { File::open(f) }
-fn installer(id: Id, url: &str, to: &Path, sum: Option<&str>, by: Option<&str>) -> Res<()> {
-    let (file, held) = load(url, to, sum)?;
-    let who = fetch::signer(&file).ok_or("The file is not signed by its maker, so it was not opened.")?;
-    if by.is_some_and(|b| !who.contains(b)) { return Err(format!("The file is signed by {who}, not by its maker, so it was not opened.").into()); }
-    says(&format!("{}, signed by {who}", if id == Id::Ovpn { "Windows is installing it" } else { "Its installer is open" }));
-    // Only the tunnel and its drivers. The OpenVPN window would start at every sign-in and ask for files of its own.
-    fetch::install(&file, &held, if id == Id::Ovpn { "/qb ADDLOCAL=OpenVPN,Drivers,Drivers.OvpnDco,Drivers.TAPWindows6" } else { "" })?;
-    if found(id).is_none() { return Err("The installer was closed, but the program is not there yet.".into()); }
-    Ok(())
+fn asked(w: Fit, temp: &Path, how: &str) -> Res<()> {
+    let (file, held) = brought(w, temp)?;
+    fetch::install(&file, &held, how)?;
+    if w.here() { Ok(()) } else { Err("The installer was closed, but the program is not there yet.".into()) }
 }
 /// Windows brings a program for archives. The new folder takes the place of the old one only when all is there.
 fn unpack(file: &Path, temp: &Path, home: &Path, version: &str, must: &str) -> Res<()> {
@@ -234,11 +304,6 @@ fn newest_ovpn(html: &str, word: &str) -> Option<(String, String)> {
     let end = format!("-{word}.msi");
     let name = html.match_indices("OpenVPN-").filter_map(|(i, _)| { let n = &html[i..]; let n = &n[..n.find(".msi")? + 4]; (n.len() < 60 && n.ends_with(&end) && n.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c))).then_some(n) }).max_by_key(|n| numbers(n.strip_suffix(&end).unwrap_or(n)))?;
     Some((format!("{AT}{name}"), name.into()))
-}
-fn newest_wire(html: &str, word: &str) -> Option<String> {
-    let mark = format!("product=wiresock-secure-connect&platform={word}&version=");
-    let html = html.replace("&amp;", "&").replace("\\u0026", "&");
-    html.match_indices(&mark).map(|(i, m)| html[i + m.len()..].chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<String>()).filter(|v| plain(v)).max_by_key(|v| numbers(v))
 }
 #[derive(Debug, PartialEq)]
 struct Asset { name: String, url: String, sum: String, version: String }
@@ -283,7 +348,9 @@ mod tests {
         let page = "<a href=\"https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.9-I002-amd64.msi\">OpenVPN-2.7.10-I001-amd64.msi</a> OpenVPN-2.7.11-I001-arm64.msi OpenVPN-GUI";
         assert_eq!(newest_ovpn(page, "amd64").unwrap().0, "https://swupdate.openvpn.org/community/releases/OpenVPN-2.7.10-I001-amd64.msi");
         assert_eq!(newest_ovpn("nothing", "amd64"), None);
-        assert_eq!(newest_wire("x?product=wiresock-secure-connect&amp;platform=windows_x64&amp;version=3.9.1.0\" ..product=wiresock-secure-connect&amp;platform=windows_x64&amp;version=3.10.1.0\"", "windows_x64").unwrap(), "3.10.1.0");
+        let list = format!("untrusted comment: x\nRWRN==\n{s}  wireguard-amd64-1.9.1.msi\n{}  wireguard-amd64-1.10.0.msi\n{s}  wireguard-arm64-2.0.msi\n{s}  wireguard-amd64-9/../x.msi\n", "c".repeat(64));
+        assert_eq!(newest_guard(&list, "amd64").unwrap(), ("c".repeat(64), "wireguard-amd64-1.10.0.msi".to_string()));
+        assert_eq!(newest_guard("<html>", "amd64"), None);
         let j = |url: &str| format!(r#"{{"tag_name":"v2.12.0","assets":[{{"name":"ProxiFyre-v2.12.0-x64.zip.sha256"}},{{"name":"ProxiFyre-v2.12.0-x64.zip","browser_download_url":"{url}","digest":"sha256:{s}"}}]}}"#);
         assert_eq!(asset(&j("https://good/x"), "https://good/", "-x64.zip").unwrap().version, "2.12.0");
         assert!(asset(&j("https://bad/x"), "https://good/", "-x64.zip").is_err() && asset(&j("https://good/x"), "https://good/", "-ARM64.zip").is_err());
@@ -310,11 +377,31 @@ mod tests {
         let (file, _held) = load(&url, &dir.join(name), None).unwrap();
         println!("{url} signed by {:?}", fetch::signer(&file));
         assert!(fetch::signer(&file).unwrap().contains("OpenVPN"));
-        println!("WireSock {:?}", newest_wire(&page("https://wiresock.net/wiresock-secure-connect/download").unwrap(), "windows_x64").unwrap());
+        println!("WireGuard {:?}", newest_guard(&page(&format!("{GUARD}latest.sig")).unwrap(), "amd64").unwrap());
         for (repo, end) in [("ndisapi", ".x64.msi"), ("proxifyre", "-x64.zip")] { println!("{:?}", release("wiresock", repo, end).unwrap()); }
         assert!(load("https://dist.torproject.org/robots.txt", &dir.join("x"), Some(&"0".repeat(64))).is_err());
         drop(_held);
         remove(Id::Tor).unwrap();
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// Installs all of them without a window, starts a WireGuard tunnel for some apps and one for everything, and takes both away again.
+    /// Only for a computer that is thrown away afterwards: it needs administrator rights and changes Windows.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "changes Windows, only in CI"]
+    fn installs_for_real() {
+        if std::env::var_os("GITHUB_ACTIONS").is_none() { return; }
+        let wait = |w: Fit, here: bool| { let t = std::time::Instant::now(); loop { let f = fitting(); if !f.busy { assert_eq!((w.here(), f.error.as_str()), (here, ""), "{w:?}"); return; } assert!(t.elapsed().as_secs() < 240, "{w:?} {f:?}"); std::thread::sleep(std::time::Duration::from_millis(300)); } };
+        for w in [Fit::Wire, Fit::Ovpn, Fit::Runtime, Fit::Driver] { let t = std::time::Instant::now(); let was = w.here(); fit(w).unwrap(); wait(w, true); println!("{w:?} was here {was}, took {:?}, {}", t.elapsed(), found(w.id()).map(|p| proof(part(w.id()), &p)).unwrap_or_default()); }
+        // The keys of the example in the handbook of WireGuard, and a server that nobody has.
+        let c = vpn::clean("[Interface]\nPrivateKey = yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=\nAddress = 10.192.122.3/32\n[Peer]\nPublicKey = xTIBA5rboUvnH4htodjb6e697QjLERt1NAB4mZqp8Dg=\nAllowedIPs = 0.0.0.0/0\nEndpoint = 192.0.2.1:51820\n").unwrap().0;
+        let card = || crate::win::lan::cards().into_iter().find(|c| c.0 == vpn::CARD).and_then(|c| c.2).map(|i| i.to_string());
+        let mut t = vpn::Tunnel::start(&c, false).unwrap(); assert_eq!((card().as_deref(), t.answered(), t.ended()), (Some("10.192.122.3"), 0, None));
+        // Everything else goes on as before beside it, and nothing comes through it.
+        use crate::relay::{reaches, Kind, Places, Route}; let way = Route { id: "x".into(), kind: Kind::Wire, host: t.ip.clone(), port: 0, user: String::new(), password: String::new(), only: true, apps: Default::default(), places: Places::read("").unwrap() };
+        assert!(reaches(None).is_ok()); assert!(reaches(Some(&way)).is_err()); drop(t); assert_eq!(card(), None);
+        // For everything: then nothing may get around a server that does not answer, and afterwards the internet is back.
+        let t = vpn::Tunnel::start(&c, true).unwrap(); assert!(reaches(None).is_err()); drop(t); assert_eq!(card(), None); std::thread::sleep(std::time::Duration::from_secs(3)); assert!(reaches(None).is_ok());
+        for w in [Fit::Wire, Fit::Ovpn, Fit::Driver] { unfit(w).unwrap(); wait(w, false); }
     }
 }

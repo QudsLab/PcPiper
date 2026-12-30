@@ -5,8 +5,8 @@ use serde_json::{json, Value};
 use whoisthere_model::*;
 
 /// A name with a line below it, and `room` for what is set at its right end.
-fn row(ui: &mut Ui, p: &mut R, name: &str, about: &str, can: bool, room: f32) -> R { let t = ui.t; let c = p.cut_top(58.0); ui.line(c.x, c.y, c.w); let w = c.w - room - 12.0; ui.word(r(c.x, c.y + 9.0, w, 20.0), name, 14.0, if can { t.ink } else { t.soft }); ui.word(r(c.x, c.y + 30.0, w, 18.0), about, 12.5, t.soft); c }
-fn head(ui: &mut Ui, p: &mut R, sign: &str, text: &str) -> R { let t = ui.t; let mut c = p.cut_top(42.0); ui.sign(sign, c.x, c.y + 5.0, 20.0, t.rx); c.h = 30.0; ui.text(r(c.x + 32.0, c.y, c.w - 32.0, 30.0), text, 17.0, t.ink, B, AL); c }
+pub fn row(ui: &mut Ui, p: &mut R, name: &str, about: &str, can: bool, room: f32) -> R { let t = ui.t; let c = p.cut_top(58.0); ui.line(c.x, c.y, c.w); let w = c.w - room - 12.0; ui.word(r(c.x, c.y + 9.0, w, 20.0), name, 14.0, if can { t.ink } else { t.soft }); ui.word(r(c.x, c.y + 30.0, w, 18.0), about, 12.5, t.soft); c }
+pub fn head(ui: &mut Ui, p: &mut R, sign: &str, text: &str) -> R { let t = ui.t; let mut c = p.cut_top(42.0); ui.sign(sign, c.x, c.y + 5.0, 20.0, t.rx); c.h = 30.0; ui.text(r(c.x + 32.0, c.y, c.w - 32.0, 30.0), text, 17.0, t.ink, B, AL); c }
 /// A panel that is as high as what is in it. Gives back how high it is.
 pub fn card(ui: &mut Ui, key: &str, x: f32, y: f32, w: f32, f: impl FnOnce(&mut Ui, &mut R)) -> f32 {
     let key = id("card", key); let h = ui.tall(key, 240.0); ui.panel(r(x, y, w, h)); let mut p = r(x + 22.0, y + 17.0, w - 44.0, 1e6); f(ui, &mut p); let h = (p.y - y + 16.0).ceil(); ui.set_tall(key, h); h

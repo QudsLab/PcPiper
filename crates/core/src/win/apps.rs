@@ -8,6 +8,24 @@ use windows_sys::Win32::System::Registry::*;
 #[derive(Serialize, Debug, Clone, Default)]
 pub struct App { pub name: String, /** Its folder, or empty. */ pub folder: String, /** A file with its picture, or empty. */ pub picture: String }
 
+/// The number under which Windows Installer knows a program, by the beginning of its name and of its maker.
+pub fn product(name: &str, maker: &str) -> Option<String> {
+    let mut out = None;
+    unsafe {
+        let mut key = null_mut();
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, wide(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall").as_ptr(), 0, KEY_READ, &mut key) != 0 { return None; }
+        for i in 0.. {
+            let (mut k, mut n) = ([0u16; 256], 256u32);
+            match RegEnumKeyExW(key, i, k.as_mut_ptr(), &mut n, null_mut(), null_mut(), null_mut(), null_mut()) { 0 => {} 234 => continue, _ => break }
+            let code = text(&k); if !(code.len() == 38 && code.starts_with('{') && code.ends_with('}')) { continue; }
+            // "OpenVPN 2.7" is meant, "OpenVPN Connect" is not.
+            let title = value(key, &k, "DisplayName"); let rest = title.strip_prefix(name).map(str::trim);
+            if rest.is_some_and(|r| r.is_empty() || r.starts_with(|c: char| c.is_ascii_digit()) || matches!(r, "x64" | "x86" | "ARM64")) && value(key, &k, "Publisher").to_lowercase().starts_with(&maker.to_lowercase()) { out = Some(code); break; }
+        }
+        RegCloseKey(key);
+    }
+    out
+}
 pub fn installed() -> Vec<App> {
     const AT: [(HKEY, &str); 3] = [(HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"), (HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"), (HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")];
     let mut out: Vec<App> = vec![];

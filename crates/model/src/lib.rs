@@ -429,10 +429,13 @@ pub struct Devices { pub looking: bool, pub me: Vec<String>, pub all: Vec<Device
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct VpnState {
-    /// WireSock is installed.
+    /// WireGuard is installed.
     pub program: bool,
     pub all: Vec<Wire>,
     pub error: String,
+    /// Our address in the tunnel that runs, and when its server last answered, as unix seconds.
+    #[serde(default)] pub ip: String,
+    #[serde(default)] pub answered: i64,
 }
 /// One WireGuard file. The keys never leave the collector.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -445,6 +448,10 @@ pub struct Wire {
     pub apps: Vec<String>,
     pub on: bool,
 }
+
+/// A program that is being installed. An empty `says` with no error: it is done.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Fitting { pub busy: bool, pub says: String, pub done: u64, pub total: u64, pub error: String }
 
 /// An OpenVPN tunnel that runs, or tries to.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -531,6 +538,10 @@ pub enum Request {
     RecordRoom { room: Option<u32>, short: Option<bool> },
     /// These addresses are servers of strangers that this program only tries.
     Tries { ips: Vec<String> },
+    /// Installs a program that a VPN needs, or takes it away again. Which file it is and who has to have signed it is fixed.
+    Fit { what: String, away: bool },
+    /// How far that is.
+    Fits,
     /// A speed test of this program goes to these addresses now.
     Tests { ips: Vec<String> },
     /// What every disk writes down about itself.
@@ -555,6 +566,7 @@ pub enum Reply {
     Stays(Stays),
     Vpn(VpnState),
     Ovpn(Vec<Tunneled>),
+    Fits(Fitting),
     Setting(Option<String>),
     Times(Vec<AppTime>),
     Parts(Vec<PartsAt>),

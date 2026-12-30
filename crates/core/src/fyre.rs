@@ -7,6 +7,8 @@ use std::{collections::{HashMap, HashSet}, io::Read, path::PathBuf, process::{Ch
 
 pub const EXE: &str = "ProxiFyre.exe";
 pub fn driver() -> bool { win::fetch::has_service("ndisrd") }
+/// The Visual C++ files of Microsoft. A fresh Windows does not have them, and without them ProxiFyre does not start.
+pub fn runtime() -> bool { cfg!(windows) && ["vcruntime140.dll", "msvcp140.dll"].iter().all(|f| win::fetch::system_folder().join(f).is_file()) }
 /// Only the one that was taken with the person's word: its settings lie beside it.
 pub fn program() -> Option<PathBuf> { driver().then(|| parts::inside(parts::Id::Fyre, EXE))? }
 

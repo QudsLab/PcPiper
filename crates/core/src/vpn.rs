@@ -1,8 +1,9 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
-//! WireGuard for chosen apps only. The tunnel itself is made by WireSock, a free program for personal use
-//! that brings the signed driver Windows wants for this. It has to be installed by the person.
+//! WireGuard, with the official program of its makers. It makes a network card for the tunnel. For the whole computer
+//! Windows sends everything through it and nothing around it, games and calls too. For chosen apps Windows only gets a
+//! way that it never prefers, and the relay begins the connections of these apps at our address in the tunnel.
 use crate::{win, Res};
-use std::{io::Read, path::{Path, PathBuf}, process::{Child, Command, Stdio}, sync::{Arc, Mutex}, time::Duration};
+use std::{path::{Path, PathBuf}, process::{Command, Stdio}, time::{Duration, Instant}};
 
 /// Only these lines are taken over. Others can start programs (PostUp) or change which apps are covered.
 const KEYS: [(&str, &[&str]); 2] = [("Interface", &["PrivateKey", "Address", "DNS", "MTU", "ListenPort"]), ("Peer", &["PublicKey", "PresharedKey", "AllowedIPs", "Endpoint", "PersistentKeepalive"])];
@@ -32,47 +33,93 @@ pub fn clean(text: &str) -> Result<(String, String), String> {
     Ok((out, endpoint))
 }
 
-/// Adds which apps go through the tunnel (`only`) or stay out of it. The part [Peer] is where WireSock looks for it.
-pub fn with_apps(profile: &str, only: bool, apps: &[String]) -> Result<String, String> {
-    if apps.is_empty() { return if only { Err("Choose at least one app first.".into()) } else { Ok(profile.into()) }; }
-    if let Some(a) = apps.iter().find(|a| a.contains([',', '\n', '\r', '#'])) { return Err(format!("“{a}” has a character that WireSock can not read.")); }
-    Ok(profile.replace("[Peer]\n", &format!("[Peer]\n{} = {}\n", if only { "AllowedApps" } else { "DisallowedApps" }, apps.join(", "))))
+/// The file as WireGuard gets it, and our IPv4 address in the tunnel. `whole`: for everything on this computer.
+pub fn config(profile: &str, whole: bool) -> Result<(String, String), String> {
+    let values = |key: &str| profile.lines().filter_map(|l| l.split_once(" = ")).filter(|l| l.0 == key).flat_map(|l| l.1.split(',')).map(|v| v.trim().to_string()).filter(|v| !v.is_empty()).collect::<Vec<_>>();
+    let ip = values("Address").iter().filter_map(|a| a.split('/').next()?.parse::<std::net::Ipv4Addr>().ok()).next().map(|a| a.to_string()).unwrap_or_default();
+    if whole {
+        // Nothing may go around the tunnel then, so names have to be asked for inside it too.
+        return Ok((if values("DNS").is_empty() { profile.replacen("[Interface]\n", "[Interface]\nDNS = 1.1.1.1, 1.0.0.1\n", 1) } else { profile.into() }, ip));
+    }
+    if ip.is_empty() { return Err("This file has no IPv4 address, so it can only be used for the whole computer. Take all apps for it.".into()); }
+    let l: Vec<&str> = profile.lines().filter(|l| !l.starts_with("DNS = ")).collect();
+    Ok(((l.join("\n") + "\n").replacen("[Interface]\n", "[Interface]\nTable = off\n", 1), ip))
 }
 
-/// Where WireSock is. Only Program Files, where no ordinary program can put another one in its place.
-pub fn program() -> Option<PathBuf> {
-    let home = win::program_files()?;
-    ["WireSock VPN Client", "WireSock Secure Connect"].iter().map(|d| home.join(d).join("bin").join("wiresock-client.exe")).find(|p| p.is_file())
+/// The name of the tunnel and of its network card.
+pub const CARD: &str = if cfg!(debug_assertions) { "PcPiperTest" } else { "PcPiper" };
+/// Where WireGuard is. Only Program Files, where no ordinary program can put another one in its place.
+pub fn program() -> Option<PathBuf> { Some(win::program_files()?.join("WireGuard").join("wireguard.exe")).filter(|p| p.is_file()) }
+fn service() -> String { format!("WireGuardTunnel${CARD}") }
+fn quiet(exe: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+    use crate::win::CommandExt;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    Command::new(exe).args(args).stdin(Stdio::null()).creation_flags(NO_WINDOW).output()
 }
+fn system(exe: &str, args: &[&str]) -> std::io::Result<std::process::Output> { quiet(&win::fetch::system_folder().join(exe), args) }
+/// Only for administrators: the keys lie there for a moment.
+fn folder() -> Res<PathBuf> { Ok(win::program_files().ok_or("Windows did not say where programs are.")?.join(if cfg!(debug_assertions) { "PcPiperTest" } else { "PcPiper" }).join("tunnel")) }
+/// A tunnel that was left behind, by a crash or when the computer was turned off, may not hold the internet back.
+pub fn sweep() {
+    if !win::fetch::has_service(&service()) { return; }
+    if let Some(exe) = program() { let _ = quiet(&exe, &["/uninstalltunnelservice", CARD]); }
+    let until = Instant::now() + Duration::from_secs(8);
+    while win::fetch::has_service(&service()) && Instant::now() < until { std::thread::sleep(Duration::from_millis(150)); }
+}
+/// What `wg show … dump` says about the one peer: when it last answered, as unix seconds.
+fn answered(dump: &str) -> i64 { dump.lines().nth(1).and_then(|l| l.split('\t').nth(4)).and_then(|n| n.trim().parse().ok()).unwrap_or(0) }
+/// The last thing WireGuard said that went wrong, without its time.
+fn wrong(log: &str) -> Option<String> { let mark = format!("[{CARD}] "); log.lines().rev().take(60).filter_map(|l| l.split_once(&mark)).map(|l| l.1.trim()).find(|l| ["nable to", "rror", "ailed", "nvalid"].iter().any(|w| l.contains(w))).map(|l| l.chars().take(160).collect()) }
 
-pub struct Tunnel { child: Child, file: PathBuf, said: Arc<Mutex<String>> }
+pub struct Tunnel { exe: PathBuf, /** What it was started with. */ pub with: String, pub ip: String, pub whole: bool, heard: Option<(Instant, i64)> }
 impl Tunnel {
-    pub fn start(dir: &Path, config: &str) -> Res<Tunnel> {
-        let exe = program().ok_or("WireSock is not installed.")?;
-        if win::process::list().iter().any(|p| p.name.eq_ignore_ascii_case("wiresock-client.exe") || p.name.eq_ignore_ascii_case("wiresock-client-service.exe")) { return Err("WireSock already runs with another tunnel. Turn that one off first.".into()); }
-        let file = dir.join("tunnel.conf");
-        std::fs::write(&file, config)?;
-        use crate::win::CommandExt;
-        const NO_WINDOW: u32 = 0x0800_0000;
-        let child = Command::new(exe).args(["run", "-config"]).arg(&file).args(["-log-level", "info"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(NO_WINDOW).spawn();
-        let mut child = match child { Ok(c) => c, Err(e) => { let _ = std::fs::remove_file(&file); return Err(e.into()); } };
-        let (said, mut out) = (Arc::new(Mutex::new(String::new())), child.stdout.take().unwrap());
-        let s = said.clone();
-        std::thread::spawn(move || { let mut b = [0u8; 1024]; while let Ok(n @ 1..) = out.read(&mut b) { let mut s = s.lock().unwrap(); s.push_str(&String::from_utf8_lossy(&b[..n])); if s.len() > 4096 { let mut cut = s.len() - 2048; while !s.is_char_boundary(cut) { cut += 1; } s.drain(..cut); } } });
-        let mut t = Tunnel { child, file, said };
-        std::thread::sleep(Duration::from_millis(1500));
-        let ended = t.ended();
-        let _ = std::fs::remove_file(&t.file); // it has read the keys by now
-        match ended { Some(why) => Err(why.into()), None => Ok(t) }
+    pub fn start(profile: &str, whole: bool) -> Res<Tunnel> {
+        let exe = program().ok_or("WireGuard is not here yet.")?;
+        if !win::process::me().1 { return Err("Windows only lets an administrator start a tunnel.".into()); }
+        let (with, ip) = config(profile, whole)?;
+        sweep();
+        let dir = folder()?;
+        std::fs::create_dir_all(&dir)?;
+        // The system and administrators, by their numbers: their names are other ones in each language.
+        if !system("icacls.exe", &[&dir.to_string_lossy(), "/inheritance:r", "/grant:r", "*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"])?.status.success() { return Err("The folder for the keys could not be closed for others.".into()); }
+        let file = dir.join(format!("{CARD}.conf"));
+        std::fs::write(&file, &with)?;
+        let t = Tunnel { exe, with, ip, whole, heard: None };
+        let r = t.up(&file);
+        let _ = std::fs::remove_file(&file); // it has read the keys by now
+        r.map(|_| t)
+    }
+    fn up(&self, file: &Path) -> Res<()> {
+        let o = quiet(&self.exe, &["/installtunnelservice", &file.to_string_lossy()])?;
+        let why = || quiet(&self.exe, &["/dumplog"]).ok().and_then(|o| wrong(&String::from_utf8_lossy(&o.stdout))).map_or(String::new(), |w| format!(" It says: {w}"));
+        if !o.status.success() { return Err(format!("WireGuard could not start this file.{}", why()).into()); }
+        // It is only for now, never at the next start of the computer.
+        let _ = system("sc.exe", &["config", &service(), "start=", "demand"]);
+        let until = Instant::now() + Duration::from_secs(12);
+        loop {
+            if win::lan::cards().iter().any(|c| c.0 == CARD && (c.2.is_some() || self.ip.is_empty())) { break; }
+            if !win::fetch::has_service(&service()) || Instant::now() > until { return Err(format!("WireGuard did not make the tunnel.{}", why()).into()); }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        if !self.whole {
+            let o = system("netsh.exe", &["interface", "ipv4", "add", "route", "prefix=0.0.0.0/0", &format!("interface={CARD}"), "metric=9000", "store=active"])?;
+            if !o.status.success() { return Err("Windows did not take the way through the tunnel.".into()); }
+        }
+        Ok(())
+    }
+    /// When the server last answered, as unix seconds. 0: not yet.
+    pub fn answered(&mut self) -> i64 {
+        if let Some((_, n)) = self.heard.filter(|h| h.0.elapsed() < Duration::from_secs(2)) { return n; }
+        let n = quiet(&self.exe.with_file_name("wg.exe"), &["show", CARD, "dump"]).map_or(0, |o| answered(&String::from_utf8_lossy(&o.stdout)));
+        self.heard = Some((Instant::now(), n)); n
     }
     /// Why it does not run any more. None: it runs.
     pub fn ended(&mut self) -> Option<String> {
-        self.child.try_wait().ok().flatten()?;
-        let s = self.said.lock().unwrap();
-        Some(s.lines().rev().find(|l| !l.trim().is_empty()).map_or("WireSock stopped without saying why.".into(), |l| format!("WireSock stopped: {}", l.trim())))
+        if win::fetch::has_service(&service()) && win::lan::cards().iter().any(|c| c.0 == CARD) { return None; }
+        Some("WireGuard stopped. Connect it again.".into())
     }
 }
-impl Drop for Tunnel { fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); let _ = std::fs::remove_file(&self.file); } }
+impl Drop for Tunnel { fn drop(&mut self) { sweep(); } }
 
 #[cfg(test)]
 mod tests {
@@ -87,12 +134,22 @@ mod tests {
         assert!(clean(&format!("{GOOD}[Peer]\nPublicKey = c=")).is_err());
     }
     #[test]
-    fn apps() {
+    fn for_everything_or_for_some() {
         let c = clean(GOOD).unwrap().0;
-        let two = [r"C:\a b\x.exe".to_string(), r"C:\y.exe".into()];
-        assert!(with_apps(&c, true, &two).unwrap().contains("[Peer]\nAllowedApps = C:\\a b\\x.exe, C:\\y.exe\n"));
-        assert!(with_apps(&c, false, &two).unwrap().contains("[Peer]\nDisallowedApps = "));
-        assert!(with_apps(&c, true, &[]).is_err() && with_apps(&c, false, &[]).unwrap() == c);
-        assert!(with_apps(&c, true, &["a\nPostUp = x".into()]).is_err());
+        let (all, ip) = config(&c, true).unwrap();
+        assert!(ip == "10.0.0.2" && all.starts_with("[Interface]\nDNS = 1.1.1.1") && !all.contains("Table"), "{all}");
+        let own = clean(&GOOD.replace("Address=", "DNS = 10.9.9.9\r\nAddress = fd00::2/128, ")).unwrap().0;
+        assert!(config(&own, true).unwrap().0.matches("DNS").count() == 1);
+        let (some, ip) = config(&own, false).unwrap();
+        assert!(ip == "10.0.0.2" && some.starts_with("[Interface]\nTable = off\n") && !some.contains("DNS") && some.contains("[Peer]\nPublicKey = b=\n"), "{some}");
+        let six = clean(&GOOD.replace("10.0.0.2/32", "fd00::2/128")).unwrap().0;
+        assert!(config(&six, false).is_err() && config(&six, true).is_ok());
+    }
+    #[test]
+    fn reads_what_wireguard_says() {
+        assert_eq!(answered("priv\tpub\t51820\toff\npeer\t(none)\t1.2.3.4:51820\t0.0.0.0/0\t1700000000\t92\t180\t25\n"), 1700000000);
+        assert_eq!(answered("priv\tpub\t51820\toff\npeer\t(none)\t1.2.3.4:51820\t0.0.0.0/0\t0\t0\t0\toff"), 0);
+        assert_eq!(answered(""), 0);
+        assert_eq!(wrong(&format!("2026-12-31 [TUN] [{CARD}] Starting\n2026-12-31 [TUN] [{CARD}] Unable to resolve one or more DNS hostname endpoints\n2026-12-31 [TUN] [{CARD}] Shutting down\n")).unwrap(), "Unable to resolve one or more DNS hostname endpoints");
     }
 }

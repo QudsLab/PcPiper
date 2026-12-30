@@ -165,7 +165,7 @@ pub fn has_service(name: &str) -> bool {
 /// `_held` keeps the file from being exchanged between our check and the start.
 pub fn install(file: &Path, _held: &File, how: &str) -> Result<(), String> {
     let msi = file.extension().is_some_and(|e| e.eq_ignore_ascii_case("msi"));
-    let (exe, args) = if msi { (system_folder().join("msiexec.exe"), format!("/i \"{}\" {how}", file.display())) } else { (file.into(), String::new()) };
+    let (exe, args) = if msi { (system_folder().join("msiexec.exe"), format!("/i \"{}\" {how}", file.display())) } else { (file.into(), how.to_string()) };
     unsafe {
         let com = CoInitializeEx(null(), COINIT_APARTMENTTHREADED as u32);
         let (exe, args) = (wide(&exe.to_string_lossy()), wide(&args));
