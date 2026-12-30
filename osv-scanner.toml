@@ -1,0 +1,37 @@
+# These seven are notices that nobody looks after a part any more, and no known holes. They come with parts by others that
+# have not left them yet. Each is looked at again when its time is up. A real hole never belongs in here.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0141"
+ignoreUntil = 2027-06-30
+reason = "Not maintained, no known hole: bincode stands in Cargo.lock through a part of Slint, and is not built into PcPiper."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+ignoreUntil = 2027-06-30
+reason = "Not maintained, no known hole: chrono comes with Slint."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0441"
+ignoreUntil = 2027-06-30
+reason = "Not maintained, no known hole: pin-utils comes with Slint; frozen, and its last version is complete."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0192"
+ignoreUntil = 2027-06-30
+reason = "Not maintained, no known hole: ttf-parser comes with winit, for the window frame on Wayland."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0371"
+ignoreUntil = 2027-06-30
+reason = "Not maintained, no known hole: zbus_names moved into zbus 6, which AccessKit does not use yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0370"
+ignoreUntil = 2027-06-30
+reason = "Not maintained, no known hole: zvariant moved into zbus 6, which AccessKit does not use yet."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0372"
+ignoreUntil = 2027-06-30
+reason = "Not maintained, no known hole: zvariant_derive moved into zbus 6, which AccessKit does not use yet."

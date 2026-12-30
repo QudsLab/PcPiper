@@ -74,10 +74,12 @@ def check(tag, to):
         if f["all"] == 0: sys.exit(f"No scanner has looked at {f['name']}.")
     os.makedirs(to, exist_ok=True); put = lambda n, t: open(os.path.join(to, n), "w", encoding="utf-8", newline="\n").write(t)
     for k, f in l.items(): put(f"virustotal-{k}.json", badge("VirusTotal", f"{f['bad']} of {f['all']}", f["bad"]))
-    hit, most = sum(f["bad"] > 0 for f in l.values()), max(f["bad"] for f in l.values())
-    put("virustotal.json", badge("VirusTotal", f"{len(l)} files, none flagged" if not hit else f"{hit} of {len(l)} files flagged", most))
+    asked, clean = sum(f["all"] for f in l.values()), sum(f["all"] - f["bad"] for f in l.values())
+    # Cut and never rounded up: 100% is there only when nobody found anything.
+    part = "100%" if clean == asked else f"{clean * 10000 // asked / 100:.2f}%"
+    put("virustotal.json", badge("VirusTotal", f"{part} clean, {clean} of {asked} scans", 0 if clean * 100 >= asked * 99 else asked - clean)); print(part, clean, asked)
     rows = "".join(f"| [{f['name']}]({f['url']}) | [{f['bad']} of {f['all']}]({GUI}{f['sum']}) | {f['at']} | {'<br>'.join(w.replace('|', '/') for w in f['who']) or 'nobody'} | `{f['sum']}` |\n" for f in l.values())
-    put("README.md", f"# What VirusTotal says about PcPiper {tag}\n\nWritten by [a workflow](https://github.com/{REPO}/blob/main/.github/workflows/virustotal.yml) after each release and once a week. Nothing is left out: when a scanner flags a file, it stands here. The second column opens the report.\n\n| File | Flagged by | Looked at | Who | SHA-256 |\n| --- | --- | --- | --- | --- |\n{rows}")
+    put("README.md", f"# What VirusTotal says about PcPiper {tag}\n\nWritten by [a workflow](https://github.com/{REPO}/blob/main/.github/workflows/virustotal.yml) after each release and once a week. All files together: {clean} of {asked} scans found nothing, that is {part}. Nothing is left out: when a scanner flags a file, it stands here. The second column opens the report.\n\n| File | Flagged by | Looked at | Who | SHA-256 |\n| --- | --- | --- | --- | --- |\n{rows}")
     if os.environ.get("GITHUB_STEP_SUMMARY"): open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8").write(open(os.path.join(to, "README.md"), encoding="utf-8").read())
 
 def readme(tag):
