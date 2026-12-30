@@ -59,7 +59,7 @@ What is ticked was tested with example data and unit tests. What still wants a t
 # Plans for the large ones
 
 ### Signing
-A certificate can only be given to a person or an organisation that proves who it is. Two ways: SignPath Foundation, free for open source, or a paid certificate. Then one step in `build.ps1` or the build on GitHub signs the installer. The code needs almost nothing. Waits for the owner.
+A certificate can only be given to a person or an organisation that proves who it is. The build is ready: `build.ps1` signs the installer as soon as Windows knows a certificate for signing programs, and `tools/sign.ps1 -Must` signs the files of a release, stamps the time and refuses to go on without. Only the certificate is missing. Windows shows its name at once, but warns until enough people have installed the program. macOS needs a membership at Apple. Waits for the owner.
 
 ### Temperature of the processor
 It stands in registers that only a driver may read. A driver of our own must be signed by Microsoft; known ready-made ones have been used by attackers and are blocked by Windows. So: read it from LibreHardwareMonitor or HWiNFO when one of them runs, and say so when none does.

@@ -140,8 +140,8 @@ fn stands_in_the_chosen_order() {
     let n = Numbers { cpu: 6.0, ram: (8.0, 16.0), heat: Some(90.0), ..Default::default() }; let c = |shown: &[&str], wide: &[&str]| Choice { shown: shown.iter().map(|s| s.to_string()).collect(), wide: wide.iter().map(|s| s.to_string()).collect(), ..Default::default() };
     let (l, _) = blocks(&n, &c(&["heat", "ram", "speed", "gpu", "new thing", "cpu"], &["cpu"]));
     assert_eq!(l.iter().map(|(_, r)| (r.name.as_str(), r.value.as_str(), r.hot)).collect::<Vec<_>>(), [("GPU heat", "90°", true), ("RAM", "8 B", false), ("0 B/s", "0 B/s", false), ("GPU", "None", false), ("CPU", "6.0%", false)]);
-    // Pictures a second are only there while something plays, and where the overlay is arranged.
-    let l = |n: Numbers| blocks(&n, &c(&["fps", "low", "cpu"], &[])).0.iter().map(|b| b.1.value.to_string()).collect::<Vec<_>>(); assert_eq!(l(Numbers::default()), ["0%"]); assert_eq!(l(Numbers { all: true, ..Default::default() }), ["Idle", "Idle", "0%"]); assert_eq!(l(Numbers { fps: Some((300.0, 210.0)), ..Default::default() }), ["300", "210", "0%"]);
+    // Pictures a second are only there while something plays, and where the overlay is arranged. Only Windows tells them.
+    let l = |n: Numbers| blocks(&n, &c(&["fps", "low", "cpu"], &[])).0.iter().map(|b| b.1.value.to_string()).collect::<Vec<_>>(); assert_eq!(l(Numbers::default()), ["0%"]); let on = if cfg!(windows) { 0 } else { 2 }; assert_eq!(l(Numbers { all: true, ..Default::default() }), ["Idle", "Idle", "0%"][on..]); assert_eq!(l(Numbers { fps: Some((300.0, 210.0)), ..Default::default() }), ["300", "210", "0%"][on..]);
     let (l, tall) = blocks(&n, &c(&["heat", "ram", "speed", "gpu", "new thing", "cpu"], &["cpu"]));
     assert_eq!(l.iter().map(|(_, b)| (b.x, b.y, b.w)).collect::<Vec<_>>(), [(0.0, 0.0, 104.0), (120.0, 0.0, 104.0), (0.0, 31.0, 224.0), (0.0, 63.0, 104.0), (0.0, 94.0, 224.0)]); assert_eq!((l[1].1.share, tall), (0.5, 117.0));
     // Chrome has six colours, and all of them are seen.

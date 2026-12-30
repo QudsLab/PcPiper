@@ -13,4 +13,5 @@ $chip = if ([Runtime.InteropServices.RuntimeInformation]::OSArchitecture -eq 'Ar
 $setup = "output\PcPiper-win-$version-$chip.exe"
 Copy-Item target\release\pcpiper-native.exe $setup -Force
 "$((Get-FileHash $setup).Hash.ToLower())  $(Split-Path $setup -Leaf)" | Set-Content output\SHA256SUMS.txt
+& tools\sign.ps1
 Get-Content output\SHA256SUMS.txt
