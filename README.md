@@ -14,6 +14,7 @@
 
 <a href="https://github.com/QudsLab/PcPiper/tree/badges"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FQudsLab%2FPcPiper%2Fbadges%2Fvirustotal.json" alt="VirusTotal, all files of the release"></a>
 <a href="https://scorecard.dev/viewer/?uri=github.com/QudsLab/PcPiper"><img src="https://api.scorecard.dev/projects/github.com/QudsLab/PcPiper/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/19049"><img src="https://www.bestpractices.dev/projects/19049/badge" alt="OpenSSF Best Practices"></a>
 <a href="https://github.com/QudsLab/PcPiper/actions/workflows/codeql.yml"><img src="https://github.com/QudsLab/PcPiper/actions/workflows/codeql.yml/badge.svg?branch=main" alt="CodeQL"></a>
 <a href="https://github.com/QudsLab/PcPiper/attestations"><img src="https://img.shields.io/badge/build-signed%20by%20GitHub-1fae74?logo=githubactions&logoColor=white&labelColor=1b221f" alt="Every package says which build made it"></a>
 
