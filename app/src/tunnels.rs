@@ -311,6 +311,8 @@ pub fn answer(d: Do) -> Res<serde_json::Value> {
         Do::Guard { id, on } => { a.find(&id)?.guard = on; a.save()?; }
         Do::Save { id, name, kind, host, port, user, password, exit, file, places } => {
             let mut host = host.trim().to_string();
+            // One of the list: its file is here already.
+            let file = file.or_else(|| (kind == Kind::Ovpn && !a.profiles.iter().any(|p| p.id == id)).then(|| free::file(&host, port)).flatten());
             if id.is_empty() || id.len() > 12 || !id.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("This profile has no usable number.".into()); }
             if kind == Kind::Ovpn {
                 match file {

@@ -9,7 +9,10 @@
 - **WireGuard works.** It uses the official WireGuard now, for the whole computer or for single apps. WireSock is not needed any more, and you can remove it in Windows.
 - **A new VPN takes all apps,** also those that ignore proxies. Before, it took none until you chose some. Profiles without a chosen app are changed to this once.
 - **OpenVPN files of older servers connect.** They need a cipher that OpenVPN does not offer by itself any more.
-- The Log asks for the owner of each server you see there. Before, only the list "Addresses" did, so the names stayed empty in the log itself.
+- PcPiper asks its server by itself who every address belongs to, one after the other, as long as its window runs. Before, it asked only while the list "Addresses" was open, so most names stayed empty. "Server details and tips" in the settings turns it off.
+- Delete a VPN profile with two clicks: the bin on its card, and Delete.
+- The list of free servers can be as long as your account allows, up to 100,000. Search it by country or address.
+- PcPiper closed by itself when something without an app was opened. That is fixed.
 - What the server tells about an address has its host name, its time zone and since when the server knows it. When the server is not done yet, the rest comes by itself about 20 seconds later instead of 10 minutes.
 - macOS: what counts the traffic of each app kept a whole processor core busy as long as PcPiper was open. Now it needs about one percent, and it ends with PcPiper in every case.
 

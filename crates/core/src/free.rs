@@ -16,15 +16,18 @@ const MOST: usize = 600;
 const ENOUGH: usize = 24;
 const LONGEST: usize = 4 * 1024 * 1024;
 const FRESH: i64 = 1800;
+/// How many the website gives at once, and how many are taken at most. How many somebody gets is up to the website.
+pub const PAGE: usize = 500;
+const MOST_SITE: usize = 100_000;
 
 #[derive(Deserialize, Clone, Copy, Debug)]
-pub enum Do { State, /** Fetches the lists and tries what is in them. */ Find, Stop }
+pub enum Do { State, /** The list only when it is not this one any more. */ Since(u64), /** Fetches the lists and tries what is in them. */ Find, Stop }
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct Source { pub repo: String, pub kinds: Vec<&'static str>, /** Addresses in it, once it was fetched. */ pub count: Option<usize>, pub error: String }
 #[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct Server { pub kind: Kind, pub host: String, pub port: u16, pub country: String, pub ms: u32, /** The whole file, of an OpenVPN server. */ pub config: Option<String> }
+pub struct Server { pub kind: Kind, pub host: String, pub port: u16, pub country: String, pub ms: u32, /** It comes with a file: OpenVPN. */ pub file: bool, /** The whole file. The window does not need it. */ #[serde(skip)] pub config: Option<String> }
 #[derive(Serialize, Clone, Debug, Default)]
-pub struct State { #[serde(skip)] pub sources: Vec<Source>, /** "site", "lists", "tests" or nothing. */ pub now: &'static str, pub found: usize, pub done: usize, pub total: usize, pub good: Vec<Server>, pub when: i64, /** Why the website gave no list. */ pub error: String }
+pub struct State { #[serde(skip)] pub sources: Vec<Source>, /** "site", "lists", "tests" or nothing. */ pub now: &'static str, pub found: usize, pub done: usize, pub total: usize, pub good: Vec<Server>, /** Another number for each other list. */ pub turn: u64, /** The list is the one that was named, so it is not here. */ pub same: bool, pub when: i64, /** Why the website gave no list. */ pub error: String }
 
 type Key = (u8, Ipv4Addr, u16);
 #[derive(Default)]
@@ -43,7 +46,7 @@ const KINDS: [(&str, Kind); 4] = [("http", Kind::Http), ("socks4", Kind::Socks4)
 pub fn answer(d: Do) -> State {
     match d {
         // Whoever looks at the page finds the list of the website there, without pressing anything.
-        Do::State => if with(|a| a.state.now.is_empty() && now() - a.asked > if a.state.good.is_empty() { 60 } else { AGAIN }) { load(); },
+        Do::State | Do::Since(_) => if with(|a| a.state.now.is_empty() && now() - a.asked > if a.state.good.is_empty() { 60 } else { AGAIN }) { load(); },
         Do::Stop => STOP.store(true, Relaxed),
         // Only with an account: without one there is no list, and the page says so.
         Do::Find => if SITE.lock().unwrap_or_else(|e| e.into_inner()).is_some() && with(|a| { let free = a.state.now.is_empty(); if free { (a.state.now, a.state.done, a.state.total) = ("site", 0, 0); } free }) {
@@ -51,8 +54,14 @@ pub fn answer(d: Do) -> State {
             std::thread::spawn(|| { find(); with(|a| { a.state.now = ""; a.state.when = now(); }); });
         },
     }
-    with(|a| a.state.clone())
+    with(|a| {
+        // The window has it already: a long list is not copied every few seconds.
+        if matches!(d, Do::Since(t) if t == a.state.turn && t > 0) { let good = std::mem::take(&mut a.state.good); let s = State { same: true, ..a.state.clone() }; a.state.good = good; return s; }
+        a.state.clone()
+    })
 }
+/// The file of an OpenVPN server in the list.
+pub fn file(host: &str, port: u16) -> Option<String> { with(|a| a.state.good.iter().find(|s| s.kind == Kind::Ovpn && s.port == port && s.host == host).and_then(|s| s.config.clone())) }
 
 /// Works through a list with several threads. `each` says false when it is enough.
 fn many<T: Send + Sync>(l: &[T], threads: usize, each: impl Fn(&T) -> bool + Sync) {
@@ -66,7 +75,7 @@ const AGAIN: i64 = 1800;
 /// Somebody signed in or out. The list is fetched at once, so it is there before the page is opened.
 pub fn site(to: Option<(String, String)>) {
     { let mut s = SITE.lock().unwrap_or_else(|e| e.into_inner()); if *s == to { return; } *s = to.clone(); }
-    with(|a| { a.asked = 0; a.state.good.clear(); a.state.when = 0; a.state.error.clear(); }); if to.is_some() { load(); }
+    with(|a| { a.asked = 0; a.state.good.clear(); a.state.turn += 1; a.state.when = 0; a.state.error.clear(); }); if to.is_some() { load(); }
 }
 /// Only the website, never the public lists: those are looked through when the person presses for it.
 fn load() {
@@ -76,14 +85,25 @@ fn load() {
 /// Asks the website with the key of the account. True: its list is here.
 fn from_account() -> bool {
     let site = || SITE.lock().unwrap_or_else(|e| e.into_inner()).clone(); let Some(was) = site() else { return false };
-    let (l, why) = match fetch::ask("GET", &was.0, &was.1, "") { Ok((200, t)) => (from_site(&t), "The website has no servers at the moment."), Ok((401, _)) => (vec![], "The website does not know this sign-in any more. Sign in again."), _ => (vec![], "The website does not answer at the moment.") };
+    let (mut l, mut why, mut seen, mut after) = (vec![], "The website has no servers at the moment.", HashSet::new(), String::new()); let mut broke = false;
+    loop {
+        let url = if after.is_empty() { was.0.clone() } else { format!("{}&after={after}", was.0) };
+        match fetch::ask("GET", &url, &was.1, "") {
+            Ok((200, t)) => { let (page, next) = from_site(&t); l.extend(page.into_iter().filter(|s| seen.insert((s.kind == Kind::Ovpn, s.host.clone(), s.port)))); with(|a| a.state.found = l.len()); if l.len() >= MOST_SITE || next.is_empty() || next == after || STOP.load(Relaxed) || site().as_ref() != Some(&was) { break; } after = next; }
+            // What is here already is better than nothing.
+            Ok((401, _)) => { why = "The website does not know this sign-in any more. Sign in again."; break; } _ => { (why, broke) = ("The website does not answer at the moment.", true); break; }
+        }
+    }
+    // Half a list does not take the place of a whole one.
+    if broke && with(|a| a.state.good.len() > l.len()) { with(|a| a.asked = now()); return true; }
+    l.truncate(MOST_SITE); l.sort_by_key(|s| s.ms);
     // Meanwhile somebody signed out, or in as another one.
     if site().as_ref() != Some(&was) { with(|a| a.asked = 0); return false; }
-    with(|a| { a.asked = now(); if l.is_empty() { a.state.error = why.into(); return false; } a.state.error.clear(); (a.state.done, a.state.total, a.state.found) = (l.len(), l.len(), l.len()); a.state.good = l; a.state.when = now(); true })
+    with(|a| { a.asked = now(); if l.is_empty() { a.state.error = why.into(); return false; } a.state.error.clear(); (a.state.done, a.state.total, a.state.found) = (l.len(), l.len(), l.len()); if a.state.good != l { a.state.good = l; a.state.turn += 1; } a.state.when = now(); true })
 }
 fn find() {
     if from_account() { return; }
-    with(|a| { a.state.now = "lists"; a.state.good.clear(); });
+    with(|a| { a.state.now = "lists"; a.state.good.clear(); a.state.turn += 1; });
     if with(|a| now() - a.fetched > FRESH || a.seen.is_empty()) {
         with(|a| { a.seen.clear(); a.files.clear(); a.state.found = 0; for s in &mut a.state.sources { (s.count, s.error) = (None, String::new()); } });
         let l: Vec<_> = lines().enumerate().collect();
@@ -117,27 +137,28 @@ fn find() {
         with(|a| {
             a.state.done += 1;
             if let Some(ms) = ms { if !STOP.load(Relaxed) {
-                let s = Server { kind: KINDS[k.0 as usize].1, host: k.1.to_string(), port: k.2, country: geo::country(k.1.into()).into(), ms, config: a.files.get(k).cloned() };
-                let at = a.state.good.partition_point(|g| g.ms < ms); a.state.good.insert(at, s);
+                let s = Server { kind: KINDS[k.0 as usize].1, host: k.1.to_string(), port: k.2, country: geo::country(k.1.into()).into(), ms, file: k.0 == 3, config: a.files.get(k).cloned() };
+                let at = a.state.good.partition_point(|g| g.ms < ms); a.state.good.insert(at, s); a.state.turn += 1;
             } }
             a.state.good.len() < ENOUGH
         })
     });
 }
 /// The list of the website. It is looked through like any other: only addresses of the open internet, only clean files.
-fn from_site(t: &str) -> Vec<Server> {
+fn from_site(t: &str) -> (Vec<Server>, String) {
     #[derive(Deserialize, Default)]
     #[serde(default)]
     struct One { kind: String, host: String, port: u16, ms: u32, config: Option<String> }
     let v: serde_json::Value = serde_json::from_str(t).unwrap_or_default();
-    let mut l: Vec<Server> = v["servers"].as_array().into_iter().flatten().filter_map(|s| {
+    let l: Vec<Server> = v["servers"].as_array().into_iter().flatten().filter_map(|s| {
         let s: One = serde_json::from_value(s.clone()).ok()?;
         let kind = match s.kind.as_str() { "http" => Kind::Http, "socks4" => Kind::Socks4, "socks5" => Kind::Socks, "openvpn" => Kind::Ovpn, _ => return None };
         let ip: Ipv4Addr = s.host.parse().ok()?;
         let config = if kind == Kind::Ovpn { Some(ovpn::clean(&s.config?).ok()?.0) } else { None };
-        (is_public(ip) && port_ok(s.port)).then(|| Server { kind, host: s.host, port: s.port, country: geo::country(ip.into()).into(), ms: s.ms.max(1), config })
-    }).take(200).collect();
-    l.sort_by_key(|s| s.ms); l
+        (is_public(ip) && port_ok(s.port)).then(|| Server { kind, host: s.host, port: s.port, country: geo::country(ip.into()).into(), ms: s.ms.max(1), file: config.is_some(), config })
+    }).collect();
+    // Where the next page begins, in the words of the website.
+    let next = v["next"].as_str().filter(|s| s.len() <= 200 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b))).unwrap_or("").to_string(); (l, next)
 }
 fn text(url: &str) -> Res<String> {
     let mut b = vec![];
@@ -215,6 +236,17 @@ fn speaks_openvpn(to: std::net::SocketAddr, udp: bool) -> Option<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Page after page until the website names no next one. A list the window has is not sent again, and half a list does not replace a whole one.
+    #[test]
+    fn long_lists_come_in_pages() {
+        use std::io::{Read, Write}; static BAD: AtomicBool = AtomicBool::new(false); let host = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let url = format!("http://{}/api/v1/servers?limit={PAGE}", host.local_addr().unwrap());
+        std::thread::spawn(move || for s in host.incoming() { let mut s = s.unwrap(); let mut b = [0; 4096]; let n = s.read(&mut b).unwrap(); let t = String::from_utf8_lossy(&b[..n]).into_owned(); let page: usize = t.split_once("&after=p").map_or(0, |x| x.1.split(' ').next().unwrap().parse().unwrap());
+            let l: Vec<_> = (0..PAGE).map(|i| serde_json::json!({ "kind": "http", "host": format!("8.{}.{}.{}", page / 100 + 1, page % 100, i % 250), "port": 8000 + i / 250, "ms": 5000 - i })).collect(); let code = if BAD.load(Relaxed) && page == 3 { 500 } else { 200 };
+            let a = serde_json::json!({ "servers": l, "next": if page < 200 { serde_json::json!(format!("p{}", page + 1)) } else { serde_json::Value::Null } }).to_string(); let _ = write!(s, "HTTP/1.1 {code} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{a}", a.len()); });
+        *SITE.lock().unwrap() = Some((url, "k".into())); let t = std::time::Instant::now(); assert!(from_account()); let a = answer(Do::State); println!("{} servers in {:?}", a.good.len(), t.elapsed()); assert!(a.good.len() == MOST_SITE && a.good.is_sorted_by_key(|s| s.ms) && !a.same);
+        let t = std::time::Instant::now(); let b = answer(Do::Since(a.turn)); assert!(b.same && b.good.is_empty() && b.turn == a.turn && t.elapsed().as_millis() < 100); assert_eq!(answer(Do::Since(a.turn - 1)).good.len(), MOST_SITE);
+        BAD.store(true, Relaxed); assert!(from_account() && answer(Do::State).good.len() == MOST_SITE); site(None); assert!(answer(Do::State).good.is_empty());
+    }
     #[test]
     fn the_list_is_sound() {
         let l: Vec<_> = lines().collect();
@@ -232,7 +264,7 @@ mod tests {
     #[test]
     fn reads_the_list_of_the_site() {
         let l = from_site(r#"{"updated":1,"servers":[{"kind":"socks5","host":"8.8.4.4","port":1080,"country":"US","ms":90},{"kind":"http","host":"8.8.8.8","port":3128,"ms":20},{"kind":"http","host":"192.168.1.1","port":80,"ms":1},{"kind":"http","host":"8.8.8.8","port":25,"ms":1},{"kind":"openvpn","host":"8.8.8.8","port":1194,"ms":3},{"kind":"odd","host":"8.8.8.8","port":80}]}"#);
-        assert_eq!(l.iter().map(|s| (s.host.as_str(), s.ms)).collect::<Vec<_>>(), [("8.8.8.8", 20), ("8.8.4.4", 90)]); assert!(from_site("<html>").is_empty());
+        let mut l = l.0; l.sort_by_key(|s| s.ms); assert_eq!(l.iter().map(|s| (s.host.as_str(), s.ms)).collect::<Vec<_>>(), [("8.8.8.8", 20), ("8.8.4.4", 90)]); assert!(from_site("<html>").0.is_empty());
     }
     #[test]
     fn unpacks() { assert_eq!(plain64("VGhpcyBpcyBhIHRlc3Qgb2YgdGhlIHVucGFja2luZyBwYXJ0Lg==").unwrap(), b"This is a test of the unpacking part."); assert!(plain64("$$$$").is_none()); }

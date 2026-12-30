@@ -51,7 +51,7 @@ No tunnel opens by itself, and all of them close with PcPiper, also when it is e
 
 ## Free servers
 
-Only with an account. The list comes from the PcPiper website, already tested: when you sign in, and again every half hour while the VPN page is open. The times beside the servers were measured by the website. When the website has none and you press "Search public lists" or "Look again", the program reads public lists itself and tries up to 600 addresses, 16 at a time, until 24 work. The log shows these connections under the name "Free servers". A server is offered only when it leaves encrypted connections alone. Whoever runs it still sees which sites you visit and everything that is not encrypted.
+Only with an account. The list comes from the PcPiper website, already tested, 500 servers at a time until all that your account has are here: when you sign in, and again every half hour while the VPN page is open. The times beside the servers were measured by the website. When the website has none and you press "Search public lists" or "Look again", the program reads public lists itself and tries up to 600 addresses, 16 at a time, until 24 work. The log shows these connections under the name "Free servers". A server is offered only when it leaves encrypted connections alone. Whoever runs it still sees which sites you visit and everything that is not encrypted.
 
 ## Packets
 
@@ -213,7 +213,7 @@ These can go to `https://pcpiper.qudslab.com`:
 | You as a guest, along with it | Only with a name, and while "Server details and tips" is on | See below |
 | The first word, `/api/v1/init` | At each start, every 15 minutes while it is open, and when your name changes. Only while "Daily security update" or "Server details and tips" is on | Version, system and kind of processor; with a name also what stands under [Your name as a guest](#your-name-as-a-guest). The server notes the computer and gives a pass |
 | Is the server there, `/api/v1/ready` | Only while it did not answer the first word: every minute for 10 minutes, every 5 minutes up to an hour, every 10 minutes up to a day, then once an hour | Nothing |
-| Addresses that apps connect to, `/api/v1/ip` | Only while "Server details and tips" is on. One address at a time, when you open it or have it on the screen in the log | See [Who your apps talk to](#who-your-apps-talk-to) |
+| Addresses that apps connect to, `/api/v1/ip` | Only while "Server details and tips" is on. One address at a time, by itself, while the window of PcPiper runs | See [Who your apps talk to](#who-your-apps-talk-to) |
 | Which computer this is, `/api/v1/device/facts` | Only with a name and while "Server details and tips" is on, only when the server asks for it, and once a day at most | The computer's own name, your name, the version and the system, the numbers, the record and the hardware |
 | Your speed tests, `/api/v1/speed` | Only while "Keep my tests on the server too" is ticked, or when you press "Load from the server" | See [Speed test](#speed-test) |
 | Remote monitoring, `/api/v1/remote` | Planned, and off. Only after you signed in and turned it on | See [Remote monitoring](#remote-monitoring-planned) |
@@ -228,7 +228,7 @@ This is about the servers on the other side, never about your own address. Whose
 
 - **What goes:** one address, and that this computer may be counted as one in use. Not which app it was, not the name it asked for, not the port, and not your name or number. The pass from the first word goes along: the server gave it to this computer, so it can tell which one asks, and it keeps the addresses that were asked about with that computer. Each message is signed with a key of its own that is thrown away. The server still sees the address your own connection comes from, as with every website.
 - **What does not go:** addresses of your own network and others that are not on the open net.
-- **How often:** what came back is kept in the history file, so an address is asked about once a month at most. When the server was not done with it, the rest is asked for some seconds later, and one with nothing but a country again after 15 minutes at the earliest. Nothing is asked in advance: only what you open, or what stands on the screen in the log, one after the other. It is forgotten after 90 days without that.
+- **How often:** what came back is kept in the history file, so an address is asked about once a month at most. When the server was not done with it, the rest is asked for some seconds later, and one with nothing but a country again after 15 minutes at the earliest. PcPiper asks by itself about every address your apps talked to in the last 30 days, the newest first, one every two seconds, as long as its window runs. What you open or have on the screen comes at once. It is forgotten after 90 days without that.
 - **Counting:** an empty message without any address goes once a day, so the server knows how many computers use PcPiper.
 
 This is on from the start. "Server details and tips" in the settings turns it off; then no address is sent, and only the country is shown.

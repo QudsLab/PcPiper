@@ -1,6 +1,6 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Whose addresses the apps talk to: owner, network, place and kind. Our server looks them up, because it has the lists.
-//! One address at a time, and only when somebody looks at it. Only addresses of the open net go there, never which app or
+//! One address at a time, by itself and newest first, as long as the window runs. Only addresses of the open net go there, never which app or
 //! which name, and each message has a key of its own. What came back is kept here, so an address is asked about once a month at most. Off until the person ticks it, and only while
 //! the server said that it is ready and gave a pass.
 use crate::*;
@@ -44,7 +44,7 @@ fn learn(ips: &[String], count: bool) -> Result<(), String> {
         match e.strip_prefix("The server answered ").and_then(|c| c.trim_end_matches('.').parse::<u32>().ok()) { Some(404 | 405 | 501) => NOT_YET.into(), Some(401) => { greet::again(); AWAY.into() } Some(c) if c < 500 => e, _ => { greet::lost(); AWAY.to_string() } }
     })?; let t = now(); let (l, later) = read(&a, ips, t);
     // What is only half known is shown already, and asked for again soon, but only once so soon.
-    { let mut n = NEXT.lock().unwrap_or_else(|e| e.into_inner()); let n = n.get_or_insert_default(); n.retain(|_, x| *x > t - 120); for ip in ips { if later.contains(ip) { let again = n.contains_key(ip); n.insert(ip.clone(), t + if again { 600 } else { SOON }); } else { match l.iter().find(|w| w.ip == *ip) { None => { n.insert(ip.clone(), t + 6 * 3600); } Some(w) if !enough(w) => { n.insert(ip.clone(), t + 900); } _ => { n.remove(ip); } } } } }
+    { let mut n = NEXT.lock().unwrap_or_else(|e| e.into_inner()); let n = n.get_or_insert_default(); n.retain(|_, x| *x > t - 120); for ip in ips { if later.contains(ip) { let again = n.contains_key(ip); n.insert(ip.clone(), t + if again { 600 } else { SOON }); } else { match l.iter().find(|w| w.ip == *ip) { None => { n.insert(ip.clone(), t + 6 * 3600); } Some(w) if !enough(w) => { let again = n.contains_key(ip); n.insert(ip.clone(), t + if again { 6 * 3600 } else { 900 }); } _ => { n.remove(ip); } } } } }
     let l: Vec<Whose> = l.into_iter().map(|mut w| { if later.contains(&w.ip) { w.at -= FRESH + 1; } w }).collect(); if !l.is_empty() { ask(&Request::KeepWhose { list: l }).map_err(|e| e.to_string())?; }
     guest::wanted(&a); Ok(())
 }
@@ -62,6 +62,27 @@ pub fn one(ip: &str, press: bool) -> Result<Value, String> {
 pub fn round() -> Result<(), String> {
     let day = json!(now() / DAY); if !counted() || setting("countedAt") == day { return Ok(()); } learn(&[], true)?; keep("countedAt", &day); Ok(())
 }
+/// Between two addresses. The server takes 1800 in 15 minutes from one line, which other computers may share.
+const PACE: u64 = 2;
+/// What nobody asked about yet, of all that was talked to in the last month. The newest first.
+fn open_ones() -> Vec<String> {
+    let t = now(); let Ok(Reply::Addresses(mut l)) = ask(&Request::Addresses { from: t - FRESH, to: t }) else { return vec![] }; l.sort_by_key(|a| -a.top.last);
+    l.into_iter().filter(|a| open(&a.top.ip) && (a.at < t - FRESH || !enough(&Whose { ip: String::new(), at: a.at, owner: String::new(), data: a.data.clone() }))).map(|a| a.top.ip).collect()
+}
+/// The next address whose time has come: first those the server was not done with. Asked for elsewhere meanwhile, it is left out.
+fn next(l: &mut std::collections::VecDeque<String>) -> Option<String> {
+    let t = now(); let n = NEXT.lock().unwrap_or_else(|e| e.into_inner()); let n = n.as_ref();
+    if let Some((ip, _)) = n.and_then(|n| n.iter().filter(|x| *x.1 <= t && *x.1 > t - 120).min_by_key(|x| *x.1)) { return Some(ip.clone()); }
+    while let Some(ip) = l.pop_front() { if n.is_none_or(|n| n.get(&ip).is_none_or(|x| *x <= t)) { return Some(ip); } } None
+}
+/// Asks about one address after the other. It says how many seconds to wait.
+fn step(l: &mut std::collections::VecDeque<String>) -> u64 {
+    if !on() || !matches!(greet::pass(), Some(Some(_))) { return 10; } if l.is_empty() { l.extend(open_ones()); }
+    let Some(ip) = next(l) else { return 30 }; if kept(vec![ip.clone()]).pop().is_some_and(|w| w.at >= now() - FRESH && enough(&w)) { return 0; }
+    match learn(&[ip], counted()) { Ok(()) => PACE, Err(e) if e.contains("answered 429") => 900, Err(_) => 60 }
+}
+/// As long as the window runs.
+pub fn ask_all() { std::thread::sleep(Duration::from_secs(8)); let mut l = Default::default(); loop { let s = report::safely(|| step(&mut l)).unwrap_or(60); std::thread::sleep(Duration::from_secs(s)); } }
 /// As long as the program is open.
 pub fn resume() { std::thread::sleep(Duration::from_secs(25)); loop { if counted() && greet::ready() { let _ = report::safely(round); } std::thread::sleep(Duration::from_secs(900)); } }
 
@@ -94,6 +115,11 @@ mod tests {
         assert_eq!(one("9.9.9.8", true).unwrap_err(), NOT_YET); assert_eq!(take().len(), 1);
         // The server asks which computer this is: only with a name and the tick, and once a day.
         guest::answer(&json!({ "name": "Quiet Otter 42", "whose": true, "counted": true, "facts": false })).unwrap(); one("1.0.0.2", false).unwrap(); assert_eq!(take().len(), 1); keep("facts", &json!(true)); one("1.0.0.3", false).unwrap(); let l = take(); assert_eq!(l.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["/api/v1/ip", "/api/v1/device/facts"]);
-        let f = &l[1].2; assert!(f["name"] == "Quiet Otter 42" && !f["device"].as_str().unwrap().is_empty() && f["id"].is_object() && f["computer"]["graphics"].is_array() && f["use"].is_null() && f["mode"].is_null()); one("1.0.0.4", false).unwrap(); assert_eq!(take().len(), 1); let a = guest::answer(&json!({ "all": false })).unwrap(); assert!(a["all"] == false && a["ask"] == false && !one("1.0.0.5", true).unwrap()["on"].as_bool().unwrap()); round().unwrap(); assert!(take().is_empty() && report::hello() && guest::told().is_none()); assert!(guest::answer(&json!({ "all": true })).unwrap()["all"] == true && on() && counted()); backend::close();
+        let f = &l[1].2; assert!(f["name"] == "Quiet Otter 42" && !f["device"].as_str().unwrap().is_empty() && f["id"].is_object() && f["computer"]["graphics"].is_array() && f["use"].is_null() && f["mode"].is_null()); one("1.0.0.4", false).unwrap(); assert_eq!(take().len(), 1); let a = guest::answer(&json!({ "all": false })).unwrap(); assert!(a["all"] == false && a["ask"] == false && !one("1.0.0.5", true).unwrap()["on"].as_bool().unwrap()); round().unwrap(); assert!(take().is_empty() && report::hello() && guest::told().is_none()); assert!(guest::answer(&json!({ "all": true })).unwrap()["all"] == true && on() && counted());
+        // By itself: every one that waits, but none of the own network, none that is known, and none twice. Without a pass or the tick nothing goes.
+        *NEXT.lock().unwrap() = None; take(); let mut l: std::collections::VecDeque<String> = ["1.0.0.6", "8.8.8.8", "1.0.0.7"].map(String::from).into(); assert_eq!((step(&mut l), step(&mut l), step(&mut l)), (PACE, 0, PACE)); let ips = |l: Vec<(String, Value, Value)>| l.into_iter().filter(|x| x.0 == "/api/v1/ip").map(|x| x.2["ips"].clone()).collect::<Vec<_>>(); assert_eq!(ips(take()), [json!(["1.0.0.6"]), json!(["1.0.0.7"])]);
+        // Who is not done yet comes before the others when its time is there.
+        NEXT.lock().unwrap().get_or_insert_default().insert("9.9.9.7".into(), now() - 1); ask(&Request::KeepWhose { list: vec![Whose { ip: "9.9.9.7".into(), at: 1, owner: String::new(), data: "{}".into() }] }).unwrap(); l.extend(["1.0.0.8", "9.9.9.8"].map(String::from)); step(&mut l); step(&mut l); assert_eq!(ips(take()), [json!(["9.9.9.7"]), json!(["1.0.0.8"])]); assert_eq!(step(&mut l), 60, "it could not answer"); take();
+        l.push_back("1.0.0.9".into()); greet::lost(); assert_eq!(step(&mut l), 10); greet::say("p"); keep("whose", &json!(false)); assert_eq!(step(&mut l), 10); assert!(take().is_empty()); backend::close();
     }
 }

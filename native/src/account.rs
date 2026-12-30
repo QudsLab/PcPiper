@@ -16,7 +16,7 @@ fn state<T>(f: impl FnOnce(&mut State) -> T) -> T {
     f(s)
 }
 /// Whoever is signed in gets the list of the website.
-fn tell(s: &State) { free::site((!s.key.is_empty()).then(|| (format!("{}/api/v1/servers?limit=200", site()), s.key.clone()))); }
+fn tell(s: &State) { free::site((!s.key.is_empty()).then(|| (format!("{}/api/v1/servers?limit={}", site(), free::PAGE), s.key.clone()))); }
 fn hex(b: &[u8]) -> String { b.iter().map(|b| format!("{b:02x}")).collect() }
 fn unhex(s: &str) -> Vec<u8> { (0..s.len() / 2).filter_map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()).collect() }
 fn save(s: &State) { let key = if s.key.is_empty() { Value::Null } else { locked_for_me(s.key.as_bytes(), true).map_or(Value::Null, |k| json!(hex(&k))) }; keep("account", &json!({ "key": key, "name": s.name })); keep(HEARD, &Value::Null); tell(s); if !s.key.is_empty() { std::thread::spawn(here); } }

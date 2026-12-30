@@ -64,6 +64,7 @@ pub fn sign(name: &str) -> &'static [u8] {
         "flow" => include_bytes!("../icons/flow.svg"),
         "folder" => include_bytes!("../icons/folder.svg"),
         "gear" => include_bytes!("../icons/gear.svg"),
+        "trash" => include_bytes!("../icons/trash.svg"),
         "gpu" => include_bytes!("../icons/gpu.svg"),
         "grip" => include_bytes!("../icons/grip.svg"),
         "grow" => include_bytes!("../icons/grow.svg"), "wider" => include_bytes!("../icons/wider.svg"), "narrower" => include_bytes!("../icons/narrower.svg"),

@@ -44,16 +44,34 @@ struct Edit { /** The name of the adapter. */ card: String, p: Option<Profile>, 
 #[serde(default)]
 struct Card { name: String, what: String, on: bool }
 #[derive(Default)]
-pub struct Vpn { cards: Vec<Card>, relay: Option<Relay>, wire: VpnState, exits: HashMap<String, u64>, chosen: String, busy: HashSet<String>, since: HashMap<String, f64>, last: String, edit: Option<Edit>, /** What is known about the programs that profiles need. */ ready: ready::State, /** Waits for its program, and connects when it is here. */ run_next: String, all: Vec<Profile>, free: Free, /** The servers stand below, also beside own profiles. */ free_open: bool, /** Each server by itself, not each country. */ free_each: bool, /** Only this kind. */ free_kind: usize, /** Signed in on the website. */ linked: bool, /** Which kind of app is shown. */ tab: usize }
+pub struct Vpn { cards: Vec<Card>, relay: Option<Relay>, wire: VpnState, exits: HashMap<String, u64>, chosen: String, busy: HashSet<String>, since: HashMap<String, f64>, last: String, edit: Option<Edit>, /** What is known about the programs that profiles need. */ ready: ready::State, /** Waits for its program, and connects when it is here. */ run_next: String, all: Vec<Profile>, /** This one is to be deleted, and waits for the second click. */ bin: String, free: Free, sorted: Sorted, /** The servers stand below, also beside own profiles. */ free_open: bool, /** Each server by itself, not each country. */ free_each: bool, /** Only this kind. */ free_kind: usize, /** Only what fits this. */ free_find: String, /** Signed in on the website. */ linked: bool, /** Which kind of app is shown. */ tab: usize }
 /// Free servers that work.
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
-struct Free { now: String, found: u64, done: u64, total: u64, good: Vec<Server>, when: i64, error: String }
+struct Free { now: String, found: u64, done: u64, total: u64, good: Vec<Server>, turn: u64, same: bool, when: i64, error: String }
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
-struct Server { kind: String, host: String, port: u16, country: String, ms: u32, config: Option<String> }
+struct Server { kind: String, host: String, port: u16, country: String, ms: u32, file: bool }
+/// The list as it is drawn. It can be long, so it is sorted once and not each time.
+#[derive(Default)]
+struct Sorted { /** What it was made of: the list, the kind and the search. */ of: Option<(u64, usize, String)>, /** Country, how many, and the best one. */ lands: Vec<(String, usize, usize)>, order: Vec<usize>, /** All countries, the quickest first. */ flags: Vec<String>, kinds: Vec<usize> }
+/// Before these the kind of a server.
+const KINDS: [(&str, &str); 5] = [("", "All"), ("Ovpn", "OpenVPN"), ("Socks", "SOCKS5"), ("Socks4", "SOCKS4"), ("Http", "HTTP")];
+impl Sorted {
+    fn make(&mut self, f: &Free, kind: usize, q: &str) {
+        let q = q.trim().to_lowercase(); if self.of.as_ref().is_some_and(|o| (o.0, o.1, o.2.as_str()) == (f.turn, kind, q.as_str())) { return; }
+        let l = &f.good; self.kinds = (0..KINDS.len()).filter(|i| *i == 0 || l.iter().any(|s| s.kind == KINDS[*i].0)).collect(); let kind_ = if self.kinds.contains(&kind) { KINDS[kind].0 } else { "" };
+        let mut order: Vec<usize> = (0..l.len()).collect(); order.sort_by_key(|i| l[*i].ms); self.flags.clear(); let mut had = HashSet::new(); for i in &order { if had.insert(&l[*i].country) { self.flags.push(l[*i].country.clone()); } }
+        let fits: HashMap<&str, bool> = self.flags.iter().map(|c| (c.as_str(), name_of(c).to_lowercase().contains(&q))).collect();
+        order.retain(|i| { let s = &l[*i]; (kind_.is_empty() || s.kind == kind_) && (q.is_empty() || fits[s.country.as_str()] || s.host.contains(&q)) });
+        // The best of a country is the first that needs no other program.
+        let mut at: HashMap<&str, usize> = HashMap::new(); let mut lands: Vec<(String, usize, usize)> = vec![];
+        for i in &order { let s = &l[*i]; let n = *at.entry(&s.country).or_insert_with(|| { lands.push((s.country.clone(), 0, *i)); lands.len() - 1 }); lands[n].1 += 1; if l[lands[n].2].file && !s.file { lands[n].2 = *i; } }
+        lands.sort_by_key(|x| l[x.2].ms); (self.lands, self.order, self.of) = (lands, order, Some((f.turn, kind, q)));
+    }
+}
 /// The first that needs no other program, else the first.
-fn quickest(l: &[Server]) -> Option<Server> { l.iter().filter(|s| s.config.is_none()).min_by_key(|s| s.ms).or(l.iter().min_by_key(|s| s.ms)).cloned() }
+fn quickest<'a>(l: impl Iterator<Item = &'a Server>) -> Option<Server> { l.min_by_key(|s| (s.file, s.ms)).cloned() }
 fn number() -> String { format!("{:016x}", std::hash::RandomState::new().build_hasher().finish())[..10].into() }
 fn field(name: &str) -> Id { id("vpn field", name) }
 /// Does it talk to servers without us? Then it does not follow the proxy setting.
@@ -92,7 +110,7 @@ impl Vpn {
         match &a { Answer::Json(v) if v["all"].is_array() => { self.relay = serde_json::from_value(v.clone()).ok(); self.gather(); } Answer::Reply(Reply::Vpn(v)) => { self.wire = v.clone(); self.gather(); } _ => {} }
         match key {
             "state" | "wire" => {}
-            "free" => if let Answer::Json(v) = a { self.free = serde_json::from_value(v).unwrap_or_default(); } else if let Some(e) = error { cx.say(e); },
+            "free" => if let Answer::Json(v) = a { let mut f: Free = serde_json::from_value(v).unwrap_or_default(); if f.same { f.good = std::mem::take(&mut self.free.good); } self.free = f; } else if let Some(e) = error { cx.say(e); },
             "account" => if let Answer::Json(v) = a { self.linked = v["linked"] == true; },
             "cards" => if let Answer::Json(v) = a { self.cards = serde_json::from_value(v).unwrap_or_default(); },
             "exits" => if let Answer::Json(v) = a { self.exits = serde_json::from_value(v).unwrap_or_default(); },
@@ -133,58 +151,65 @@ impl Vpn {
     }
     fn card(&mut self, ui: &mut Ui, cx: &mut Cx, c: R, p: &Profile) -> Option<(Option<Profile>, String)> {
         let t = ui.t; let mut out = None; let on = p.id == self.chosen; let busy = self.busy.contains(&p.id); let wait = p.waits() || busy; let hit = ui.spot_on(id("way", &p.id), c, &p.name, 11.0, t.inner(), t.raise, on); if hit.click { self.chosen = p.id.clone(); } if hit.right { out = Some((Some(p.clone()), p.kind.clone())); } ui.rect(c, 0, if on { t.soft } else { t.hair2 }, 11.0); let c = c.inset(14.0, 12.0);
-        ui.art(&format!("logo/{}", what(&p.kind).3), r(c.x, c.y + 1.0, 34.0, 34.0)); let g = r(c.right() - 30.0, c.y, 32.0, 32.0); if ui.spot(id("gear", &p.id), g, &format!("Settings of {}", p.name), 8.0, 0, t.grid).click { out = Some((Some(p.clone()), p.kind.clone())); } ui.sign("gear", g.x + 8.0, g.y + 8.0, 16.0, t.soft); let mut w = c.w - 82.0;
-        if p.kind == "Tor" && p.exit.len() == 2 { ui.place(&p.exit.to_uppercase(), c.right() - 62.0, g.mid(), 24.0); w -= 32.0; } ui.text(r(c.x + 46.0, c.y, w, 19.0), &p.name, 14.0, t.ink, B, AL); ui.word(r(c.x + 46.0, c.y + 18.0, w, 18.0), &p.face(), 12.0, t.soft);
+        ui.art(&format!("logo/{}", what(&p.kind).3), r(c.x, c.y + 1.0, 34.0, 34.0)); let g = r(c.right() - 30.0, c.y, 32.0, 32.0); if ui.spot(id("gear", &p.id), g, &format!("Settings of {}", p.name), 8.0, 0, t.grid).click { out = Some((Some(p.clone()), p.kind.clone())); } ui.sign("gear", g.x + 8.0, g.y + 8.0, 16.0, t.soft); let mut w = c.w - 114.0;
+        let d = r(g.x - 32.0, g.y, 32.0, 32.0); let sure = self.bin == p.id; let at = ui.spot(id("bin", &p.id), d, &format!("Delete {}", p.name), 8.0, 0, t.grid); if at.click { self.bin = if sure { String::new() } else { p.id.clone() }; } ui.sign("trash", d.x + 8.0, d.y + 8.0, 16.0, if sure || at.over { t.bad } else { t.soft });
+        if p.kind == "Tor" && p.exit.len() == 2 { ui.place(&p.exit.to_uppercase(), c.right() - 94.0, g.mid(), 24.0); w -= 32.0; } ui.text(r(c.x + 46.0, c.y, w, 19.0), &p.name, 14.0, t.ink, B, AL); ui.word(r(c.x + 46.0, c.y + 18.0, w, 18.0), &p.face(), 12.0, t.soft);
         let comes = self.comes(p); let says = if let Some(s) = &comes { s.clone() } else if !p.error.is_empty() { p.error.clone() } else if busy && !p.on { "One moment…".into() } else if p.waits() { format!("{}, {:.0} s", if p.says.is_empty() { "Starting" } else { &p.says }, cx.now - self.since.get(&p.id).unwrap_or(&cx.now)) } else if p.on { "Connected".into() } else { "Off".into() }; let bad = comes.is_none() && !p.error.is_empty(); let ink = if comes.is_some() { t.fresh } else if bad { t.bad } else if p.on && !wait { t.kinds[3] } else if wait { t.fresh } else { t.faint };
         ui.dot(c.x + 4.0, c.y + 59.0, 8.0, ink); let hit = ui.hit_as(id("way says", &p.id), r(c.x, c.y + 48.0, c.w, 22.0), 1); if hit.over && says.len() > if bad { 76 } else { 36 } { ui.tip(&[(says.clone(), 0, false)]); } if hit.click { self.chosen = p.id.clone(); } if bad { ui.para(r(c.x + 16.0, c.y + 51.0, c.w - 16.0, 0.0), &says, 12.5, t.bad); } else { ui.word(r(c.x + 16.0, c.y + 48.0, c.w - 16.0, 22.0), &says, 13.0, t.body); } if p.on && wait { ui.meter(r(c.x, c.y + 78.0, c.w, 4.0), p.percent / 100.0, t.rx); }
         let ready = !p.tunnel() || cx.counted(); let off = busy || comes.is_some() || !p.on && !ready; let words = if p.on { if wait { "Stop" } else { "Disconnect" } } else { "Connect" }; let mut b = r(c.x, c.low() - 34.0, c.w, 34.0);
+        // Deleting is two clicks: the sign above, and this button.
+        if sure { let q = b.cut_right((b.w - 8.0) / 2.0); b.cut_right(8.0); if ui.press(id("bin yes", &p.id), b, "Delete", "trash", How::Red) { self.bin.clear(); self.delete(cx, p); } if ui.press(id("bin no", &p.id), q, "Keep", "", How::Plain) { self.bin.clear(); } return out; }
         // A server that brings nothing: the next one is one press away.
-        if bad && !p.host.is_empty() { if let Some(s) = quickest(&self.free.good.iter().filter(|s| s.host != p.host && !self.all.iter().any(|q| q.host == s.host)).cloned().collect::<Vec<_>>()) { let w = Ui::press_width("Another server", ""); if c.w > w + 130.0 && ui.press(id("way other", &p.id), b.cut_right(w), "Another server", "", if off { How::Off } else { How::Main }) { if p.on { self.run(cx, p, false); } self.take(cx, &s, true); } b.cut_right(8.0); } }
+        if bad && !p.host.is_empty() { if let Some(s) = quickest(self.free.good.iter().filter(|s| s.host != p.host && !self.all.iter().any(|q| q.host == s.host))) { let w = Ui::press_width("Another server", ""); if c.w > w + 130.0 && ui.press(id("way other", &p.id), b.cut_right(w), "Another server", "", if off { How::Off } else { How::Main }) { if p.on { self.run(cx, p, false); } self.take(cx, &s, true); } b.cut_right(8.0); } }
         if ui.press(id("way go", &p.id), b, words, if p.on { "pause" } else { "play" }, if off { How::Off } else if p.on { How::Plain } else { How::Main }) { self.run(cx, p, !p.on); } out
     }
+    fn delete(&mut self, cx: &mut Cx, p: &Profile) { if p.kind == "Wire" { cx.ask("vpn", "remove", Request::VpnProfile { id: p.id.clone(), name: String::new(), text: String::new() }); } else { self.ways(cx, "remove", json!({ "Remove": { "id": p.id } })); } }
+    /// For the picture: the first profile was asked to go.
+    pub fn bin(&mut self) { self.bin = self.all.first().map(|p| p.id.clone()).unwrap_or_default(); }
     pub fn each(&mut self) { (self.free_open, self.free_each) = (true, true); }
     /// Free servers. Whoever is signed in finds the tested ones of the website here at once, country by country. `whole`: there is no profile yet, so this is the first thing on the page.
     fn free(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, whole: bool) {
-        const KINDS: [(&str, &str); 5] = [("", "All"), ("Ovpn", "OpenVPN"), ("Socks", "SOCKS5"), ("Socks4", "SOCKS4"), ("Http", "HTTP")];
         let t = ui.t; let small = p.w < 760.0; let run = matches!(self.free.now.as_str(), "lists" | "tests"); let gets = self.free.now == "site" || self.linked && cx.waits("vpn", "free"); let some = !self.free.good.is_empty(); let open = self.linked && (whole || self.free_open);
-        if self.linked { cx.every("vpn", "free", if run || gets { 0.5 } else if some { 30.0 } else { 3.0 }, || Job::Ways(json!({ "Free": "State" }))); if run || gets { ui.again(0.5); } }
-        let mut lands: Vec<(String, Vec<Server>)> = vec![]; { let mut l = self.free.good.clone(); l.sort_by_key(|s| s.ms); for s in l { match lands.iter_mut().find(|x| x.0 == s.country) { Some(x) => x.1.push(s), None => lands.push((s.country.clone(), vec![s])) } } }
+        let turn = self.free.turn; if self.linked { cx.every("vpn", "free", if run || gets { 0.5 } else if some { 30.0 } else { 3.0 }, || Job::Ways(json!({ "Free": { "Since": turn } }))); if run || gets { ui.again(0.5); } }
+        let long = self.free.good.len() > 60; let q = if long && open { self.free_find.clone() } else { String::new() }; self.sorted.make(&self.free, self.free_kind, &q);
         // The band that nobody overlooks: what it is, and one button.
         let c = p.cut_top(if whole { 112.0 } else { 84.0 }); ui.rect(c, t.lit(), t.rx, 12.0); let mut b = c.inset(20.0, 0.0); let y = c.mid(); ui.dot(b.x + 26.0, y, 52.0, t.fill()); ui.sign("vpn", b.x + 13.0, y - 13.0, 26.0, t.on_fill()); b.cut_left(70.0);
         if !self.linked { if ui.press_r(id("free sign", 0), &mut b, if small { "Sign in" } else { "Sign in and use them" }, "open", How::Main) { cx.signup = true; } }
         else if run { if ui.press_r(id("free find", 0), &mut b, "Stop", "", How::Plain) { self.ways(cx, "free", json!({ "Free": "Stop" })); } }
-        else if some { if ui.press_r(id("free best", 0), &mut b, if small { "Connect" } else { "Connect the fastest" }, "play", How::Main) { if let Some(s) = quickest(&self.free.good) { self.take(cx, &s, true); } } if !whole && ui.press_r(id("free open", 0), &mut b, if self.free_open { "Hide" } else { "Show all" }, "", How::Plain) { self.free_open = !self.free_open; } }
+        else if some { if ui.press_r(id("free best", 0), &mut b, if small { "Connect" } else { "Connect the fastest" }, "play", How::Main) { if let Some(s) = quickest(self.free.good.iter()) { self.take(cx, &s, true); } } if !whole && ui.press_r(id("free open", 0), &mut b, if self.free_open { "Hide" } else { "Show all" }, "", How::Plain) { self.free_open = !self.free_open; } }
         else if !gets && ui.press_r(id("free find", 1), &mut b, "Search public lists", "", How::Main) { self.free_open = true; self.ways(cx, "free", json!({ "Free": "Find" })); }
         // Large flags of where they stand, or the kinds that are waiting.
-        if !small { let l: Vec<String> = if self.linked { lands.iter().filter(|x| x.0.len() == 2).map(|x| x.0.clone()).take(6).collect() } else { vec![] }; let wide = if self.linked { l.len() as f32 * 44.0 } else { 176.0 }; if b.w > wide + 380.0 { let q = b.cut_right(wide + 14.0); for (i, l) in l.iter().enumerate() { ui.place(l, q.x + i as f32 * 44.0, y, 36.0); } if !self.linked { for (i, k) in ["Ovpn", "Socks", "Socks4", "Http"].iter().enumerate() { ui.art(&format!("logo/{}", what(k).3), r(q.x + i as f32 * 44.0, y - 17.0, 34.0, 34.0)); } } } }
-        let f = &self.free; let say = if !self.linked { "Already tested, from many countries. Yours as soon as you sign in, no searching.".into() } else if f.now == "tests" { format!("Trying {} of {}, {} work", f.done, f.total, f.good.len()) } else if run { "Looking through public lists".into() } else if some { format!("{} server{} in {} countr{}, ready to connect", f.good.len(), if f.good.len() == 1 { "" } else { "s" }, lands.len(), if lands.len() == 1 { "y" } else { "ies" }) } else if gets { "Getting your list".into() } else if !f.error.is_empty() { f.error.clone() } else { "None of them works now. Try again in a few minutes.".into() };
+        if !small { let l: Vec<String> = if self.linked { self.sorted.flags.iter().filter(|x| x.len() == 2).take(6).cloned().collect() } else { vec![] }; let wide = if self.linked { l.len() as f32 * 44.0 } else { 176.0 }; if b.w > wide + 380.0 { let q = b.cut_right(wide + 14.0); for (i, l) in l.iter().enumerate() { ui.place(l, q.x + i as f32 * 44.0, y, 36.0); } if !self.linked { for (i, k) in ["Ovpn", "Socks", "Socks4", "Http"].iter().enumerate() { ui.art(&format!("logo/{}", what(k).3), r(q.x + i as f32 * 44.0, y - 17.0, 34.0, 34.0)); } } } }
+        let f = &self.free; let say = if !self.linked { "Already tested, from many countries. Yours as soon as you sign in, no searching.".into() } else if f.now == "tests" { format!("Trying {} of {}, {} work", f.done, f.total, f.good.len()) } else if run { "Looking through public lists".into() } else if some { format!("{} server{} in {} countr{}, ready to connect", f.good.len(), if f.good.len() == 1 { "" } else { "s" }, self.sorted.flags.len(), if self.sorted.flags.len() == 1 { "y" } else { "ies" }) } else if gets { if f.found > 0 { format!("Getting your list, {} so far", f.found) } else { "Getting your list".into() } } else if !f.error.is_empty() { f.error.clone() } else { "None of them works now. Try again in a few minutes.".into() };
         ui.text(r(b.x, y - 25.0, b.w, 28.0), "Free VPN servers", 21.0, t.ink, B, AL); ui.word(r(b.x, y + 5.0, b.w, 20.0), &say, 13.5, t.body); if run { ui.meter(r(c.x + 14.0, c.low() - 8.0, c.w - 28.0, 4.0), f.done as f64 / f.total.max(1) as f64, t.rx); } p.cut_top(12.0);
         if !open { return; } if !some { if gets { let c = p.cut_top(120.0); ui.loads(c, "Getting your list"); p.cut_top(8.0); } return; }
         // Which kind, and whether by country or one by one.
-        let kinds: Vec<_> = KINDS.iter().enumerate().filter(|(i, k)| *i == 0 || f.good.iter().any(|s| s.kind == k.0)).collect(); let at = kinds.iter().position(|k| k.0 == self.free_kind).unwrap_or(0); let kind = kinds[at].1.0; let mut c = p.cut_top(40.0);
-        if let Some(i) = ui.pick_l("free kind", &mut c, &kinds.iter().map(|k| k.1.1).collect::<Vec<_>>(), at) { self.free_kind = kinds[i].0; } if let Some(i) = ui.pick_r("free each", &mut c, &["Countries", "Servers"], self.free_each as usize) { self.free_each = i == 1; }
-        if !run && c.w > 150.0 && ui.press_r(id("free find", 2), &mut c, "Look again", "", How::Plain) { self.ways(cx, "free", json!({ "Free": "Find" })); } p.cut_top(8.0);
-        for l in &mut lands { l.1.retain(|s| kind.is_empty() || s.kind == kind); } lands.retain(|l| !l.1.is_empty()); lands.sort_by_key(|l| quickest(&l.1).map(|s| s.ms)); let (mut pick, mut save, mut over) = (None, None, false);
+        let kinds = &self.sorted.kinds; let at = kinds.iter().position(|k| *k == self.free_kind).unwrap_or(0); let mut c = p.cut_top(40.0);
+        if let Some(i) = ui.pick_l("free kind", &mut c, &kinds.iter().map(|k| KINDS[*k].1).collect::<Vec<_>>(), at) { self.free_kind = kinds[i]; } if let Some(i) = ui.pick_r("free each", &mut c, &["Countries", "Servers"], self.free_each as usize) { self.free_each = i == 1; }
+        if !run && c.w > 150.0 && ui.press_r(id("free find", 2), &mut c, "Look again", "", How::Plain) { self.ways(cx, "free", json!({ "Free": "Find" })); } if long { let w = (c.w - 10.0).min(240.0); self.free_find = ui.find_r(id("free search", 0), &mut c, "Country or address", w); } p.cut_top(8.0);
+        let good = &self.free.good; let clip = ui.at().0; if self.sorted.order.is_empty() { ui.none(p.cut_top(60.0), "Nothing fits this search."); }
+        let (mut pick, mut save, mut over) = (None, None, false);
         if !self.free_each {
             let n = ((p.w + 10.0) / 270.0).floor().max(1.0) as usize;
-            for (i, (land, l)) in lands.iter().enumerate() {
-                let c = r(p.x, p.y + (i / n) as f32 * 80.0, p.w, 70.0).col(i % n, n, 10.0); let name = if land.is_empty() { "Unknown country" } else { name_of(land) }; let hit = ui.spot(id("free land", land), c, &format!("Connect the fastest in {name}"), 10.0, t.inner(), t.raise); ui.rect(c, 0, if hit.over { t.rx } else { t.hair2 }, 10.0); let best = quickest(l).unwrap_or_else(|| l[0].clone());
+            for (i, (land, many, best)) in self.sorted.lands.iter().enumerate() { let best = &good[*best];
+                let c = r(p.x, p.y + (i / n) as f32 * 80.0, p.w, 70.0).col(i % n, n, 10.0); let name = if land.is_empty() { "Unknown country" } else { name_of(land) }; let hit = ui.spot(id("free land", land), c, &format!("Connect the fastest in {name}"), 10.0, t.inner(), t.raise); ui.rect(c, 0, if hit.over { t.rx } else { t.hair2 }, 10.0);
                 // Large the kind it would connect with, the flag no larger than the name beside it.
-                ui.art(&format!("logo/{}", what(&best.kind).3), r(c.x + 16.0, c.mid() - 18.0, 36.0, 36.0)); ui.place(land, c.x + 68.0, c.y + 24.5, 18.0); ui.text(r(c.x + 93.0, c.y + 14.0, c.w - 137.0, 21.0), name, 14.5, t.ink, B, AL); ui.word(r(c.x + 68.0, c.y + 36.0, c.w - 112.0, 19.0), &format!("{} server{}, {} ms", l.len(), if l.len() == 1 { "" } else { "s" }, best.ms), 12.5, t.soft); if hit.click { pick = Some(best); } ui.sign("play", c.right() - 34.0, c.mid() - 9.0, 18.0, if hit.over { t.rx } else { t.soft });
-            } p.cut_top(lands.len().div_ceil(n) as f32 * 80.0);
+                ui.art(&format!("logo/{}", what(&best.kind).3), r(c.x + 16.0, c.mid() - 18.0, 36.0, 36.0)); ui.place(land, c.x + 68.0, c.y + 24.5, 18.0); ui.text(r(c.x + 93.0, c.y + 14.0, c.w - 137.0, 21.0), name, 14.5, t.ink, B, AL); ui.word(r(c.x + 68.0, c.y + 36.0, c.w - 112.0, 19.0), &format!("{} server{}, {} ms", many, if *many == 1 { "" } else { "s" }, best.ms), 12.5, t.soft); if hit.click { pick = Some(best.clone()); } ui.sign("play", c.right() - 34.0, c.mid() - 9.0, 18.0, if hit.over { t.rx } else { t.soft });
+            } p.cut_top(self.sorted.lands.len().div_ceil(n) as f32 * 80.0);
         } else {
-            let mut good: Vec<Server> = lands.into_iter().flat_map(|l| l.1).collect(); good.sort_by_key(|s| s.ms); let n = ((p.w + 8.0) / 270.0).floor().max(1.0) as usize;
-            for (i, s) in good.iter().enumerate() {
+            // Only the lines on the screen are made, however many there are.
+            let n = ((p.w + 8.0) / 270.0).floor().max(1.0) as usize; let line = |y: f32| ((y - p.y) / 62.0).floor().max(0.0) as usize * n; let (from, to) = (line(clip.y), line(clip.low()) + n);
+            for (i, s) in self.sorted.order.iter().enumerate().take(to).skip(from).map(|(i, s)| (i, &good[*s])) {
                 let c = r(p.x, p.y + (i / n) as f32 * 62.0, p.w, 54.0).col(i % n, n, 8.0); let name = format!("{}:{}", s.host, s.port); let hit = ui.spot(id("free one", (s.kind.as_str(), &name)), c, &format!("Connect {name}"), 9.0, t.inner(), t.raise); if hit.click { pick = Some(s.clone()); } ui.rect(c, 0, if hit.over { t.rx } else { t.hair2 }, 9.0); ui.art(&format!("logo/{}", what(&s.kind).3), r(c.x + 13.0, c.mid() - 14.0, 28.0, 28.0)); ui.place(&s.country, c.x + 54.0, c.y + 17.5, 17.0);
                 ui.word(r(c.x + 77.0, c.y + 8.0, c.w - 187.0, 19.0), if s.country.is_empty() { "Unknown country" } else { name_of(&s.country) }, 13.5, t.ink); ui.text(r(c.x + 54.0, c.y + 28.0, c.w - 98.0, 17.0), &format!("{} {name}", what(&s.kind).1), 11.5, t.soft, N, AL); ui.num(r(c.right() - 108.0, c.y + 8.0, 64.0, 19.0), &format!("{} ms", s.ms), 12.0, t.soft);
                 let b = r(c.right() - 40.0, c.mid() - 16.0, 32.0, 32.0); let hit = ui.spot(id("free keep", (s.kind.as_str(), &name)), b, "Only save it", 7.0, 0, t.hair2); ui.sign("save", b.x + 8.0, b.y + 8.0, 16.0, if hit.over { t.ink } else { t.soft }); if hit.over { over = true; } if hit.click { (save, pick) = (Some(s.clone()), None); }
-            } p.cut_top(good.len().div_ceil(n) as f32 * 62.0);
+            } p.cut_top(self.sorted.order.len().div_ceil(n) as f32 * 62.0);
         }
         let h = ui.para(r(p.x + 2.0, p.y + 2.0, p.w - 4.0, 0.0), "Other people run these servers and can see which sites you open. Good for a blocked page, not for a password on a site without https.", 12.5, t.soft); p.cut_top(h + 14.0);
         if let Some(s) = pick { self.take(cx, &s, true); } if let Some(s) = save { self.take(cx, &s, false); cx.say("Saved. Connect it from your profiles whenever you like."); } if over { ui.tip(&[("Only save it, connect later".into(), 0, false)]); }
     }
     /// Makes a profile of a found server, and connects it if that is wanted.
-    fn take(&mut self, cx: &mut Cx, s: &Server, go: bool) { let id = number(); let land = if s.country.is_empty() { "Free server".into() } else { format!("Free, {}", name_of(&s.country)) }; self.ways(cx, format!("save {id} {}", if go { "go" } else { "" }), json!({ "Save": { "id": id, "name": land, "kind": s.kind, "host": s.host, "port": s.port, "user": "", "password": "", "exit": "", "file": s.config } })); }
+    fn take(&mut self, cx: &mut Cx, s: &Server, go: bool) { let id = number(); let land = if s.country.is_empty() { "Free server".into() } else { format!("Free, {}", name_of(&s.country)) }; self.ways(cx, format!("save {id} {}", if go { "go" } else { "" }), json!({ "Save": { "id": id, "name": land, "kind": s.kind, "host": s.host, "port": s.port, "user": "", "password": "", "exit": "", "file": null } })); }
     /// The apps of the chosen one.
     fn apps(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) {
         let t = ui.t; let Some(w) = self.all.iter().find(|p| p.id == self.chosen).cloned() else { return }; let mut bar = p.cut_top(48.0); let mut some = everyone(cx); let there: HashSet<&str> = some.iter().map(|a| a.app.as_str()).collect(); let more: Vec<_> = w.apps.iter().filter(|a| !there.contains(a.as_str())).map(|k| Some1 { app: k.clone(), title: crate::own_name(k).into(), path: k.clone(), idle: true, sort: sorts::ADVANCED, ..Default::default() }).collect(); some.extend(more);
@@ -234,7 +259,7 @@ impl Vpn {
         // The lowest row
         let mut b = p.cut_low(36.0); let new = e.p.is_none(); let mut save = ui.press_r(id("save way", 0), &mut b, if new { "Save and connect" } else { "Save" }, "", How::Main); let mut go = new; if ui.enter && !e.list { save = true; } if new && ui.press_r(id("only save", 0), &mut b, "Save", "", How::Plain) { save = true; go = false; }
         if let Some(q) = &e.p { let now = self.all.iter().find(|p| p.id == q.id).cloned().unwrap_or(q.clone());
-            if ui.press_l(id("remove way", 0), &mut b, if e.sure { "Remove it now?" } else { "Remove" }, "", if e.sure { How::Red } else { How::Plain }) { if e.sure { if kind == "Wire" { cx.ask("vpn", "remove", Request::VpnProfile { id: q.id.clone(), name: String::new(), text: String::new() }); } else { self.ways(cx, "remove", json!({ "Remove": { "id": q.id } })); } close = true; } else { e.sure = true; } }
+            if ui.press_l(id("remove way", 0), &mut b, if e.sure { "Remove it now?" } else { "Remove" }, "", if e.sure { How::Red } else { How::Plain }) { if e.sure { self.delete(cx, q); close = true; } else { e.sure = true; } }
             if kind != "Wire" && (now.percent >= 100.0 || !matches!(kind.as_str(), "Tor" | "Ovpn")) && ui.press_l(id("test way", 0), &mut b, if e.testing { "Testing…" } else { "Test" }, "", if e.testing { How::Off } else { How::Plain }) { e.testing = true; self.ways(cx, format!("test {}", q.id), json!({ "Test": { "id": q.id } })); }
             if kind == "Tor" && now.ready() && ui.press_l(id("renew", 0), &mut b, "New identity", "", How::Plain) { self.ways(cx, "renew", json!({ "Renew": { "id": q.id } })); }
         }
@@ -260,5 +285,16 @@ impl Vpn {
         let h = (l.len() as f32 * 38.0 + 12.0).min(286.0).min(ui.size.1 - c.low() - 14.0); let at = r(c.x, c.low() + 6.0, c.w, h); ui.layer(at); ui.rect(at, t.raise, t.hair2, 10.0); ui.cover(id("land list", 0), at); let mut pick = None;
         ui.scroll(id("land scroll", 0), at.inset(6.0, 6.0), l.len() as f32 * 38.0, |ui, q| for (i, (k, n)) in l.iter().enumerate() { let q = r(q.x, q.y + i as f32 * 38.0, q.w - 8.0, 37.0); if !ui.seen(q) { continue; } let name = if k.is_empty() { "Any country" } else { name_of(k) }; if ui.spot(id("land", k), q, name, 7.0, if *k == e.exit { t.chosen } else { 0 }, t.grid).click { pick = Some(k.clone()); } if k.is_empty() { ui.sign("map", q.x + 10.0, q.mid() - 9.0, 18.0, t.ink); } else { ui.place(k, q.x + 8.0, q.mid(), 22.0); } ui.word(r(q.x + 42.0, q.y, q.w - 200.0, q.h), name, 14.0, t.ink); ui.text(r(q.right() - 160.0, q.y, 150.0, q.h), &if k.is_empty() { "fastest".into() } else if *n == 0 { "no exits now".into() } else if *n < FEW { format!("{n} exits, often fails") } else { format!("{n} exits") }, 12.0, t.soft, W, AR); });
         ui.close(); if let Some(k) = pick { e.exit = k; e.list = false; }
+    }
+}
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+    #[test]
+    fn a_long_list_is_sorted_once() {
+        let one = |i: usize| Server { kind: ["Http", "Ovpn"][i % 2].into(), host: format!("8.8.{}.{}", i / 250, i % 250), port: 1, country: ["JP", "DE", ""][i % 3].into(), ms: 1000 - (i % 900) as u32, file: i % 2 == 1 };
+        let f = Free { good: (0..100_000).map(one).collect(), turn: 1, ..Default::default() }; let mut s = Sorted::default(); let t = std::time::Instant::now(); s.make(&f, 0, ""); println!("sorted in {:?}", t.elapsed());
+        assert_eq!((s.order.len(), s.lands.len(), s.flags.len(), &s.kinds), (100_000, 3, 3, &vec![0, 1, 4])); assert!(s.order.is_sorted_by_key(|i| f.good[*i].ms) && s.lands.iter().all(|l| !f.good[l.2].file) && s.lands.iter().map(|l| l.1).sum::<usize>() == 100_000);
+        let t = std::time::Instant::now(); for _ in 0..1000 { s.make(&f, 0, ""); } assert!(t.elapsed().as_millis() < 50); s.make(&f, 1, "japan"); assert!(s.lands.len() == 1 && s.order.iter().all(|i| f.good[*i].kind == "Ovpn" && f.good[*i].country == "JP")); s.make(&f, 0, "8.8.7.7"); assert!(s.order.iter().all(|i| f.good[*i].host.contains("8.8.7.7")) && !s.order.is_empty()); s.make(&f, 0, "nowhere"); assert!(s.order.is_empty() && s.lands.is_empty());
     }
 }
