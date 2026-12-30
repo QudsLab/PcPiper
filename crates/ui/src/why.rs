@@ -14,9 +14,9 @@ fn known(ui: &mut Ui, q: R, v: &Value, land: &str, at: i64) -> f32 {
     ui.text(c.cut_top(28.0), &says(v, "owner").or(says(v, "network")).unwrap_or("The owner is not known".into()), 17.0, ui.t.ink, B, AL); let mut l: Vec<(&str, String)> = vec![];
     let net = [v["asn"].as_u64().map(|n| format!("AS{n}")), says(v, "network")].into_iter().flatten().collect::<Vec<_>>().join(", "); if !net.is_empty() { l.push(("Network", net)); }
     let mut place: Vec<String> = [says(v, "city"), says(v, "region"), Some(name_of(&says(v, "country").unwrap_or(land.into()).to_uppercase()).to_string())].into_iter().flatten().filter(|s| !s.is_empty()).collect(); place.dedup(); if !place.is_empty() { l.push(("Place", place.join(", "))); }
-    if let Some(k) = kind(v) { l.push(("Kind", k.into())); }
+    if let Some(k) = kind(v) { l.push(("Kind", k.into())); } if let Some(h) = says(v, "host") { l.push(("Host name", h)); } if let Some(z) = says(v, "timezone") { l.push(("Time zone", z.replace('_', " "))); }
     let flags = flags(v); if !flags.is_empty() { l.push(("Known as", flags)); }
-    if let Some((a, b)) = says(v, "from").zip(says(v, "to")) { l.push(("Range", format!("{a} – {b}"))); } if let Some(a) = says(v, "abuse") { l.push(("Report abuse to", a)); }
+    if let Some((a, b)) = says(v, "from").zip(says(v, "to")) { l.push(("Range", format!("{a} – {b}"))); } if let Some(a) = says(v, "abuse") { l.push(("Report abuse to", a)); } if let Some(n) = v["first_seen"].as_i64().filter(|n| *n > 0) { l.push(("Known to our server since", day(n as f64))); }
     c.cut_top(6.0); for two in l.chunks(2) { let row = c.cut_top(46.0); for (i, (n, s)) in two.iter().enumerate() { let b = row.col(i, 2, 16.0); ui.word(r(b.x, b.y, b.w, 18.0), n, 12.0, t.soft); ui.word(r(b.x, b.y + 19.0, b.w, 20.0), s, 13.5, if *n == "Known as" && s.contains("abuse") { t.bad } else { t.ink }); } }
     let from = words("sources"); if at > 0 { ui.word(c.cut_top(20.0), &format!("Looked up {}{}", day(at as f64), if from.is_empty() { String::new() } else { format!(", from {}", from.join(", ")) }), 12.0, t.faint); } c.y - q.y
 }

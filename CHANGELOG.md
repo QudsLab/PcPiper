@@ -1,5 +1,9 @@
 # Changes
 
+## Next
+
+- What the server tells about an address has its host name, its time zone and since when the server knows it.
+
 ## 0.0.6, 30 December 2026
 
 - A new version opens a notice by itself, seconds after PcPiper starts or as soon as it is there. Before it was only a button, and that could come much later.

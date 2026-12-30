@@ -13,7 +13,7 @@ const HEADS: [&str; 7] = ["Address", "Place", "Owner", "Kind", "Apps", "Received
 struct Row { a: Address, v: Value, hay: String }
 impl Row {
     fn new(a: Address) -> Row {
-        let v: Value = serde_json::from_str(&a.data).unwrap_or_default(); let mut w = vec![a.top.ip.clone(), a.top.remote.clone(), a.top.country.clone(), name_of(&a.top.country).into(), kind(&v).unwrap_or("").into(), flags(&v)]; w.extend(["owner", "network", "city", "region"].iter().filter_map(|k| says(&v, k))); w.extend(v["asn"].as_u64().map(|n| format!("AS{n}"))); w.extend(a.apps.iter().map(|p| p.0.clone())); Row { hay: w.join("\n").to_lowercase(), a, v }
+        let v: Value = serde_json::from_str(&a.data).unwrap_or_default(); let mut w = vec![a.top.ip.clone(), a.top.remote.clone(), a.top.country.clone(), name_of(&a.top.country).into(), kind(&v).unwrap_or("").into(), flags(&v)]; w.extend(["owner", "network", "city", "region", "host"].iter().filter_map(|k| says(&v, k))); w.extend(v["asn"].as_u64().map(|n| format!("AS{n}"))); w.extend(a.apps.iter().map(|p| p.0.clone())); Row { hay: w.join("\n").to_lowercase(), a, v }
     }
     fn known(&self) -> bool { ["owner", "network", "asn"].iter().any(|k| !self.v[*k].is_null()) }
     /// On the open net. The own network and unknown places have no owner to ask for.

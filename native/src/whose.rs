@@ -23,8 +23,8 @@ fn open(ip: &str) -> bool { ip.parse::<IpAddr>().is_ok_and(geo::is_open) }
 /// Only what we know, short and in one line, so nothing else gets into the window or the database.
 fn neat(v: &Value) -> Value {
     let word = |s: &str, n: usize| s.chars().filter(|c| !c.is_control()).take(n).collect::<String>().trim().to_string(); let mut o = json!({});
-    for k in ["from", "to", "owner", "network", "country", "region", "city", "kind", "abuse"] { if let Some(s) = v[k].as_str().map(|s| word(s, 90)).filter(|s| !s.is_empty()) { o[k] = json!(s); } }
-    if let Some(n) = v["asn"].as_u64().filter(|n| *n > 0) { o["asn"] = json!(n); }
+    for k in ["from", "to", "owner", "network", "country", "region", "city", "kind", "abuse", "host", "timezone"] { if let Some(s) = v[k].as_str().map(|s| word(s, 90)).filter(|s| !s.is_empty()) { o[k] = json!(s); } }
+    if let Some(n) = v["asn"].as_u64().filter(|n| *n > 0) { o["asn"] = json!(n); } if let Some(n) = v["first_seen"].as_i64().filter(|n| *n > 0) { o["first_seen"] = json!(n); }
     for k in ["flags", "sources"] { let l: Vec<String> = v[k].as_array().into_iter().flatten().filter_map(|s| s.as_str()).map(|s| word(s, 40)).filter(|s| !s.is_empty()).take(6).collect(); if !l.is_empty() { o[k] = json!(l); } } o
 }
 /// Only the country is no answer yet: the program knows that by itself.
@@ -66,8 +66,8 @@ mod tests {
     use super::*;
     #[test]
     fn takes_only_what_it_knows() {
-        let asked = ["8.8.8.8".to_string(), "2001:4860:4860::8888".into()]; let (l, later) = read(&json!({ "ips": [{ "ip": "8.8.8.8", "owner": " Example\nCloud ", "asn": 15169, "kind": "hosting", "flags": ["vpn", 7], "city": null, "script": "x" }, { "ip": "9.9.9.9", "owner": "Nobody asked" }], "later": ["2001:4860:4860:0:0:0:0:8888", "1.1.1.1"] }), &asked, 5);
-        assert_eq!((l.len(), l[0].owner.as_str(), l[0].at), (1, "ExampleCloud", 5)); assert_eq!(serde_json::from_str::<Value>(&l[0].data).unwrap(), json!({ "owner": "ExampleCloud", "asn": 15169, "kind": "hosting", "flags": ["vpn"] })); assert_eq!(later, [asked[1].clone()]);
+        let asked = ["8.8.8.8".to_string(), "2001:4860:4860::8888".into()]; let (l, later) = read(&json!({ "ips": [{ "ip": "8.8.8.8", "owner": " Example\nCloud ", "asn": 15169, "kind": "hosting", "flags": ["vpn", 7], "city": null, "script": "x", "host": "a.example.net", "timezone": "Europe/Berlin", "first_seen": 7, "lat": 1.5 }, { "ip": "9.9.9.9", "owner": "Nobody asked" }], "later": ["2001:4860:4860:0:0:0:0:8888", "1.1.1.1"] }), &asked, 5);
+        assert_eq!((l.len(), l[0].owner.as_str(), l[0].at), (1, "ExampleCloud", 5)); assert_eq!(serde_json::from_str::<Value>(&l[0].data).unwrap(), json!({ "owner": "ExampleCloud", "asn": 15169, "kind": "hosting", "flags": ["vpn"], "host": "a.example.net", "timezone": "Europe/Berlin", "first_seen": 7 })); assert_eq!(later, [asked[1].clone()]);
         assert_eq!(read(&Value::Null, &asked, 5), (vec![], vec![]));
     }
     /// PCPIPER_DATA=<empty folder> PCPIPER_SITE=http://127.0.0.1:<port> cargo test -p pcpiper-native -- --ignored addresses_are_asked_once
