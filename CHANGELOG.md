@@ -1,6 +1,6 @@
 # Changes
 
-## 0.0.6
+## 0.0.6, 30 December 2026
 
 - A new version opens a notice by itself, seconds after PcPiper starts or as soon as it is there. Before it was only a button, and that could come much later.
 - PcPiper takes the word of its own server about a new version. GitHub answers one internet line only sixty times an hour, and when that was used up nothing was shown at all. The file still comes only from GitHub and is checked against the published sums.
