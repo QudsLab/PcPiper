@@ -12,6 +12,8 @@ const FRESH: i64 = 30 * DAY;
 /// The website may not know this yet. That is no mistake of anybody.
 const NOT_YET: &str = "The website can not look up addresses yet.";
 const AWAY: &str = "The server is not ready now. PcPiper asks it again by itself.";
+/// The server gives what it has at once and is done with the rest seconds later. Who is still not done then is left alone for longer.
+const SOON: i64 = 15;
 /// When an address may be asked about again, although nothing is known about it.
 static NEXT: Mutex<Option<HashMap<String, i64>>> = Mutex::new(None);
 
@@ -41,9 +43,9 @@ fn learn(ips: &[String], count: bool) -> Result<(), String> {
         // Its answer begins with these words. Everything else means that there was none.
         match e.strip_prefix("The server answered ").and_then(|c| c.trim_end_matches('.').parse::<u32>().ok()) { Some(404 | 405 | 501) => NOT_YET.into(), Some(401) => { greet::again(); AWAY.into() } Some(c) if c < 500 => e, _ => { greet::lost(); AWAY.to_string() } }
     })?; let t = now(); let (l, later) = read(&a, ips, t);
-    // What is only half known is shown already, and asked for again soon.
-    { let mut n = NEXT.lock().unwrap_or_else(|e| e.into_inner()); let n = n.get_or_insert_default(); n.retain(|_, x| *x > t); for ip in ips { if later.contains(ip) { n.insert(ip.clone(), t + 600); } else { match l.iter().find(|w| w.ip == *ip) { None => { n.insert(ip.clone(), t + 6 * 3600); } Some(w) if !enough(w) => { n.insert(ip.clone(), t + 900); } _ => {} } } } }
-    let l: Vec<Whose> = l.into_iter().map(|mut w| { if later.contains(&w.ip) { w.at -= FRESH; } w }).collect(); if !l.is_empty() { ask(&Request::KeepWhose { list: l }).map_err(|e| e.to_string())?; }
+    // What is only half known is shown already, and asked for again soon, but only once so soon.
+    { let mut n = NEXT.lock().unwrap_or_else(|e| e.into_inner()); let n = n.get_or_insert_default(); n.retain(|_, x| *x > t - 120); for ip in ips { if later.contains(ip) { let again = n.contains_key(ip); n.insert(ip.clone(), t + if again { 600 } else { SOON }); } else { match l.iter().find(|w| w.ip == *ip) { None => { n.insert(ip.clone(), t + 6 * 3600); } Some(w) if !enough(w) => { n.insert(ip.clone(), t + 900); } _ => { n.remove(ip); } } } } }
+    let l: Vec<Whose> = l.into_iter().map(|mut w| { if later.contains(&w.ip) { w.at -= FRESH + 1; } w }).collect(); if !l.is_empty() { ask(&Request::KeepWhose { list: l }).map_err(|e| e.to_string())?; }
     guest::wanted(&a); Ok(())
 }
 /// One address for the window. Without the tick nobody is asked. `press`: the person does not want to wait for the next time.
@@ -52,7 +54,9 @@ pub fn one(ip: &str, press: bool) -> Result<Value, String> {
     let waits = !press && NEXT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|n| n.get(ip)).is_some_and(|t| *t > now()); let mut bad = String::new();
     if old && !waits { if let Err(e) = learn(&[ip.into()], counted()) { bad = e; } } let w = kept(vec![ip.into()]).pop().or(had);
     if w.is_none() && !bad.is_empty() { return Err(bad); }
-    Ok(json!({ "on": true, "at": w.as_ref().map(|w| w.at), "data": w.and_then(|w| serde_json::from_str::<Value>(&w.data).ok()) }))
+    // Half known ones are kept as if they were old. The window hears when it really was, and that there is more to come.
+    let half = w.as_ref().is_some_and(|w| w.at < now() - FRESH) && NEXT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|n| n.contains_key(ip));
+    Ok(json!({ "on": true, "half": half, "at": w.as_ref().map(|w| if half { w.at + FRESH + 1 } else { w.at }), "data": w.and_then(|w| serde_json::from_str::<Value>(&w.data).ok()) }))
 }
 /// Once a day the server hears that a computer is there, if that is ticked. No address goes along.
 pub fn round() -> Result<(), String> {
@@ -75,12 +79,16 @@ mod tests {
     fn addresses_are_asked_once() {
         use std::{io::{Read, Write}, net::TcpListener, sync::Arc}; let site = std::env::var("PCPIPER_SITE").unwrap(); assert!(std::env::var_os("PCPIPER_DATA").is_some()); let host = TcpListener::bind(site.trim_start_matches("http://")).unwrap(); let got: Arc<Mutex<Vec<(String, Value, Value)>>> = Default::default();
         { let got = got.clone(); std::thread::spawn(move || for s in host.incoming() { let mut s = s.unwrap(); let (mut b, mut c) = (vec![], [0; 65536]); let (path, v): (String, Value) = loop { let n = s.read(&mut c).unwrap(); if n == 0 { break Default::default(); } b.extend(&c[..n]); let t = String::from_utf8_lossy(&b).into_owned(); if let Some((h, v)) = t.split_once("\r\n\r\n").and_then(|x| Some((x.0, serde_json::from_str(x.1).ok()?))) { break (h.split(' ').nth(1).unwrap().into(), v); } }; let d = sealed::opened(&path, &v); got.lock().unwrap().push((path, v["key"].clone(), d.clone()));
-            let a = json!({ "ips": d["ips"].as_array().into_iter().flatten().filter(|i| *i != "9.9.9.9").map(|i| json!({ "ip": i, "owner": "Example Cloud", "country": "US" })).collect::<Vec<_>>(), "later": ["9.9.9.9"], "ask": ["device"] }).to_string(); let code = if d["ips"][0] == "9.9.9.8" { 404 } else { 200 }; write!(s, "HTTP/1.1 {code} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{a}", a.len()).unwrap(); }); }
+            let a = json!({ "ips": d["ips"].as_array().into_iter().flatten().filter(|i| *i != "9.9.9.9").map(|i| json!({ "ip": i, "owner": "Example Cloud", "country": "US" })).collect::<Vec<_>>(), "later": if std::env::var_os("PCPIPER_TEST_DONE").is_some() { vec!["9.9.9.9"] } else { vec!["9.9.9.9", "9.9.9.7"] }, "ask": ["device"] }).to_string(); let code = if d["ips"][0] == "9.9.9.8" { 404 } else { 200 }; write!(s, "HTTP/1.1 {code} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{a}", a.len()).unwrap(); }); }
         let take = || std::mem::take(&mut *got.lock().unwrap()); greet::say("p");
         // Nothing is ticked: nothing goes, not even with a press.
         round().unwrap(); assert_eq!(one("8.8.8.8", true).unwrap(), json!({ "on": false, "at": null, "data": null })); assert!(take().is_empty() && one("192.168.0.1", true).is_err()); keep("whose", &json!(true)); let v = one("8.8.8.8", true).unwrap(); assert!(v["data"]["owner"] == "Example Cloud"); let l = take(); assert_eq!((l.len(), &l[0].2), (1, &json!({ "v": 2, "ips": ["8.8.8.8"], "count": false, "pass": "p" })), "and no device facts, because nobody agreed");
         // Ticked: a new one by itself, a known one not again, and one that waits is left alone.
         keep("whose", &json!(true)); keep("counted", &json!(true)); one("8.8.8.8", false).unwrap(); assert!(take().is_empty()); assert!(one("9.9.9.9", false).unwrap()["data"].is_null()); one("9.9.9.9", false).unwrap(); assert_eq!(take().len(), 1);
+        // Half known: shown with its true time, asked again after seconds and not before, and then left alone for longer.
+        let v = one("9.9.9.7", false).unwrap(); assert!(v["half"] == true && v["data"]["owner"] == "Example Cloud" && v["at"].as_i64().unwrap() >= now() - 5); one("9.9.9.7", false).unwrap(); assert_eq!(take().len(), 1);
+        let wait = |ip: &str| NEXT.lock().unwrap().as_ref().unwrap()[ip] - now(); assert!((1..=SOON).contains(&wait("9.9.9.7"))); NEXT.lock().unwrap().as_mut().unwrap().insert("9.9.9.7".into(), now() - 1); let v = one("9.9.9.7", false).unwrap(); assert!(v["half"] == true && take().len() == 1 && wait("9.9.9.7") > 500);
+        NEXT.lock().unwrap().as_mut().unwrap().insert("9.9.9.7".into(), now() - 1); std::env::set_var("PCPIPER_TEST_DONE", "1"); let v = one("9.9.9.7", false).unwrap(); assert!(v["half"] == false && v["at"].as_i64().unwrap() >= now() - 5 && take().len() == 1); one("9.9.9.7", false).unwrap(); assert!(take().is_empty());
         one("1.1.1.1", false).unwrap(); let a = take(); one("1.0.0.1", false).unwrap(); let b = take(); assert!(a[0].1 != b[0].1 && a[0].2["count"] == true, "a new key each time");
         // A website without this part is no mistake: it is said in plain words, and nothing is kept.
         assert_eq!(one("9.9.9.8", true).unwrap_err(), NOT_YET); assert_eq!(take().len(), 1);

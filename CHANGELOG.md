@@ -2,7 +2,7 @@
 
 ## 0.0.7
 
-- What the server tells about an address has its host name, its time zone and since when the server knows it.
+- What the server tells about an address has its host name, its time zone and since when the server knows it. When the server is not done yet, the rest comes by itself about 20 seconds later instead of 10 minutes.
 - macOS: what counts the traffic of each app kept a whole processor core busy as long as PcPiper was open. Now it needs about one percent, and it ends with PcPiper in every case.
 
 ## 0.0.6, 30 December 2026

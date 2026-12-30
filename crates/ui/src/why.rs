@@ -4,7 +4,7 @@ use crate::{kit::*, packs::Packs, scene::*, shell::{Answer, Cx, Job}, text::*};
 use serde_json::{json, Value};
 use whoisthere_model::*;
 
-pub struct Because { talk: Talk, why: Option<Why>, bad: String, closer: Option<Value>, asked: Option<(u32, i64)>, owner: Option<Result<Value, String>>, sought: bool, told: bool, list: Packs }
+pub struct Because { talk: Talk, why: Option<Why>, bad: String, closer: Option<Value>, asked: Option<(u32, i64)>, owner: Option<Result<Value, String>>, sought: bool, /** When the rest of a half answer is asked for. */ rest: Option<f64>, told: bool, list: Packs }
 pub(crate) fn says(v: &Value, k: &str) -> Option<String> { v[k].as_str().filter(|s| !s.is_empty()).map(String::from) }
 pub(crate) fn kind(v: &Value) -> Option<&'static str> { Some(match v["kind"].as_str()? { "hosting" => "Hosting, a rented server", "isp" => "Internet provider", "mobile" => "Mobile network", "business" => "Company", "education" => "School or university", "government" => "Government", _ => return None }) }
 pub(crate) fn flags(v: &Value) -> String { v["flags"].as_array().into_iter().flatten().filter_map(|f| Some(match f.as_str()? { "vpn" => "VPN", "proxy" => "Proxy", "tor" => "Tor", "anycast" => "Answers from many places", "abuse" => "Reported for abuse", _ => return None })).collect::<Vec<_>>().join(", ") }
@@ -21,9 +21,9 @@ fn known(ui: &mut Ui, q: R, v: &Value, land: &str, at: i64) -> f32 {
     let from = words("sources"); if at > 0 { ui.word(c.cut_top(20.0), &format!("Looked up {}{}", day(at as f64), if from.is_empty() { String::new() } else { format!(", from {}", from.join(", ")) }), 12.0, t.faint); } c.y - q.y
 }
 impl Because {
-    pub fn new(talk: Talk) -> Because { Because { talk, why: None, bad: String::new(), closer: None, asked: None, owner: None, sought: false, told: false, list: Packs::default() } }
+    pub fn new(talk: Talk) -> Because { Because { talk, why: None, bad: String::new(), closer: None, asked: None, owner: None, sought: false, rest: None, told: false, list: Packs::default() } }
     pub fn got(&mut self, what: &str, a: Answer) {
-        match (what, a) { ("why", Answer::Reply(Reply::Why(w))) => self.why = Some(w), ("why", Answer::Bad(e)) => self.bad = e, ("on", _) => { self.sought = false; self.told = true; } ("closer", Answer::Json(v)) => self.closer = Some(v), ("owner", Answer::Json(v)) => self.owner = Some(Ok(v)), ("owner", Answer::Bad(e)) => self.owner = Some(Err(e)), ("packets", a) => self.list.got(a), _ => {} }
+        match (what, a) { ("why", Answer::Reply(Reply::Why(w))) => self.why = Some(w), ("why", Answer::Bad(e)) => self.bad = e, ("on", _) => { self.sought = false; self.told = true; } ("closer", Answer::Json(v)) => self.closer = Some(v), ("owner", Answer::Json(v)) => self.owner = Some(Ok(v)), ("owner", Answer::Bad(e)) => if !matches!(&self.owner, Some(Ok(v)) if v["data"].is_object()) { self.owner = Some(Err(e)) }, ("packets", a) => self.list.got(a), _ => {} }
     }
     /// True: it is closed.
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) -> bool {
@@ -45,6 +45,7 @@ impl Because {
                 let h = ui.para(r(q.x, q.y + 2.0, q.w, 0.0), "The country is where the computer with this address stands. Large services rent computers all over the world and answer from one that is near or free, so it says little about who you talk to.", 13.0, t.soft); q.cut_top(h + 10.0);
                 // The server is asked only with the extra features.
                 if self.told { self.told = false; cx.stale("tips", "guest"); } if !self.sought { self.sought = true; cx.job("why", "owner", Job::Owner(k.ip.clone(), false)); }
+                if matches!(&self.owner, Some(Ok(v)) if v["half"] == true) { let now = cx.now; let at = *self.rest.get_or_insert(now + crate::addresses::REST); if now >= at { self.rest = Some(f64::INFINITY); cx.job("why", "owner", Job::Owner(k.ip.clone(), false)); } else if at.is_finite() { ui.again(1.0); } }
                 match self.owner.clone() {
                     Some(Ok(v)) if v["data"].is_object() => { let h = known(ui, q, &v["data"], &k.country, v["at"].as_i64().unwrap_or(0)); q.cut_top(h + 12.0); }
                     Some(Ok(v)) if v["on"] != true => { let c = q.cut_top(44.0); let words = "See who this is"; let wide = Ui::press_width(words, ""); if ui.press(id("owner on", 0), r(c.x, c.y + 4.0, wide, 32.0), words, "", How::Main) { self.owner = None; cx.job("why", "on", Job::Tool(json!({ "guest": { "all": true } }))); } ui.word(r(c.x + wide + 12.0, c.y + 4.0, c.w - wide - 12.0, 32.0), "Uses your name, PC details and the servers your apps reach", 12.5, t.soft); }

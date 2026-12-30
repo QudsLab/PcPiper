@@ -228,11 +228,11 @@ Reports and mistakes have no name or number that would tell two of them come fro
 
 ## Who your apps talk to
 
-This is about the servers on the other side, never about your own address. Whose a server's address is, its network, place and kind stand beside it in the log, in the list of all addresses and under "Why this connection?". Our server looks that up, because it has the lists; the country alone comes from a table inside PcPiper and needs nobody. The server does not have all of this yet; until then only the country is shown.
+This is about the servers on the other side, never about your own address. Whose a server's address is, its network, place and kind stand beside it in the log, in the list of all addresses and under "Why this connection?". Our server looks that up, because it has the lists; the country alone comes from a table inside PcPiper and needs nobody.
 
 - **What goes:** one address, and that this computer may be counted as one in use. Not which app it was, not the name it asked for, not the port, and not your name or number. The pass from the first word goes along: the server gave it to this computer, so it can tell which one asks, and it keeps the addresses that were asked about with that computer. Each message is signed with a key of its own that is thrown away. The server still sees the address your own connection comes from, as with every website.
 - **What does not go:** addresses of your own network and others that are not on the open net.
-- **How often:** what came back is kept in the history file, so an address is asked about once a month at most, and one with nothing but a country again after 15 minutes at the earliest. Nothing is asked in advance: only what you open, or what stands on the screen in the list, one after the other. It is forgotten after 90 days without that.
+- **How often:** what came back is kept in the history file, so an address is asked about once a month at most. When the server was not done with it, the rest is asked for some seconds later, and one with nothing but a country again after 15 minutes at the earliest. Nothing is asked in advance: only what you open, or what stands on the screen in the list, one after the other. It is forgotten after 90 days without that.
 - **Counting:** an empty message without any address goes once a day, so the server knows how many computers use PcPiper.
 
 This is on from the start. "Server details and tips" in the settings turns it off; then no address is sent, and only the country is shown.

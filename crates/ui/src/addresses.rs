@@ -9,6 +9,10 @@ use whoisthere_model::*;
 /// Between two questions, and before the same one goes again, in seconds.
 const PACE: f64 = 1.0;
 const AGAIN: f64 = 600.0;
+/// The server is done with an address some seconds after its first answer.
+pub(crate) const REST: f64 = 20.0;
+/// What is kept as older than this is asked for again: a month has gone by, or the server was not done yet.
+const OLD: i64 = 30 * 86400;
 const HEADS: [&str; 7] = ["Address", "Place", "Owner", "Kind", "Apps", "Received", "Sent"];
 struct Row { a: Address, v: Value, hay: String }
 impl Row {
@@ -21,14 +25,14 @@ impl Row {
     fn owner(&self) -> String { says(&self.v, "owner").or(says(&self.v, "network")).unwrap_or_default() }
 }
 #[derive(Default)]
-pub struct Addresses { rows: Vec<Row>, order: Vec<usize>, /** What the order was made for. */ made: Option<(String, usize)>, sort: usize, shown: usize, tried: HashMap<String, f64>, last: f64, asks: Option<String>, /** The person did not turn this on. */ off: bool, bad: String }
+pub struct Addresses { rows: Vec<Row>, order: Vec<usize>, /** What the order was made for. */ made: Option<(String, usize)>, sort: usize, shown: usize, /** When it was asked, and how often. */ tried: HashMap<String, (f64, u32)>, last: f64, asks: Option<String>, /** The person did not turn this on. */ off: bool, bad: String }
 impl Addresses {
     pub fn clear(&mut self) { self.rows.clear(); self.made = None; self.shown = 0; }
     pub fn got(&mut self, what: &str, a: Answer) {
         if let Answer::Reply(Reply::Addresses(l)) = a { self.rows = l.into_iter().map(Row::new).collect(); self.made = None; return; }
         if what == "addresses on" { self.off = false; self.tried.clear(); return; } let Some(ip) = what.strip_prefix("owner ") else { return }; self.asks = None;
         match a {
-            Answer::Json(v) => { self.bad.clear(); if v["on"] != true { self.off = true; return; } if v["data"].is_object() { if let Some(r) = self.rows.iter_mut().find(|r| r.a.top.ip == ip) { let mut a = r.a.clone(); a.data = v["data"].to_string(); a.at = v["at"].as_i64().unwrap_or(0); *r = Row::new(a); } } }
+            Answer::Json(v) => { self.bad.clear(); if v["on"] != true { self.off = true; return; } if v["data"].is_object() { if let Some(r) = self.rows.iter_mut().find(|r| r.a.top.ip == ip) { let mut a = r.a.clone(); a.data = v["data"].to_string(); a.at = v["at"].as_i64().unwrap_or(0); if v["half"] == true { a.at -= OLD; } *r = Row::new(a); } } }
             // It can not answer now: not the next one at once.
             Answer::Bad(e) => { self.bad = e; self.tried.remove(ip); self.last += 60.0; } _ => {}
         }
@@ -57,7 +61,8 @@ impl Addresses {
                 let city = [says(&w.v, "city"), says(&w.v, "region")].into_iter().flatten().collect::<Vec<_>>(); let city = if city.len() == 2 && city[0] == city[1] { city[0].clone() } else { city.join(", ") }; ui.place(&k.country, cols[1].x, row.mid(), 22.0); two(ui, cols[1], 32.0, name_of(&k.country), &city, t.body);
                 if w.known() { let net = [w.v["asn"].as_u64().map(|n| format!("AS{n}")), says(&w.v, "network").filter(|n| *n != w.owner())].into_iter().flatten().collect::<Vec<_>>().join(", "); two(ui, cols[2], 0.0, &w.owner(), &net, t.body); }
                 else if !w.open() { two(ui, cols[2], 0.0, "Your own network", "", t.faint); }
-                else { let busy = asks.as_deref() == Some(k.ip.as_str()); two(ui, cols[2], 0.0, if busy { "Looking it up" } else if off { "" } else { "Not known yet" }, "", t.faint); if next.is_none() && !busy && tried.get(&k.ip).is_none_or(|t| now - t > AGAIN) { next = Some(k.ip.clone()); } }
+                else { let busy = asks.as_deref() == Some(k.ip.as_str()); two(ui, cols[2], 0.0, if busy { "Looking it up" } else if off { "" } else { "Not known yet" }, "", t.faint); if next.is_none() && !busy && tried.get(&k.ip).is_none_or(|t| now - t.0 > AGAIN) { next = Some(k.ip.clone()); } }
+                if w.known() && w.a.at as f64 <= now - OLD as f64 && next.is_none() && asks.is_none() && tried.get(&k.ip).is_none_or(|t| now - t.0 > if t.1 < 2 { REST } else { AGAIN }) { next = Some(k.ip.clone()); }
                 if !narrow { let known = flags(&w.v); two(ui, cols[3], 0.0, kind(&w.v).unwrap_or(""), &known, if known.contains("abuse") { t.bad } else { t.body }); }
                 for (n, a) in w.a.apps.iter().take(if narrow { 2 } else { 3 }).enumerate() { cx.icon(ui, &a.1, cols[4].x + n as f32 * 24.0, row.mid(), 20.0); } if w.a.apps.len() > 3 && !narrow { ui.word(r(cols[4].x + 76.0, row.y, 36.0, 54.0), &format!("+{}", w.a.apps.len() - 3), 12.0, t.soft); }
                 ui.num(r(cols[5].x, row.y, cols[5].w, 54.0), &bytes(k.rx), 13.0, t.rx); ui.num(r(cols[6].x, row.y, cols[6].w, 54.0), &bytes(k.tx), 13.0, t.tx);
@@ -67,7 +72,7 @@ impl Addresses {
         });
         if more { self.shown += 300; } if why.is_some() { cx.why = why; } if let Some(k) = menu { let m = cx.talk_items(&k); cx.menu(ui.mouse, m); }
         // One question at a time, and only about what is seen.
-        if let Some(ip) = next.filter(|_| !self.off && self.asks.is_none()) { if now - self.last >= PACE { self.last = now; self.tried.insert(ip.clone(), now); self.asks = Some(ip.clone()); let what = format!("owner {ip}"); cx.job("log", &what, Job::Owner(ip, false)); } else { ui.again(0.3); } }
+        if let Some(ip) = next.filter(|_| !self.off && self.asks.is_none()) { if now - self.last >= PACE { self.last = now; let n = self.tried.get(&ip).map_or(0, |t| t.1); self.tried.insert(ip.clone(), (now, n + 1)); self.asks = Some(ip.clone()); let what = format!("owner {ip}"); cx.job("log", &what, Job::Owner(ip, false)); } else { ui.again(0.3); } }
         let f = r(at.x + 18.0, at.low() - foot, at.w - 36.0, foot); ui.line(at.x, f.y, at.w); let known = self.rows.iter().filter(|r| r.known()).count(); let mut x = f.x;
         if self.off { let w = Ui::press_width("See who they are", ""); if ui.press(id("address on", 0), r(x, f.y + 5.0, w, 28.0), "See who they are", "", How::Main) { cx.job("log", "addresses on", Job::Tool(json!({ "guest": { "all": true } }))); } x += w + 14.0; }
         let say = format!("{} addresses{}, {known} with an owner{}", self.rows.len(), if q.is_empty() { String::new() } else { format!(", {} fit the search", self.order.len()) }, if self.bad.is_empty() { String::new() } else { format!(". {}", self.bad) }); ui.word(r(x, f.y, f.right() - x, f.h), &say, 12.5, t.soft);
@@ -79,4 +84,6 @@ fn finds_and_sorts_addresses() {
     let mut l = Addresses::default(); l.got("addresses", Answer::Reply(Reply::Addresses(vec![one("9.9.9.9", "CH", r#"{"owner":"Quad9","asn":19281}"#, 9.0), one("8.8.8.8", "US", r#"{"country":"US"}"#, 5.0), one("192.168.0.2", "LAN", "", 1.0)])));
     assert_eq!(l.rows.iter().map(|r| (r.known(), r.open())).collect::<Vec<_>>(), [(true, true), (false, true), (false, false)]); l.sort = 5; l.sorted("as19281"); assert_eq!(l.order, [0]); l.sorted("chrome"); assert_eq!(l.order, [0, 1, 2]); l.sort = 0; l.sorted(""); assert_eq!(l.order, [1, 0, 2]); l.sort = 2; l.sorted(""); assert_eq!(l.order[0], 0);
     l.got("owner 8.8.8.8", Answer::Json(json!({ "on": true, "at": 5, "data": { "owner": "Google" } }))); assert!(l.rows[1].known() && l.rows[1].hay.contains("google")); l.got("owner 9.9.9.9", Answer::Json(json!({ "on": false }))); assert!(l.off);
+    // The server has more to come: it counts as old, so it is asked for again.
+    l.got("owner 8.8.8.8", Answer::Json(json!({ "on": true, "half": true, "at": OLD + 5, "data": { "owner": "Google" } }))); assert_eq!(l.rows[1].a.at, 5);
 }
