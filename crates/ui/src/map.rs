@@ -166,7 +166,7 @@ impl Map {
         for c in s.conns.iter().filter(|c| !c.remote.is_empty() && !had.contains(&(c.app.clone(), c.remote.clone(), c.remote_port))) { l.push(Talk { app: c.app.clone(), title: c.title.clone(), path: paths.get(c.app.as_str()).unwrap_or(&"").to_string(), remote: c.host.clone().unwrap_or(c.remote.clone()), ip: c.remote.clone(), country: c.country.clone(), port: c.remote_port, udp: c.udp, ..Default::default() }); } l.retain(|t| !t.ip.is_empty()); l
     }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
-        let t = ui.t; let secs = if self.range == 0 { 60 } else { RANGES[self.range].0 }; let to = cx.now.ceil() as i64; cx.every("map", "talks", if self.range == 0 { 1.0 } else { often(secs) }, || Job::Ask(Request::Talks { from: to - secs, to, app: None }));
+        let t = ui.t; let secs = if self.range == 0 { 60 } else { crate::shell::kept(RANGES[self.range].0, cx.now) }; let to = cx.now.ceil() as i64; cx.every("map", "talks", if self.range == 0 { 1.0 } else { often(secs) }, || Job::Ask(Request::Talks { from: to - secs, to, app: None }));
         if self.world.chosen.is_some() { cx.every("map", "waves", if self.range == 0 { 2.0 } else { 30.0 }, || Job::Ask(Request::Waves { secs, lines: true, app: None })); } let talks = self.now(cx); if self.want.is_some() { self.world.chosen = self.want.take(); }
         ui.panel(at); let mut bar = r(at.x + 14.0, at.y + 10.0, at.w - 28.0, 44.0); if let Some(i) = ui.pick_l("map view", &mut bar, &["Map", "Lines"], self.lines as usize) { self.lines = i == 1; cx.save("mapView", &serde_json::json!(if self.lines { "lines" } else { "map" })); }
         if let Some(i) = ui.pick_l("map paint", &mut bar, &["Colour by country", "By protocol"], self.kinds as usize) { self.kinds = i == 1; cx.save("mapPaint", &serde_json::json!(if self.kinds { "kind" } else { "land" })); }
@@ -199,6 +199,19 @@ impl Map {
     }
 }
 
+/// Where bundles of lines begin: as near to the middle of their names as they can, but none over another and none over the edge.
+/// `l`: middle and height of each, from top to bottom.
+fn stacked(l: &[(f32, f32)], h: f32) -> Vec<f32> {
+    const EDGE: f32 = 2.0; let mut out = vec![0.0; l.len()]; let mut free = EDGE; for (o, (mid, tall)) in out.iter_mut().zip(l) { *o = (mid - tall / 2.0).max(free); free = *o + tall + EDGE; }
+    let mut end = h - EDGE; for (o, (_, tall)) in out.iter_mut().zip(l).rev() { *o = o.min(end - tall); end = *o - EDGE; } out
+}
+#[cfg(test)]
+#[test]
+fn no_bundle_leaves_the_picture() {
+    assert_eq!(stacked(&[(29.0, 70.0), (87.0, 10.0)], 870.0), [2.0, 82.0]); assert_eq!(stacked(&[(29.0, 70.0), (60.0, 30.0)], 870.0), [2.0, 74.0]); assert_eq!(stacked(&[(700.0, 20.0), (850.0, 60.0)], 870.0), [690.0, 808.0]);
+    let l: Vec<(f32, f32)> = (0..10).map(|i| (i as f32 * 20.0 + 10.0, 17.0)).collect(); let o = stacked(&l, 200.0); assert!(o[0] >= 2.0 && o[9] + 17.0 <= 198.0 && o.windows(2).all(|w| w[1] - w[0] >= 18.9));
+}
+
 /// Apps on one side, countries on the other, and a line for everything they have to do with each other.
 #[derive(Default)]
 struct Flow { more: Option<usize>, kept: [Vec<String>; 2], held: Option<(usize, String)>, base: Option<(u64, SharedPixelBuffer<Rgb8Pixel>)>, frame: u64 }
@@ -226,7 +239,12 @@ impl Flow {
         let known = links.values().any(|l| l.0 + l.1 > 0.0); let weight = |l: &(f64, f64, usize)| if known { (l.0 + l.1).sqrt() + l.2 as f64 * 0.5 } else { l.2 as f64 }; let most = links.values().map(weight).fold(1.0, f64::max); struct Line { a: String, b: String, c: u32, w: f32, y: [f32; 2], rx: f64, tx: f64 }
         let mut l: Vec<Line> = links.iter().filter(|(k, _)| mids[0].contains_key(&k.0) && mids[1].contains_key(&k.1)).map(|(k, v)| Line { c: if kinds { 0xff00_0000 | green(k.2, t.dark, t.bare) } else if k.1 == MORE { t.faint } else { land_colour(&k.1, &t) }, a: k.0.clone(), b: k.1.clone(), w: (1.2 + 12.0 * weight(v) / most) as f32, y: [0.0; 2], rx: v.0, tx: v.1 }).collect();
         // Lines leave in the order in which they arrive, so they cross as little as possible.
-        let mut stops = vec![]; for side in 0..2 { for (k, mid) in &mids[side] { let mut own: Vec<usize> = (0..l.len()).filter(|i| if side == 0 { l[*i].a == *k } else { l[*i].b == *k }).collect(); own.sort_by(|a, b| { let o = |i: &usize| if side == 0 { mids[1][&l[*i].b] } else { mids[0][&l[*i].a] }; o(a).total_cmp(&o(b)) }); let total: f32 = own.iter().map(|i| l[*i].w + 1.0).sum(); let mut y = mid - total / 2.0; for i in own { l[i].y[side] = y + l[i].w / 2.0; y += l[i].w + 1.0; } if total > 0.0 { stops.push((side, *mid, total.max(6.0), if side == 1 && !kinds && k != MORE { land_colour(k, &t) } else { t.soft })); } } }
+        // When there are too many for the height, all of them get thinner.
+        let tall = at.h.floor(); for side in 0..2 { let n = l.len() as f32 + 2.0 * mids[side].len() as f32; let sum: f32 = l.iter().map(|l| l.w).sum(); let room = (tall - 4.0 - n).max(1.0); if sum > room { for l in &mut l { l.w *= room / sum; } } }
+        let mut stops = vec![]; for side in 0..2 {
+            let mut all: Vec<(&String, f32, f32, Vec<usize>)> = mids[side].iter().map(|(k, mid)| { let mut own: Vec<usize> = (0..l.len()).filter(|i| if side == 0 { l[*i].a == *k } else { l[*i].b == *k }).collect(); own.sort_by(|a, b| { let o = |i: &usize| if side == 0 { mids[1][&l[*i].b] } else { mids[0][&l[*i].a] }; o(a).total_cmp(&o(b)) }); let total = own.iter().map(|i| l[*i].w + 1.0).sum(); (k, *mid, total, own) }).filter(|x| x.2 > 0.0).collect(); all.sort_by(|a, b| a.1.total_cmp(&b.1));
+            let tops = stacked(&all.iter().map(|x| (x.1, x.2)).collect::<Vec<_>>(), tall); for ((k, _, total, own), top) in all.into_iter().zip(tops) { let mut y = top; for i in own { l[i].y[side] = y + l[i].w / 2.0; y += l[i].w + 1.0; } stops.push((side, top + total / 2.0, total.max(6.0), if side == 1 && !kinds && k != MORE { land_colour(k, &t) } else { t.soft })); }
+        }
         let mid = r((at.x + wide1).round(), at.y.round(), (at.w - 2.0 * wide1).floor(), at.h.floor()); if mid.w < 40.0 { return (open, land); } let s = ui.scale; let (w, h) = ((mid.w * s) as u32, (mid.h * s) as u32); let focus = over.or(self.held.clone()); let lit = |l: &Line| focus.as_ref().is_none_or(|f| if f.0 == 0 { l.a == f.1 } else { l.b == f.1 });
         let look = id("", (w, h, l.iter().map(|l| (l.c, (l.w * 10.0) as i32, (l.y[0] * 4.0) as i32, (l.y[1] * 4.0) as i32)).collect::<Vec<_>>(), &focus, t.panel));
         if self.base.as_ref().is_none_or(|b| b.0 != look) {

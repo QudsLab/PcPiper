@@ -44,7 +44,7 @@ component Column inherits Panel {
 }
 
 export component TrafficPage inherits Rectangle {
-    in property <string> down; in property <string> up; in property <string> total; in property <int> range; in property <string> stopped;
+    in property <string> down; in property <string> up; in property <string> total; in property <string> total-name: "Total in this time"; in property <int> range; in property <string> stopped;
     in property <image> picture; in property <image> strip; in property <[Mark]> marks; in property <[Tag]> tags; in property <string> highest; in property <string> half; in property <bool> boxed;
     in property <length> chosen-from; in property <length> chosen-wide: 0px;
     in property <bool> pointed; in property <length> pointed-x; in property <length> pointed-rx; in property <length> pointed-tx; in property <bool> pointed-dots; in property <string> pointed-time; in property <string> pointed-down; in property <string> pointed-up;
@@ -62,7 +62,7 @@ export component TrafficPage inherits Rectangle {
         x: 0px; y: 0px; width: 100%; height: parent.height - root.lists - root.gap;
         Figure { x: 20px; y: 14px; name: "Receiving"; value: root.down; colour: Look.rx; }
         Figure { x: 136px; y: 14px; name: "Sending"; value: root.up; colour: Look.tx; }
-        Figure { x: 252px; y: 14px; name: "Total in this time"; value: root.total; }
+        Figure { x: 252px; y: 14px; name: root.total-name; value: root.total; }
         ranges := Pick { x: parent.width - self.width - 20px; y: 16px; options: ["5 min", "3 hours", "24 hours", "Week", "Month", "Year"]; chosen: root.range; choose(i) => { root.choose-range(i); } }
         if root.stopped != "": HorizontalLayout { x: ranges.x - self.preferred-width - 24px; y: 16px; width: self.preferred-width; height: 34px; spacing: 16px;
             Word { text: root.stopped; font-size: 13px; }

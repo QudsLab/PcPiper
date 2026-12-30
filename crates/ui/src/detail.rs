@@ -39,7 +39,7 @@ impl Detail {
     fn network(&mut self, ui: &mut Ui, cx: &mut Cx, q: &mut R) {
         let t = ui.t; if !cx.counted() { crate::wall::needs(ui, cx, q, "Bytes are not counted for each app yet. Connections are."); }
         let c = q.cut_top(224.0); self.net.band(ui, c, &band::net(), false, band::Face::Bare); q.cut_top(12.0);
-        if cx.counted() && self.app.contains(crate::SEP) && !self.app.starts_with("svc:") { let app = self.app.clone(); self.cap.draw(ui, cx, q, &app, "sheet", "Data limit", &self.limits, self.blocked.is_some_and(|b| b.0)); }
+        if cx.counted() && self.app.contains(crate::SEP) && !self.app.starts_with("svc:") { let app = self.app.clone(); let c = q.cut_top(60.0); q.cut_top(10.0); self.cap.draw(ui, cx, c, &app, "sheet", "Data limit", &self.limits, self.blocked.is_some_and(|b| b.0)); }
         let far: Vec<Talk> = self.table.talks.iter().filter(|t| t.country.len() == 2).cloned().collect(); if !far.is_empty() { let c = q.cut_top(270.0); ui.rect(c, t.inner(), t.hair, 9.0); self.world.data(&t, &far, false); self.world.draw(ui, cx, c.inset(4.0, 4.0), c.inset(12.0, 12.0)); q.cut_top(12.0); }
         let mut b = q.cut_top(44.0); let s = ui.find_r(id("sheet find", 0), &mut b, "Server, address or country", 260.0); ui.title(b, "Network log", "");
         self.table.span = self.net.secs(); let from = cx.now as i64 - self.table.span; let app = &self.app; self.table.events = self.events.iter().filter(|e| e.app == *app && e.ts >= from).cloned().collect(); let h = self.table.draw(ui, cx, "sheet", r(q.x - 18.0, q.y, q.w + 34.0, 60.0), &s, true, false, None); q.cut_top(h);

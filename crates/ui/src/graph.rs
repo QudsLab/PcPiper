@@ -1,6 +1,6 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The large graph of received and sent, and the small one under it. It knows only points and sizes: the same for a mouse and for fingers.
-use crate::{chart::{image, paint, Kind, Pen}, look::Colours};
+use crate::{chart::{image, paint, Kind, Pen}, look::Colours, text::moment};
 use slint::Image;
 use std::collections::BTreeMap;
 use tiny_skia::*;
@@ -26,7 +26,18 @@ pub fn top(v: f64) -> f64 {
 }
 /// How many seconds lie between two marks, so that no more than `most` of them are seen.
 pub fn every(span: f64, most: f64) -> i64 {
-    [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 10800, 21600, 43200, 86400, 172800].into_iter().find(|s| span / *s as f64 <= most).unwrap_or(604800)
+    [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 10800, 21600, 43200, 86400, 172800, 345600, 604800].into_iter().find(|s| span / *s as f64 <= most).unwrap_or(1209600)
+}
+/// The times written under a graph `w` wide: never more than fit beside each other. A new day is written as its date, and when weeks are too many, the first of a month.
+pub fn dates(a: f64, b: f64, w: f32, zone: i64) -> Vec<(f64, String)> {
+    let most = (w as f64 / 120.0).floor().max(2.0) + 1.0; let step = every(b - a, most);
+    let first = |step: i64| ((a as i64 + zone).div_euclid(step) + 1) * step - zone; let date = |s: i64| moment(s as f64, 1e9, zone).split(',').next().unwrap_or("").to_string();
+    if (b - a) / step as f64 <= most {
+        let span = if step < 60 { 0.0 } else { 86400.0 };
+        return (0..).map(|i| first(step) + i * step).take_while(|s| (*s as f64) < b).map(|s| (s as f64, if step >= 60 && (s + zone).rem_euclid(86400) == 0 { date(s) } else { moment(s as f64, span, zone) })).collect();
+    }
+    let all: Vec<(f64, String)> = (0..).map(|i| first(86400) + i * 86400).take_while(|s| (*s as f64) < b).filter_map(|s| date(s).strip_prefix("1 ").map(|m| (s as f64, format!("1 {m}")))).collect();
+    let each = (all.len() as f64 / most).ceil().max(1.0) as usize; all.into_iter().step_by(each).collect()
 }
 
 /// Bars and dots belong to a piece of time, so they move with the graph instead of flickering.
@@ -186,6 +197,17 @@ mod tests {
     fn axis_ends_near_the_top() {
         for v in [3.0, 900.0, 1500.0, 2.2e6, 9.9e8] { let t = top(v); assert!(t >= v * 1.049 && t <= v * 1.27, "{v} {t}"); }
         assert_eq!((every(300.0, 16.0), every(86400.0, 16.0), every(2.6e6, 5.0)), (30, 10800, 604800));
+    }
+    #[test]
+    fn dates_fit_beside_each_other() {
+        let (b, day) = (1798617600.0, 86400.0); // 30 Dec 2026, 08:00
+        for w in [300.0, 700.0, 1200.0, 1838.0, 3400.0] { for span in [300.0, 3600.0, 10800.0, day, 4.0 * day, 7.0 * day, 30.0 * day, 100.0 * day, 365.0 * day] {
+            let l = dates(b - span, b, w, 21600); assert!(!l.is_empty(), "{w} {span}");
+            for p in l.windows(2) { let apart = (p[1].0 - p[0].0) / span * w as f64; assert!(apart > 70.0, "{w} {span} {apart} {p:?}"); }
+            assert!((b - l[l.len() - 1].0) / span < 0.6, "{w} {span} {l:?}"); // up to the end, not only half of it
+        } }
+        let l = dates(b - 365.0 * day, b, 1838.0, 0); assert_eq!((l.len(), l[0].1.as_str(), l[11].1.as_str()), (12, "1 Jan", "1 Dec"));
+        assert!(dates(b - 2.0 * day, b, 900.0, 0).iter().any(|d| d.1 == "29 Dec") && dates(b - 2.0 * day, b, 900.0, 0).iter().any(|d| d.1 == "12:00"));
     }
     #[test]
     fn stacked_reaches_higher_than_overlapped() {

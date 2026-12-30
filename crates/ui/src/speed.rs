@@ -5,9 +5,9 @@ use serde_json::{json, Value};
 
 const PLACES: [(&str, &str, &str); 3] = [("cloudflare", "Cloudflare", "In more than 300 cities"), ("speedtest", "Speedtest", "The server that is nearest, by Ookla"), ("fast", "Fast", "Where films of Netflix come from")];
 /// As many points as one place gives when it is done.
-const EACH: usize = 65;
+const EACH: usize = 40;
 #[derive(Default)]
-pub struct Speed { v: Value, /** One of the places. None: all of them. */ pub only: Option<usize>, /** In megabytes, not in megabits. */ mega: bool, /** The tests from before are shown, not the test. */ past: bool, /** It begins as soon as the page is opened, once until the page is left. */ auto: bool, came: f64, bad: String, asks: bool }
+pub struct Speed { v: Value, /** One of the places. None: all of them. */ pub only: Option<usize>, /** In megabytes, not in megabits. */ mega: bool, /** The tests from before are shown, not the test. */ past: bool, /** It begins as soon as the page is opened, once until the page is left. */ auto: bool, came: f64, bad: String, asks: bool, /** What each place said in a test from before, by its time. */ had: std::collections::HashMap<i64, Value>, /** The test that is open among them. None: nobody chose, so the newest. */ open: Option<i64> }
 
 /// Bits in a second, the way lines are sold.
 pub fn bits(v: f64) -> String { let m = v / 1e6; if m >= 1000.0 { format!("{:.2} Gbit/s", m / 1000.0) } else if m >= 100.0 { format!("{m:.0} Mbit/s") } else if m > 0.0 { format!("{m:.1} Mbit/s") } else { "0 Mbit/s".into() } }
@@ -15,7 +15,7 @@ pub fn bits(v: f64) -> String { let m = v / 1e6; if m >= 1000.0 { format!("{:.2}
 fn told(v: f64, mega: bool) -> String { if !mega { return bits(v); } let m = v / 8e6; if m >= 1000.0 { format!("{:.2} GB/s", m / 1000.0) } else if m >= 100.0 { format!("{m:.0} MB/s") } else if m > 0.0 { format!("{m:.1} MB/s") } else { "0 MB/s".into() } }
 const UNITS: [&str; 2] = ["Mbit/s", "MB/s"];
 /// The next round number above it. So a scale stays the same while a line gets a little faster.
-fn roof(v: f64) -> f64 { let ten = 10f64.powf(v.max(1.0).log10().floor()); [1.0, 1.5, 2.0, 3.0, 5.0, 7.5].into_iter().map(|k| k * ten).find(|r| *r >= v).unwrap_or(10.0 * ten) }
+fn roof(v: f64) -> f64 { let ten = 10f64.powf(v.max(1.0).log10().floor()); [1.0, 1.2, 1.6, 2.0, 2.4, 3.2, 4.0, 5.0, 6.4, 8.0].into_iter().map(|k| k * ten).find(|r| *r >= v).unwrap_or(10.0 * ten) }
 fn share(v: f64) -> String { if v <= 0.0 { "0%".into() } else { format!("{:.1}%", v * 100.0) } }
 fn millis(v: f64) -> String { if v < 10.0 { format!("{v:.1} ms") } else { format!("{v:.0} ms") } }
 
@@ -32,7 +32,7 @@ fn uses(down: f64, up: f64, ping: f64, jitter: f64, loss: f64) -> [(&'static str
 
 impl Speed {
     pub fn setting(&mut self, key: &str, v: &Value) { if key == "speedUnit" { self.mega = v == "MB/s"; return; } if key == "speedAuto" { self.auto = v == true; return; } self.only = PLACES.iter().position(|p| Some(p.0) == v.as_str()); }
-    pub fn got(&mut self, cx: &mut Cx, a: Answer) { self.asks = false; match a { Answer::Json(v) => { self.bad.clear(); if let Some(s) = v["said"].as_str() { cx.say(s); } self.v = v; } Answer::Bad(e) => { self.bad = e; cx.stale("speed", "state"); } _ => {} } }
+    pub fn got(&mut self, cx: &mut Cx, a: Answer) { self.asks = false; match a { Answer::Json(v) => { self.bad.clear(); if let Some(s) = v["said"].as_str() { cx.say(s); } for (k, p) in v["places"].as_object().into_iter().flatten() { if let Ok(ts) = k.parse() { self.had.insert(ts, p.clone()); } } self.v = v; } Answer::Bad(e) => { self.bad = e; cx.stale("speed", "state"); } _ => {} } }
     fn does(&mut self, cx: &mut Cx, v: Value) { self.asks = true; cx.job("speed", "does", Job::Tool(json!({ "speed": v }))); }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
         let on = self.v["on"] == true; if !self.asks { cx.every("speed", "state", if on { 0.2 } else { 15.0 }, || Job::Tool(json!({ "speed": null }))); } if on || self.asks { ui.again(0.1); }
@@ -40,8 +40,10 @@ impl Speed {
         if self.past && !on { return self.before(ui, cx, at); }
         let t = ui.t; let mega = self.mega; let bits = |v: f64| told(v, mega); let v = self.v.clone(); let mut at = at; let low = at.cut_low(if at.h > 800.0 { 196.0 } else { 172.0 }); at.cut_low(12.0);
         ui.panel(at); let mut p = at.inset(17.0, 14.0); let mut bar = p.cut_top(38.0);
-        let mut names = vec!["All, one by one"]; names.extend(PLACES.iter().map(|p| p.1));
+        // Before each name there is room for its logo.
+        let mut names = vec!["All, one by one".to_string()]; names.extend(PLACES.iter().map(|p| format!("      {}", p.1))); let names: Vec<&str> = names.iter().map(|s| s.as_str()).collect(); let (mut x, y) = (bar.x + 3.0, bar.mid());
         if let Some(i) = ui.pick_l("speed at", &mut bar, &names, self.only.map_or(0, |i| i + 1)) { self.only = i.checked_sub(1); cx.save("speedAt", &json!(self.only.map_or("all", |i| PLACES[i].0))); }
+        for (i, n) in names.iter().enumerate() { if i > 0 { ui.tester(PLACES[i - 1].0, r(x + 9.0, y - 8.0, 16.0, 16.0)); } x += (wide(n, 13.0, W) + 22.0).ceil() + 1.0; }
         self.unit(ui, cx, &mut bar);
         if on { if ui.press_r(id("speed stop", 0), &mut bar, "Stop", "pause", How::Red) { self.does(cx, json!("stop")); } }
         else if ui.press_r(id("speed go", 0), &mut bar, "Start", "play", if self.asks { How::Off } else { How::Main }) { let l = all(self.only); self.does(cx, json!({ "start": l })); }
@@ -84,30 +86,32 @@ impl Speed {
             let n = list.len().max(1); l = vec![[0.0; 2]; n * EACH]; let mut had = vec![0usize; n];
             for c in &curve { let (i, up, v) = (c[0].as_u64().unwrap_or(0) as usize, c[1] == 1, c[2].as_f64().unwrap_or(0.0)); if i < n && had[i] < EACH { l[i * EACH + had[i]][up as usize] = v; had[i] += 1; } }
         } else { l = last.iter().rev().take(30).rev().map(|t| [t["down"].as_f64().unwrap_or(0.0), t["up"].as_f64().unwrap_or(0.0)]).collect(); while l.len() < 30 { l.insert(0, [0.0; 2]); } }
+        // One scale for both ways, all places, the field and the bars: the same speed is as high everywhere. While the test runs it already has room for what this line did before, so it seldom moves.
+        let most = { let had = |k: &str| last.iter().rev().take(5).filter_map(|t| t[k].as_f64()).fold(0.0, f64::max); let field = if test { l.iter().map(|p| p[0].max(p[1])).fold(0.0, f64::max) } else { 0.0 }; roof(PLACES.iter().flat_map(|p| ["down", "up", "peak_down", "peak_up"].map(|k| v["results"][p.0][k].as_f64())).flatten().fold(field.max(if on { peak.max(now).max(had("peak_down")).max(had("peak_up")).max(had("down")) } else { 1.0 }), f64::max)) };
         if g.h > 40.0 {
-            let had = |k: &str| last.iter().rev().take(5).filter_map(|t| t[k].as_f64()).fold(0.0, f64::max); let most = if test { roof(l.iter().map(|p| p[0] + p[1]).fold(had("peak_down").max(had("down")), f64::max)) } else { 1.0 };
+            let most = if test { most } else { 1.0 };
             let stamp = id("", (most as i64, l.iter().map(|p| ((p[0] / 1e5) as i64, (p[1] / 1e5) as i64)).collect::<Vec<_>>(), (t.rx, t.tx, t.grid, g.w as i32, g.h as i32, (ui.scale * 100.0) as i32)));
             // Twice as large as the dots of small charts.
             let pic = ui.kept(id("speed field", 0), stamp, |k| chart::dots(&l, (g.w / 2.0, g.h / 2.0), k * 2.0, most, t.pair())); ui.picture(g, pic, true, 0);
-            if test { let n = list.len(); let w = g.w / n as f32; for (i, k) in list.iter().enumerate() { let x = g.x + i as f32 * w; if i > 0 { ui.rect(r(x.round(), g.y, 1.0, g.h + 24.0), t.hair2, 0, 0.0); } let name = PLACES.iter().find(|p| p.0 == k).map_or("", |p| p.1); let here = on && v["at"] == json!(k); ui.word(r(x + 10.0, names.y + 4.0, w - 20.0, 20.0), &if here { format!("{name}, {}", match phase { "down" => "download", "up" => "upload", _ => "ping" }) } else { name.into() }, 13.0, if here { t.ink } else { t.soft }); } }
+            if test { let n = list.len(); let w = g.w / n as f32; for (i, k) in list.iter().enumerate() { let x = g.x + i as f32 * w; if i > 0 { ui.rect(r(x.round(), g.y, 1.0, g.h + 24.0), t.hair2, 0, 0.0); } let name = PLACES.iter().find(|p| p.0 == k).map_or("", |p| p.1); let here = on && v["at"] == json!(k); ui.tester(k, r(x + 10.0, names.y + 5.0, 18.0, 18.0)); ui.word(r(x + 35.0, names.y + 4.0, w - 45.0, 20.0), &if here { format!("{name}, {}", match phase { "down" => "download", "up" => "upload", _ => "ping" }) } else { name.into() }, 13.0, if here { t.ink } else { t.soft }); }
+                for (k, y) in [(1.0, g.y + 4.0), (0.5, g.y + g.h / 2.0 - 10.0)] { let s = bits(most * k); let w = wide(&s, 12.0, N) + 14.0; let q = r(g.right() - w - 2.0, y, w, 20.0); ui.rect(q, t.panel | 0xff00_0000, t.hair, 6.0); ui.text(q, &s, 12.0, t.soft, N, AC); } }
             else {
                 ui.word(r(names.x, names.y + 4.0, names.w, 20.0), if last.is_empty() { "Press Start. Every test is written down here." } else { "Your tests, the newest at the right" }, 13.0, t.soft);
                 if g.has(ui.mouse) && !last.is_empty() { let i = ((ui.mouse.0 - g.x) / g.w * 30.0) as usize; let miss = 30usize.saturating_sub(last.len()); if i >= miss { if let Some(o) = last.get(last.len().saturating_sub(30) + i - miss) { let f = |k: &str| o[k].as_f64().unwrap_or(0.0); ui.tip(&[(day(f("ts")), 0, false), (format!("{} down", bits(f("down"))), t.rx, false), (format!("{} up", bits(f("up"))), t.tx, false), (format!("{} ping, {} jitter", millis(f("ping")), millis(f("jitter"))), 0, false), (format!("{} of the packets lost", share(f("loss"))), 0, false)]); } } }
             }
         }
 
-        // What each place says. Each way has one scale for all three, and it does not move while the test runs.
-        let had = |k: &str| last.iter().rev().take(5).filter_map(|t| t[k].as_f64()).fold(1.0, f64::max); let most = ["down", "up"].map(|w| { let top = format!("peak_{w}"); roof(PLACES.iter().flat_map(|p| [v["results"][p.0][w].as_f64(), v["results"][p.0][&top].as_f64()]).flatten().fold(if phase == w { peak.max(now) } else { 0.0 }, f64::max).max(if on { had(w).max(had(&top)) } else { 1.0 })) });
+        // What each place says.
         for (i, (k, name, about)) in PLACES.into_iter().enumerate() {
-            let c = low.col(i, 3, 12.0); ui.panel(c); let q = c.inset(17.0, 13.0); let x = &v["results"][k]; let here = on && v["at"] == json!(k); let waits = on && !here && x.is_null() && v["list"].as_array().is_some_and(|l| l.contains(&json!(k))); ui.text(r(q.x, q.y, q.w * 0.5, 22.0), name, 15.0, t.ink, B, AL);
+            let c = low.col(i, 3, 12.0); ui.panel(c); let q = c.inset(17.0, 13.0); let x = &v["results"][k]; let here = on && v["at"] == json!(k); let waits = on && !here && x.is_null() && v["list"].as_array().is_some_and(|l| l.contains(&json!(k))); ui.tester(k, r(q.x, q.y + 3.0, 34.0, 34.0)); let head = r(q.x + 45.0, q.y, q.w - 45.0, q.h); ui.text(r(head.x, q.y, q.w * 0.4, 22.0), name, 15.0, t.ink, B, AL);
             if let Some(n) = x["ping"].as_f64() { let mut s = millis(n); if let Some(j) = x["jitter"].as_f64() { s += &format!(" ±{}", millis(j)); } if let Some(l) = x["loss"].as_f64() { s += &format!(", {} lost", share(l)); } ui.num(r(q.right() - 220.0, q.y, 220.0, 22.0), &s, 12.5, t.soft); }
-            let error = x["error"].as_str(); ui.word(r(q.x, q.y + 23.0, q.w, 18.0), x["server"].as_str().filter(|s| !s.is_empty()).unwrap_or(about), 12.5, t.soft);
+            let error = x["error"].as_str(); ui.word(r(head.x, q.y + 22.0, head.w, 18.0), x["server"].as_str().filter(|s| !s.is_empty()).unwrap_or(about), 12.5, t.soft);
             if let Some(e) = error { ui.para(r(q.x, q.y + 52.0, q.w, 0.0), e, 13.0, t.bad); continue; }
             for (j, (what, ink)) in [("down", t.rx), ("up", t.tx)].into_iter().enumerate() {
                 let y = q.y + 54.0 + j as f32 * ((q.h - 54.0) / 2.0).min(48.0); let live = here && phase == what; let one = |k: &str, l: f64| if live { Some(l) } else { x[k].as_f64() }; let (avg, top) = (one(what, mean), one(["peak_down", "peak_up"][j], peak));
                 let none = if here || waits { "Not yet" } else if x.is_object() { "Not told" } else { &bits(0.0) }; ui.word(r(q.x, y, 74.0, 20.0), if j == 0 { "Download" } else { "Upload" }, 13.0, if live { t.ink } else { t.soft }); let half = ((q.w - 74.0) / 2.0).min(210.0);
                 for (n, (word, n_)) in [(if half > 156.0 { "average" } else { "avg" }, avg), ("peak", top)].into_iter().enumerate() { let right = q.right() - (1 - n) as f32 * half; let s = n_.map_or_else(|| none.to_string(), bits); let w = wide(&s, 12.5, N); ui.num(r(right - w - 4.0, y, w + 4.0, 20.0), &s, 12.5, if n_.is_none() { t.faint } else if n == 0 { t.ink } else { t.body }); ui.text(r(right - half + 4.0, y, half - w - 11.0, 20.0), word, 12.0, t.faint, W, AR); }
-                let to = |v: Option<f64>| (v.unwrap_or(0.0) / most[j]).clamp(0.0, 1.0) as f32; let at = r(q.x, y + 24.0, q.w, 5.0); let (a, b) = (ui.eased(id("speed avg", (i, j)), to(if live { Some(now) } else { avg })), ui.eased(id("speed top", (i, j)), to(top))); ui.meter(at, b as f64, thin(ink, 0.35)); let w = at.w * a; if w > 0.4 { ui.rect(r(at.x, at.y, w.max(2.0), at.h), ink, 0, 2.5); }
+                let to = |v: Option<f64>| (v.unwrap_or(0.0) / most).clamp(0.0, 1.0) as f32; let at = r(q.x, y + 24.0, q.w, 5.0); let (a, b) = (ui.eased(id("speed avg", (i, j)), to(if live { Some(now) } else { avg })), ui.eased(id("speed top", (i, j)), to(top))); ui.meter(at, b as f64, thin(ink, 0.35)); let w = at.w * a; if w > 0.4 { ui.rect(r(at.x, at.y, w.max(2.0), at.h), ink, 0, 2.5); }
             }
         }
         if !self.bad.is_empty() { let bad = std::mem::take(&mut self.bad); cx.say(bad); }
@@ -127,14 +131,29 @@ impl Speed {
             let mut cols: Vec<(&str, f32, u32)> = vec![("When", 1.5, 0), ("Download, average", 1.2, t.rx), ("Peak", 1.0, 0), ("Upload, average", 1.2, t.tx), ("Peak", 1.0, 0), ("Ping", 0.7, 0)]; if p.w > 860.0 { cols.push(("Jitter", 0.7, 0)); cols.push(("Lost", 0.6, 0)); } if p.w > 1040.0 { cols.push(("Measured at", 1.9, 0)); }
             let sum: f32 = cols.iter().map(|c| c.1).sum(); let wide_all = p.w - 60.0; let mut xs = vec![]; let mut x = p.x + 10.0; for c in &cols { let w = c.1 / sum * wide_all; xs.push((x, w - 12.0)); x += w; }
             let head = p.cut_top(26.0); for ((name, _, ink), (x, w)) in cols.iter().zip(&xs) { let dx = if *ink != 0 { ui.dot(x + 4.0, head.mid(), 8.0, *ink); 14.0 } else { 0.0 }; ui.word(r(x + dx, head.y, w - dx, head.h), name, 12.5, t.soft); } ui.line(p.x, p.y, p.w); p.cut_top(4.0);
-            ui.scroll(id("speed tests", 0), p, last.len() as f32 * 40.0, |ui, p| for (i, o) in last.iter().rev().enumerate() {
-                let c = r(p.x, p.y + i as f32 * 40.0, p.w - 14.0, 38.0); if !ui.seen(c) { continue; } let when = day(o["ts"].as_f64().unwrap_or(0.0)); let hit = ui.spot(id("speed test", o["ts"].as_i64()), c, &when, 8.0, 0, t.raise);
-                let of: Vec<&str> = PLACES.iter().filter(|p| o["of"].as_array().is_some_and(|l| l.iter().any(|x| x == p.0))).map(|p| p.1).collect();
-                let l = [when.clone(), f(o, "down", &speed), f(o, "peak_down", &speed), f(o, "up", &speed), f(o, "peak_up", &speed), f(o, "ping", &millis), f(o, "jitter", &millis), f(o, "loss", &share), of.join(", ")];
-                for (n, ((x, w), s)) in xs.iter().zip(&l).enumerate() { let words = n == 0 || n == 8; ui.text(r(*x, c.y, *w, c.h), s, if words { 13.5 } else { 13.0 }, if matches!(n, 0 | 1 | 3) { t.ink } else { t.body }, if words { W } else { N }, AL); }
-                let sent = o["sent"] == true; if sent { ui.sign("check", c.right() - 24.0, c.mid() - 7.0, 14.0, t.good); } if hit.over && ui.mouse.0 > c.right() - 40.0 { ui.tip(&[(if sent { "On the server too" } else { "Only on this computer" }.into(), 0, false)]); }
-                if hit.right || hit.click { let s = format!("{}: {} down (peak {}), {} up (peak {}), {} ping", l[0], l[1], l[2], l[3], l[4], l[5]); let m = vec![crate::menu::item("copy", "Copy this test", crate::menu::Act::Copy(s))]; cx.menu(ui.mouse, m); }
-            });
+            // One of them is open and shows each place by itself.
+            let stamp = |o: &Value| o["ts"].as_f64().unwrap_or(0.0) as i64; let open = self.open.unwrap_or_else(|| last.last().map_or(0, stamp));
+            if open != 0 && !self.had.contains_key(&open) { self.had.insert(open, Value::Null); cx.job("speed", "does", Job::Tool(json!({ "speed": { "places": open } }))); }
+            let said: Vec<(&str, &str, Value)> = PLACES.iter().filter_map(|p| self.had.get(&open).map(|h| h[p.0].clone()).filter(|v| v.is_object()).map(|v| (p.0, p.1, v))).collect(); const ONE: f32 = 88.0; let more = if open == 0 { 0.0 } else if said.is_empty() { 40.0 } else { said.len() as f32 * ONE + 8.0 }; let mut press = None;
+            ui.scroll(id("speed tests", 0), p, last.len() as f32 * 40.0 + more, |ui, p| { let mut y = p.y; for o in last.iter().rev() {
+                let ts = stamp(o); let here = ts == open; let c = r(p.x, y, p.w - 14.0, 38.0); y += 40.0; let under = r(c.x, y, c.w, more); if here { y += more; } if !ui.seen(r(c.x, c.y, c.w, if here { 40.0 + more } else { 38.0 })) { continue; } let when = day(ts as f64); let hit = ui.spot_on(id("speed test", ts), c, &when, 8.0, if here { t.lit() } else { 0 }, t.raise, here);
+                let l = [when.clone(), f(o, "down", &speed), f(o, "peak_down", &speed), f(o, "up", &speed), f(o, "peak_up", &speed), f(o, "ping", &millis), f(o, "jitter", &millis), f(o, "loss", &share)];
+                for (n, ((x, w), s)) in xs.iter().zip(&l).enumerate() { ui.text(r(*x, c.y, *w, c.h), s, if n == 0 { 13.5 } else { 13.0 }, if matches!(n, 0 | 1 | 3) { t.ink } else { t.body }, if n == 0 { W } else { N }, AL); }
+                if let Some((x, _)) = xs.get(8) { for (i, k) in PLACES.iter().filter(|p| o["of"].as_array().is_some_and(|l| l.iter().any(|x| x == p.0))).enumerate() { let q = r(x + i as f32 * 28.0, c.mid() - 10.0, 20.0, 20.0); ui.tester(k.0, q); if q.has(ui.mouse) { ui.tip(&[(k.1.into(), 0, false)]); } } }
+                let sent = o["sent"] == true; if sent { ui.sign("check", c.right() - 52.0, c.mid() - 7.0, 14.0, t.good); if hit.over && ui.mouse.0 > c.right() - 60.0 && ui.mouse.0 < c.right() - 32.0 { ui.tip(&[("On the server too".into(), 0, false)]); } } ui.sign(if here { "min" } else { "down" }, c.right() - 26.0, c.mid() - 7.0, 14.0, t.soft);
+                if hit.click { press = Some(if here { 0 } else { ts }); } if hit.right { let mut s = format!("{}: {} down (peak {}), {} up (peak {}), {} ping", l[0], l[1], l[2], l[3], l[4], l[5]); if here { for (_, name, v) in &said { s += &format!("\n{name}: {} down (peak {}), {} up (peak {}), {} ping, {} jitter, {} lost", f(v, "down", &speed), f(v, "peak_down", &speed), f(v, "up", &speed), f(v, "peak_up", &speed), f(v, "ping", &millis), f(v, "jitter", &millis), f(v, "loss", &share)); } } cx.menu(ui.mouse, vec![crate::menu::item("copy", "Copy this test", crate::menu::Act::Copy(s))]); }
+                if !here { continue; } if said.is_empty() { ui.word(r(under.x + 10.0, under.y, under.w, 32.0), "Of this test only the average was kept.", 13.0, t.soft); continue; }
+                for (i, (k, name, v)) in said.iter().enumerate() {
+                    // In the same columns as the average above, and below that the rest of it.
+                    let q = r(under.x, under.y + 4.0 + i as f32 * ONE, under.w, ONE - 6.0); ui.rect(q, 0, t.hair, 9.0); let w = xs[0].1; ui.tester(k, r(q.x + 10.0, q.y + 10.0, 24.0, 24.0)); ui.text(r(q.x + 44.0, q.y + 4.0, w - 34.0, 18.0), name, 13.5, t.ink, B, AL); ui.word(r(q.x + 44.0, q.y + 21.0, w - 34.0, 17.0), v["server"].as_str().unwrap_or(""), 12.0, t.soft);
+                    if let Some(e) = v["error"].as_str() { ui.word(r(xs[1].0, q.y + 6.0, q.right() - xs[1].0 - 10.0, 30.0), e, 13.0, t.bad); continue; }
+                    let or = |k: &str, say: &dyn Fn(f64) -> String| v[k].as_f64().map_or("Not told".to_string(), say); let l = [or("down", &speed), or("peak_down", &speed), or("up", &speed), or("peak_up", &speed), or("ping", &millis), or("jitter", &millis), or("loss", &share)];
+                    for (n, ((x, w), s)) in xs.iter().skip(1).zip(&l).enumerate() { ui.text(r(*x, q.y + 4.0, *w, 34.0), s, 13.0, if n == 0 || n == 2 { t.ink } else { t.body }, N, AL); }
+                    let mut rest = vec![]; if xs.len() < 7 { rest.push(("Jitter", l[5].clone())); rest.push(("Lost", l[6].clone())); } let two = |a: &str, b: &str| v[a].as_f64().zip(v[b].as_f64()).map_or("Not told".to_string(), |(a, b)| format!("{} to {}", millis(a), millis(b)));
+                    rest.extend([("Ping, from to", two("low", "high")), ("Line full down", or("ping_down", &millis)), ("Line full up", or("ping_up", &millis)), ("Evenness", or("steady", &|v| format!("{:.0}%", v * 100.0))), ("Finding a name", or("dns", &millis)), ("Connecting", or("connect", &millis)), ("First answer", or("ready", &millis)), ("Data used", or("used", &bytes))]);
+                    let c = r(q.x + 44.0, q.y + 42.0, q.w - 54.0, 34.0); let n = rest.len().min((c.w / 92.0) as usize).max(1); for (i, (name, s)) in rest.iter().take(n).enumerate() { let q = c.col(i, n, 8.0); ui.word(r(q.x, q.y, q.w, 16.0), name, 11.5, t.soft); ui.text(r(q.x, q.y + 16.0, q.w, 18.0), s, 12.5, t.body, N, AL); }
+                }
+            } }); if let Some(ts) = press { self.open = Some(ts); }
         }
         if !self.bad.is_empty() { let bad = std::mem::take(&mut self.bad); cx.say(bad); }
     }
@@ -143,7 +162,7 @@ impl Speed {
 #[test]
 fn says_it_like_the_provider() { assert_eq!([bits(0.0), bits(9.44e6), bits(2.713e8), bits(1.236e9), millis(4.13), millis(38.2)], ["0 Mbit/s", "9.4 Mbit/s", "271 Mbit/s", "1.24 Gbit/s", "4.1 ms", "38 ms"]); assert_eq!([told(0.0, true), told(2.713e8, true), told(1.2e10, true), told(9.44e6, false)], ["0 MB/s", "33.9 MB/s", "1.50 GB/s", "9.4 Mbit/s"]); }
 #[test]
-fn a_scale_is_round_and_above() { assert_eq!([roof(1.0), roof(2.71e8), roof(3.0e8), roof(7.6e6), roof(0.0)], [1.0, 3e8, 3e8, 1e7, 1.0]); }
+fn a_scale_is_round_and_above() { assert_eq!([roof(1.0), roof(2.71e8), roof(3.0e8), roof(8.1e6), roof(0.0)], [1.0, 3.2e8, 3.2e8, 1e7, 1.0]); }
 #[test]
 fn says_what_a_line_is_good_for() {
     assert_eq!(uses(3e8, 1e8, 5.0, 1.0, 0.0).map(|u| u.1), [2, 2, 2, 2]); assert_eq!(uses(3e8, 1e8, 90.0, 12.0, 0.0).map(|u| u.1), [2, 1, 1, 2]); assert_eq!(uses(1e6, 1e5, 400.0, 90.0, 0.2).map(|u| u.1), [0; 4]);

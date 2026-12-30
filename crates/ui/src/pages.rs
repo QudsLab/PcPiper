@@ -59,7 +59,7 @@ impl Account {
         for (sign, name, about, ready) in [("vpn", "Free VPN servers, already tested", "Ready on the VPN page, no searching.", true), ("ai", "Ask your PC from anywhere", "Through your AI app, encrypted from end to end.", false)] {
             let c = p.cut_top(50.0); ui.line(c.x, c.y, c.w); ui.sign(sign, c.x + 1.0, c.mid() - 8.0, 16.0, t.soft); ui.word(r(c.x + 32.0, c.y + 6.0, c.w - 90.0, 20.0), name, 13.5, t.ink); ui.word(r(c.x + 32.0, c.y + 26.0, c.w - 90.0, 18.0), about, 12.0, t.soft);
             // Before that nothing is on or off: these begin with the account.
-            if !ready || linked { let b = r(c.right() - 56.0, c.mid() - 11.0, 56.0, 22.0); ui.rect(b, if ready { t.rx } else { 0 }, if ready { 0 } else { t.hair2 }, 11.0); ui.text(b, if ready { "Active" } else { "Soon" }, 12.0, if ready { t.on_rx() } else { t.soft }, B, AC); }
+            if !ready || linked { let b = r(c.right() - 56.0, c.mid() - 11.0, 56.0, 22.0); ui.rect(b, if ready { t.fill() } else { 0 }, if ready { 0 } else { t.hair2 }, 11.0); ui.text(b, if ready { "Active" } else { "Soon" }, 12.0, if ready { t.on_fill() } else { t.soft }, B, AC); }
         }
         tips.row(ui, cx, p);
         let e = if self.bad.is_empty() { v["error"].as_str().unwrap_or("").to_string() } else { self.bad.clone() }; if !e.is_empty() { p.cut_top(8.0); let h = ui.para(r(p.x, p.y, p.w, 0.0), &e, 13.0, t.bad); p.cut_top(h); }

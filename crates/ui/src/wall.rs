@@ -32,8 +32,8 @@ const ADS_ON: &str = "Ads and trackers lead nowhere now. A browser that is open 
 pub struct Cap { /** Being changed: each month, and blocked then. */ open: Option<(bool, bool)> }
 impl Cap {
     #[allow(clippy::too_many_arguments)]
-    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, app: &str, to: &'static str, name: &str, all: &[Limit], can: bool) {
-        const GB: f64 = (1u64 << 30) as f64; let t = ui.t; let now = all.iter().find(|l| l.app == app); let field = id("limit", app); let c = p.cut_top(60.0); p.cut_top(10.0); ui.rect(c, t.inner(), t.hair, 9.0); let mut bar = r(c.x + 16.0, c.y, c.w - 28.0, c.h);
+    pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, c: R, app: &str, to: &'static str, name: &str, all: &[Limit], can: bool) {
+        const GB: f64 = (1u64 << 30) as f64; let t = ui.t; let now = all.iter().find(|l| l.app == app); let field = id("limit", app); ui.rect(c, t.inner(), t.hair, 9.0); let mut bar = r(c.x + 16.0, c.y, c.w - 28.0, c.h);
         if let Some((month, block)) = self.open {
             if ui.press_r(id("limit no", app), &mut bar, "Cancel", "", How::Plain) { self.open = None; }
             let set = ui.press_r(id("limit yes", app), &mut bar, "Save", "", How::Main); let mut send = |bytes: f64, say: String| cx.ask(to, say, Request::Limit { app: app.into(), bytes, month, block });
@@ -43,28 +43,45 @@ impl Cap {
             if set { match text.trim().replace(',', ".").parse::<f64>() { Ok(n) if n > 0.0 && n < 1e6 => { let mut send = |bytes: f64, say: String| cx.ask(to, say, Request::Limit { app: app.into(), bytes, month, block }); send(n * GB, format!("The limit is {n} GB {}.", if month { "a month" } else { "a day" })); self.open = None; } _ => cx.say("Write how many GB, such as 50.") } } return;
         }
         if ui.press_r(id("limit set", app), &mut bar, if now.is_some() { "Change" } else { "Set a limit" }, "", How::Plain) { self.open = Some(now.map_or((true, can), |l| (l.month, l.block && can))); ui.put(field, &now.map_or(String::new(), |l| format!("{}", (l.bytes / GB * 100.0).round() / 100.0))); }
-        ui.text(r(bar.x, c.y + 10.0, bar.w, 20.0), name, 14.0, t.ink, B, AL); let full = now.is_some_and(|l| l.used >= l.bytes);
-        let say = match now { None => "PcPiper tells you when it is reached, and can block it then.".to_string(), Some(l) => format!("{} of {} {}{}", bytes(l.used), bytes(l.bytes), if l.month { "this month" } else { "today" }, if l.closed { ". Blocked until it begins again" } else if full { ". Reached" } else if l.block { ", then it is blocked" } else { "" }) };
-        ui.word(r(bar.x, c.y + 31.0, bar.w, 19.0), &say, 13.0, if full { t.bad } else { t.soft }); if let Some(l) = now { ui.meter(r(c.x + 16.0, c.low() - 6.0, c.w - 32.0, 3.0), (l.used / l.bytes).min(1.0), if full { t.bad } else { t.rx }); }
+        let full = now.is_some_and(|l| l.used >= l.bytes);
+        let say = match now { None => "Tells you when it is reached, and can block then.".to_string(), Some(l) => format!("{} of {} {}{}", bytes(l.used), bytes(l.bytes), if l.month { "this month" } else { "today" }, if l.closed { ". Blocked until it begins again" } else if full { ". Reached" } else if l.block { ", then it is blocked" } else { "" }) };
+        said(ui, r(bar.x, c.y, bar.w, c.h), name, &say, full); if let Some(l) = now { ui.meter(r(c.x + 16.0, c.low() - 6.0, c.w - 32.0, 3.0), (l.used / l.bytes).min(1.0), if full { t.bad } else { t.rx }); }
     }
 }
+/// A name and up to two short lines about it, in the middle of the height.
+fn said(ui: &mut Ui, c: R, name: &str, about: &str, bad: bool) {
+    let t = ui.t; let two = wide(about, 13.0, W) > c.w; let y = c.mid() - if two { 29.0 } else { 20.0 }; ui.text(r(c.x, y, c.w, 20.0), name, 14.0, t.ink, B, AL); let ink = if bad { t.bad } else { t.soft };
+    if !two { return ui.word(r(c.x, y + 21.0, c.w, 19.0), about, 13.0, ink); }
+    let mut first = String::new(); let mut rest = about.split(' ').peekable(); while let Some(w) = rest.peek() { if !first.is_empty() && wide(&format!("{first} {w}"), 13.0, W) > c.w { break; } if !first.is_empty() { first.push(' '); } first.push_str(w); rest.next(); }
+    ui.word(r(c.x, y + 21.0, c.w, 19.0), &first, 13.0, ink); ui.word(r(c.x, y + 39.0, c.w, 19.0), &rest.collect::<Vec<_>>().join(" "), 13.0, ink);
+}
+/// Browsers that are open since before a page was blocked. Those like Chrome read the list again after a quarter of an hour at most, Firefox only when it starts.
+fn behind(cx: &Cx, state: &WallState) -> (bool, bool) {
+    let Some(s) = cx.shot.as_ref() else { return (false, false) }; let Some(last) = state.sites.iter().filter(|s| s.0.contains('/')).map(|s| s.1).max() else { return (false, false) };
+    let open = |l: &[&str]| s.procs.iter().any(|p| l.iter().any(|n| p.name.eq_ignore_ascii_case(n)) && p.created / 10_000_000 - 11_644_473_600 < last as i64);
+    (s.ts as i64 - (last as i64) < 900 && open(&["chrome.exe", "msedge.exe", "brave.exe", "vivaldi.exe", "chromium.exe", "chrome", "chromium", "Google Chrome"]), open(&["firefox.exe", "firefox"]))
+}
 #[derive(Default)]
-pub struct Wall { net: bool, cap: Cap, /** A name for a new profile is asked. */ naming: bool, /** The profile goes when it is pressed again. */ sure: Option<String>, state: Option<WallState>, devices: Option<Devices>, /** What was switched and is not told back yet. */ hopes: HashMap<String, bool>, /** Was added just now, so it stands first. Nothing is searched for it: that would hide all the others. */ added: Option<String>, /** What was searched before goes. */ clear: bool, /** Which kind of app is shown. */ tab: Option<usize> }
+pub struct Wall { /** 0 apps, 1 websites, 2 the own network. */ part: usize, cap: Cap, /** A name for a new profile is asked. */ naming: bool, /** The profile goes when it is pressed again. */ sure: Option<String>, state: Option<WallState>, devices: Option<Devices>, /** What was switched and is not told back yet. */ hopes: HashMap<String, bool>, /** Was added just now, so it stands first. Nothing is searched for it: that would hide all the others. */ added: Option<String>, /** What was searched before goes. */ clear: bool, /** Which kind of app is shown. */ tab: Option<usize> }
 impl Wall {
-    pub fn show_net(&mut self) { self.net = true; }
+    pub fn show_net(&mut self) { self.part = 2; }
+    pub fn show_sites(&mut self) { self.part = 1; }
     /// Two things that count for all apps, and the profiles.
     fn rules(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R, state: &WallState) {
-        let t = ui.t; let two = p.w > 900.0; let c = p.cut_top(if two { 60.0 } else { 130.0 }); p.cut_top(10.0);
-        self.cap.draw(ui, cx, p, "", "wall", "Data limit for this computer", &state.limits, true);
-        let c0 = c; let c = p.cut_top(60.0); p.cut_top(10.0); ui.rect(c, t.inner(), t.hair, 9.0); let ads = self.hopes.get("\u{3}").copied().unwrap_or(state.ads.is_some()); let busy = self.hopes.contains_key("\u{3}"); ui.text(r(c.x + 16.0, c.y + 10.0, c.w - 90.0, 20.0), "Block ads and trackers", 14.0, t.ink, B, AL);
-        let say = match state.ads { _ if busy => if ads { "Getting the list…".into() } else { "Taking it away…".to_string() }, Some((n, at)) => format!("{} servers lead nowhere, for every app. New ones come each week. The list is from {}.", count(n as u64), day(at as f64).split(',').next().unwrap_or("")), None => "For every app and browser, with the public list of Peter Lowe.".into() }; ui.word(r(c.x + 16.0, c.y + 31.0, c.w - 90.0, 19.0), &say, 13.0, t.soft);
-        if ui.toggle(id("wall ads", 0), c.right() - 16.0, c.mid(), ads, state.ready && !busy, "Block ads and trackers") { self.hopes.insert("\u{3}".into(), !ads); cx.ask("wall", if ads { "Ads and trackers may come again." } else { ADS_ON }, Request::Ads { on: !ads }); } let c = c0;
-        let all = [("", "Ask before a new app goes online", "It is blocked at its first connection, until you allow it.", state.ask), ("\u{1}", "Keep blocking without PcPiper", "Blocked apps stay blocked after you close it.", state.lasts)];
+        // Small cards beside each other: a switch stands next to what it is for. Those with more in them get two places.
+        let t = ui.t; const H: f32 = 78.0; let n = if p.w > 1500.0 { 6 } else if p.w > 820.0 { 3 } else { 2 }; let spans = [1, 1, 1, if self.cap.open.is_some() { 2 } else { 1 }, 2]; let (mut x, mut y) = (0, 0); let mut at = [r(0.0, 0.0, 0.0, 0.0); 5];
+        for (i, s) in spans.into_iter().enumerate() { if x + s > n { x = 0; y += 1; } let one = r(p.x, p.y + y as f32 * (H + 10.0), p.w, H).col(x, n, 10.0); at[i] = r(one.x, one.y, one.w * s as f32 + 10.0 * (s as f32 - 1.0), H); x += s; } p.cut_top((y + 1) as f32 * (H + 10.0) + 6.0);
+        self.cap.draw(ui, cx, at[3], "", "wall", "Data limit", &state.limits, true);
+        let ads = self.hopes.get("\u{3}").copied().unwrap_or(state.ads.is_some()); let busy = self.hopes.contains_key("\u{3}");
+        let say = match state.ads { _ if busy => if ads { "Getting the list…".into() } else { "Taking it away…".to_string() }, Some((n, _)) => format!("{} servers lead nowhere. New ones come each week.", count(n as u64)), None => "For every app and browser.".into() };
+        let all = [("", "Ask before new apps go online", "Blocked until you allow it.", state.ask), ("\u{1}", "Keep blocking without PcPiper", "Also after you close it.", state.lasts), ("\u{3}", "Block ads and trackers", &say, ads)];
         for (i, (key, name, about, on)) in all.into_iter().enumerate() {
-            let c = if two { c.col(i, 2, 10.0) } else { r(c.x, c.y + i as f32 * 70.0, c.w, 60.0) }; ui.rect(c, t.inner(), t.hair, 9.0); ui.text(r(c.x + 16.0, c.y + 10.0, c.w - 90.0, 20.0), name, 14.0, t.ink, B, AL); ui.word(r(c.x + 16.0, c.y + 31.0, c.w - 90.0, 19.0), about, 13.0, t.soft);
-            let on = self.hopes.get(key).copied().unwrap_or(on); if ui.toggle(id("wall rule", i), c.right() - 16.0, c.mid(), on, state.ready || on, name) { self.hopes.insert(key.into(), !on); if i == 0 { cx.ask("wall", if on { "New apps may go online." } else { "New apps now wait for you." }, Request::AskFirst { on: !on }); } else { cx.ask("wall", if on { "Apps are free again when PcPiper ends." } else { "Blocked apps now stay blocked by themselves." }, Request::Lasting { on: !on }); } }
+            let c = at[i]; ui.rect(c, t.inner(), t.hair, 9.0); said(ui, r(c.x + 16.0, c.y, c.w - 78.0, c.h), name, about, false);
+            let on = self.hopes.get(key).copied().unwrap_or(on); if ui.toggle(id("wall rule", i), c.right() - 16.0, c.mid(), on, if i == 2 { state.ready && !busy } else { state.ready || on }, name) { self.hopes.insert(key.into(), !on); match i {
+                0 => cx.ask("wall", if on { "New apps may go online." } else { "New apps now wait for you." }, Request::AskFirst { on: !on }), 1 => cx.ask("wall", if on { "Apps are free again when PcPiper ends." } else { "Blocked apps now stay blocked by themselves." }, Request::Lasting { on: !on }),
+                _ => cx.ask("wall", if on { "Ads and trackers may come again." } else { ADS_ON }, Request::Ads { on: !on }) } }
         }
-        let c = p.cut_top(60.0); p.cut_top(16.0); ui.rect(c, t.inner(), t.hair, 9.0); let mut bar = r(c.x + 16.0, c.y, c.w - 28.0, c.h); let key = id("wall profile name", 0);
+        let c = at[4]; ui.rect(c, t.inner(), t.hair, 9.0); let mut bar = r(c.x + 16.0, c.y, c.w - 28.0, c.h); let key = id("wall profile name", 0);
         if self.naming {
             if ui.press_r(id("profile no", 0), &mut bar, "Cancel", "", How::Plain) { self.naming = false; } let yes = ui.press_r(id("profile yes", 0), &mut bar, "Add", "", How::Main); let f = bar.cut_right(200.0); bar.cut_right(10.0); let name = ui.field(key, r(f.x, f.mid() - 17.0, f.w, 34.0), "Home, Café, Work", false);
             if yes && !name.trim().is_empty() { self.naming = false; let name = name.trim().to_string(); cx.ask("wall", format!("{name} is in use."), Request::Profile { name, what: "new".into() }); }
@@ -75,7 +92,7 @@ impl Wall {
                 let l: Vec<&str> = state.profiles.iter().map(|p| p.as_str()).collect(); let now = l.iter().position(|p| *p == state.profile).unwrap_or(0); if let Some(i) = ui.pick_r("wall profile", &mut bar, &l, now) { self.sure = None; cx.ask("wall", format!("{} is in use.", l[i]), Request::Profile { name: l[i].into(), what: "use".into() }); }
             }
         }
-        ui.text(r(bar.x, c.y + 10.0, bar.w, 20.0), if self.naming { "Name of the new profile" } else { "Profiles" }, 14.0, t.ink, B, AL); ui.word(r(bar.x, c.y + 31.0, bar.w, 19.0), if self.naming { "It begins with what is blocked now." } else { "Each has its own blocked apps." }, 13.0, t.soft);
+        said(ui, bar, if self.naming { "New profile" } else { "Profiles" }, if self.naming { "Begins with what is blocked now." } else { "Each has its own blocked apps." }, false);
     }
     pub fn got(&mut self, cx: &mut Cx, what: &str, a: Answer) {
         match (what, a) {
@@ -87,9 +104,9 @@ impl Wall {
         }
     }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
-        ui.panel(at); let mut bar = r(at.x + 18.0, at.y + 10.0, at.w - 36.0, 44.0); if let Some(i) = ui.pick_l("wall part", &mut bar, &["Apps", "Own network"], self.net as usize) { self.net = i == 1; }
-        let body = r(at.x + 1.0, at.y + 62.0, at.w - 2.0, at.h - 63.0); if self.net { return self.network(ui, cx, bar, body); }
-        cx.every("wall", "state", 3.0, || Job::Ask(Request::Wall)); let Some(state) = self.state.clone() else { return ui.loads(at, "Asking the firewall") }; let t = ui.t;
+        ui.panel(at); let mut bar = r(at.x + 18.0, at.y + 10.0, at.w - 36.0, 44.0); if let Some(i) = ui.pick_l("wall part", &mut bar, &["Apps", "Websites", "Own network"], self.part) { self.part = i; }
+        let body = r(at.x + 1.0, at.y + 62.0, at.w - 2.0, at.h - 63.0); if self.part == 2 { return self.network(ui, cx, bar, body); }
+        cx.every("wall", "state", 3.0, || Job::Ask(Request::Wall)); let Some(state) = self.state.clone() else { return ui.loads(at, "Asking the firewall") }; if self.part == 1 { return self.sites(ui, cx, bar, body, &state); } let t = ui.t;
         if state.ready { let p = state.paused; if ui.press_r(id("pause", 0), &mut bar, if p { "Start traffic again" } else { "Stop all traffic" }, if p { "play" } else { "pause" }, if p { How::Red } else { How::Plain }) { cx.ask("wall", if p { "The network is open again." } else { "Nothing gets in or out now." }, Request::Pause { on: !p }); } } let find = id("wall find", 0); if std::mem::take(&mut self.clear) { ui.put(find, ""); } if ui.press_r(id("wall add", 0), &mut bar, "Add an app", "plus", How::Plain) { cx.job("wall", "add", Job::Program); } let q = ui.find_r(find, &mut bar, "Find an app", 260.0);
         ui.flow(id("wall", 0), body, |ui, p| {
             let top = p.y; let mut p = r(p.x + 18.0, p.y + 4.0, p.w - 38.0, 1e6);
@@ -108,6 +125,32 @@ impl Wall {
             let h = p.cut_top(34.0); ui.title(h, "Allowed", &good.len().to_string()); let mut now = self.tab.unwrap_or(sorts::ALL); let tab = if q.is_empty() { let mut c = p.cut_top(40.0); p.cut_top(4.0); sorts::tabs(ui, "wall kinds", &mut c, &good, 0, &mut now) } else { sorts::ALL }; self.tab = Some(now); let good: Vec<_> = good.into_iter().filter(|a| sorts::fits(a, tab, false) || self.added.as_deref() == Some(&a.app)).collect(); let good = front(good, self.added.as_deref()); if good.is_empty() { ui.none(p, "No app has this name. “Add an app” takes any program from your drives."); p.cut_top(50.0); }
             for (i, a) in good.iter().enumerate() { let c = tile(p, i, n); if ui.seen(c) { let on = self.hopes.get(&a.app).copied().unwrap_or(true); self.one(ui, cx, c, &a.app, &a.title, &a.path, if self.added.as_deref() == Some(&a.app) { "Added just now" } else if a.online { "Connected now" } else if a.idle { "Not running" } else { "Not connected" }, if a.online { t.rx } else { 0 }, on, state.ready); } }
             p.cut_top(good.len().div_ceil(n) as f32 * (TILE + 10.0) + 8.0); p.y - top
+        });
+    }
+    /// Single domains and single pages.
+    fn sites(&mut self, ui: &mut Ui, cx: &mut Cx, bar: R, body: R, state: &WallState) {
+        let t = ui.t; let field = id("wall site", 0); let mut bar = bar; let find = ui.find_r(id("wall site find", 0), &mut bar, "Find a website", 260.0);
+        ui.flow(id("sites", 0), body, |ui, p| {
+            let top = p.y; let mut p = r(p.x + 18.0, p.y + 4.0, p.w - 38.0, 1e6);
+            if !state.ready { needs(ui, cx, &mut p, if state.why.is_empty() { "Blocking does not work here." } else { &state.why }); }
+            let c = p.cut_top(130.0); p.cut_top(16.0); let c = r(c.x, c.y, c.w.min(620.0), c.h); ui.rect(c, t.inner(), t.hair, 9.0); ui.text(r(c.x + 16.0, c.y + 12.0, c.w - 32.0, 20.0), "Block a domain or a page", 14.0, t.ink, B, AL);
+            let mut b = r(c.x + 16.0, c.y + 38.0, c.w - 32.0, 34.0); let text = ui.typed(field); let what = site(&text); let go = ui.press_r(id("site add", 0), &mut b, "Block", "blocked", if state.ready && what.is_ok() { How::Main } else { How::Off }); let text = ui.field(field, b, "example.com or example.com/page", false); let what = if text.trim().is_empty() { None } else { Some(site(&text)) };
+            let (say, bad) = match &what { None => ("A domain is blocked for every app, its subdomains stay open. A page is blocked in browsers, the rest of its website stays open.".to_string(), false), Some(Err(e)) => (e.clone(), true), Some(Ok(s)) => (match s.split_once('/') { Some((h, _)) => format!("Browsers refuse every address that begins with {s}. The rest of {h} stays open."), None => match s.strip_prefix("www.") { Some(d) => format!("Only {s} is blocked, for every app. {d} stays open."), None => format!("Only {s} is blocked, for every app. www.{s} and all others stay open.") } }, false) };
+            ui.para(r(c.x + 16.0, c.y + 81.0, c.w - 32.0, 40.0), &say, 13.0, if bad { t.fresh } else { t.soft });
+            if let Some(Ok(s)) = &what { if (go || ui.enter) && state.ready { if state.sites.iter().any(|x| x.0 == *s) { cx.say(format!("{s} is blocked already.")); } else { cx.ask("wall", if s.contains('/') { format!("{s} is blocked. An open browser needs up to 15 minutes to know it.") } else { format!("{s} is blocked.") }, Request::Site { name: s.clone(), on: true }); } ui.put(field, ""); } }
+            let (slow, fox) = behind(cx, state); if slow || fox {
+                let c = p.cut_top(60.0); p.cut_top(16.0); let c = r(c.x, c.y, c.w.min(620.0), c.h); ui.rect(c, t.inner(), t.hair2, 9.0); let mut b = r(c.x + 16.0, c.y, c.w - 28.0, c.h);
+                if slow && ui.press_r(id("policy", 0), &mut b, "Copy address", "copy", How::Plain) { cx.job("", "", Job::Copy("chrome://policy".into())); cx.say("Copied. Paste it in the browser and press \u{201c}Reload policies\u{201d}."); }
+                said(ui, b, if slow { "Your open browser does not know it yet" } else { "Firefox does not know it yet" }, if slow { "It will within 15 minutes, or at once at chrome://policy with “Reload policies”." } else { "Close Firefox and open it again." }, false);
+            }
+            let l: Vec<_> = state.sites.iter().filter(|s| find.is_empty() || s.0.to_lowercase().contains(&find)).collect(); let n = ((p.w + 10.0) / 400.0).floor().max(1.0) as usize; let h = p.cut_top(34.0); ui.title(h, "Blocked", &state.sites.len().to_string());
+            if l.is_empty() { let h = ui.para(r(p.x, p.y + 2.0, p.w, 0.0), if find.is_empty() { "Nothing is blocked. The right mouse button on a connection in the Log blocks its domain too." } else { "No blocked website has this name." }, 14.0, t.soft); p.cut_top(h + 12.0); }
+            for (i, (name, since)) in l.iter().enumerate() {
+                let c = tile(p, i, n); if !ui.seen(c) { continue; } let page = name.contains('/'); ui.rect(c, t.inner(), t.hair, 9.0); ui.rect(r(c.x + 14.0, c.mid() - 16.0, 32.0, 32.0), t.raise, 0, 8.0); ui.sign(if page { "file" } else { "browser" }, c.x + 20.0, c.mid() - 10.0, 20.0, t.ink);
+                let mut b = r(c.x + 58.0, c.y, c.w - 70.0, c.h); if ui.press_r(id("site off", name), &mut b, "Allow", "", if state.ready { How::Plain } else { How::Off }) { cx.ask("wall", format!("{name} is open again."), Request::Site { name: name.clone(), on: false }); }
+                ui.word(r(b.x, c.y + 11.0, b.w, 20.0), name, 14.0, t.ink); ui.word(r(b.x, c.y + 32.0, b.w, 18.0), &format!("{}, since {}", if page { "This page, in browsers" } else { "This domain, for every app" }, day(*since as f64).split(',').next().unwrap_or("")), 12.0, t.soft); if ui.hit_as(id("site", name), r(c.x, c.y, b.right() - c.x, c.h), 0).over { ui.tip(&[(name.clone(), 0, true)]); }
+            }
+            p.cut_top(l.len().div_ceil(n) as f32 * (TILE + 10.0) + 8.0); p.y - top
         });
     }
     #[allow(clippy::too_many_arguments)]

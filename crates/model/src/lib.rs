@@ -38,7 +38,7 @@ pub struct Host {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Battery { pub level: f64, pub plugged: bool, pub charging: bool, pub watts: f64, pub left: Option<u64>, pub capacity: u64 }
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
-pub struct Card { pub name: String, pub load: Option<f64>, pub ram_used: u64, pub ram_total: u64, /** Degrees Celsius. */ pub heat: Option<f64>, pub watts: Option<f64>, /** Percent of its fastest. */ pub fan: Option<f64>, /** Percent of the most it may take, where it does not tell watts. */ #[serde(default)] pub power: Option<f64>, #[serde(default)] pub rpm: Option<f64>, /** A processor for AI (NPU), not for graphics. */ #[serde(default)] pub npu: bool, /** What Windows calls it. */ #[serde(skip)] pub luid: Option<(i32, u32)> }
+pub struct Card { pub name: String, pub load: Option<f64>, pub ram_used: u64, pub ram_total: u64, /** Degrees Celsius. */ pub heat: Option<f64>, pub watts: Option<f64>, /** Percent of its fastest. */ pub fan: Option<f64>, /** Percent of the most it may take, where it does not tell watts. */ #[serde(default)] pub power: Option<f64>, #[serde(default)] pub rpm: Option<f64>, /** Megahertz. */ #[serde(default)] pub clock: Option<f64>, /** A processor for AI (NPU), not for graphics. */ #[serde(default)] pub npu: bool, /** What Windows calls it. */ #[serde(skip)] pub luid: Option<(i32, u32)> }
 /// One piece of hardware. Bytes per second; `busy` is the percent of the time it worked.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Drive { pub number: u32, pub name: String, /** "C:" and so on. */ pub letters: Vec<String>, /** Without moving parts. None: it does not say. */ pub solid: Option<bool>, pub read: f64, pub write: f64, pub busy: f64, pub heat: Option<f64> }
@@ -193,7 +193,16 @@ pub struct Snapshot {
     pub volumes: Vec<Volume>,
     pub procs: Vec<Proc>,
     pub conns: Vec<Conn>,
+    /// Only while the overlay shows them.
+    #[serde(default)]
+    pub frames: Vec<Frames>,
+    /// Milliseconds to a server near by and back. Only while the overlay shows it.
+    #[serde(default)]
+    pub ping: Option<f64>,
 }
+/// Pictures a second, and how many it was in the worst hundredth of the last ten seconds.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Frames { pub pid: u32, pub fps: f64, pub low: f64 }
 
 /// One moment of a chart. Memory is in bytes; the rates are per second.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -314,6 +323,9 @@ pub struct WallState {
     /// So many names of ads and trackers lead nowhere, since the list came at this time.
     #[serde(default)]
     pub ads: Option<(u32, i64)>,
+    /// Domains (`example.com`) and pages (`example.com/news`) that are blocked, and since when.
+    #[serde(default)]
+    pub sites: Vec<(String, i64)>,
     /// Blocked apps stay blocked when this program is closed.
     #[serde(default)]
     pub lasts: bool,
@@ -323,6 +335,24 @@ pub struct WallState {
     #[serde(default)]
     pub profile: String,
 }
+/// What somebody wrote or copied, as one domain or one page: `https://Example.com/News#top` is `example.com/News`.
+pub fn site(text: &str) -> Result<String, String> {
+    let t = text.trim(); let low = t.to_ascii_lowercase(); let t = if low.starts_with("https://") { &t[8..] } else if low.starts_with("http://") { &t[7..] } else { t }; if t.contains("://") { return Err("Only websites can be blocked here.".into()); }
+    let t = t.split('#').next().unwrap_or(""); let (host, path) = t.split_at(t.find(['/', '?']).unwrap_or(t.len())); let host = host.trim_end_matches('.').to_ascii_lowercase(); let path = path.trim_end_matches('*');
+    if host.contains(':') { return Err("Leave out the port, the number behind the colon.".into()); }
+    let part = |p: &str| !p.is_empty() && p.len() < 64 && !p.starts_with('-') && !p.ends_with('-') && p.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b));
+    if host.len() > 200 || !host.contains('.') || !host.split('.').all(part) || host.parse::<std::net::Ipv4Addr>().is_ok() { return Err("Write a domain such as example.com, or the address of a page.".into()); }
+    if path.contains('*') || path.len() > 1000 || path.chars().any(|c| c.is_control() || c.is_whitespace()) { return Err("This address can not be blocked. Copy it from the browser.".into()); }
+    if path.is_empty() || path == "/" { return Ok(host); } let mut out = host; if path.starts_with('?') { out.push('/'); }
+    for b in path.bytes() { if b.is_ascii() && !b"\"<>".contains(&b) { out.push(b as char); } else { out.push_str(&format!("%{b:02X}")); } } Ok(out)
+}
+#[cfg(test)]
+#[test]
+fn a_site_is_a_domain_or_a_page() {
+    for (t, s) in [("example.com", "example.com"), (" HTTPS://Www.Example.com/ ", "www.example.com"), ("http://example.com/News/Today#top", "example.com/News/Today"), ("example.com/watch?v=A1", "example.com/watch?v=A1"), ("example.com?q=1", "example.com/?q=1"), ("example.com/*", "example.com"), ("example.com/খবর", "example.com/%E0%A6%96%E0%A6%AC%E0%A6%B0")] { assert_eq!(site(t).as_deref(), Ok(s), "{t}"); }
+    for t in ["", "example", "ftp://example.com", "example.com:8080/a", "10.0.0.1", "a b.com", "me@example.com", "-a.com", "example.com/a b", "*.example.com", "example..com", "example.com/a*b"] { assert!(site(t).is_err(), "{t}"); }
+}
+
 /// How much an app may send and receive in a day or a month. Without an app it counts for everything.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Limit {
@@ -431,6 +461,8 @@ pub enum Request {
     Limit { app: String, bytes: f64, month: bool, block: bool },
     /// Turns away ads and trackers for every program.
     Ads { on: bool },
+    /// Blocks one domain without its subdomains, or one page of a website.
+    Site { name: String, on: bool },
     /// Sets of blocked apps with a name. `what` is use, new (a copy of the one in use) or drop.
     Profile { name: String, what: String },
     Vpn,

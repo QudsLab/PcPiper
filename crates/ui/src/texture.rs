@@ -29,6 +29,21 @@ fn smear(l: &[[f32; 3]], w: usize, by: usize, round: bool) -> Vec<[f32; 3]> {
 fn turned(l: &[[f32; 3]], w: usize) -> Vec<[f32; 3]> { let h = l.len() / w; (0..l.len()).map(|i| l[i % h * w + i / h]).collect() }
 fn blur(mut l: Vec<[f32; 3]>, w: usize, by: usize, round: bool) -> Vec<[f32; 3]> { let h = l.len() / w; for _ in 0..3 { l = turned(&smear(&l, w, by, round), w); l = turned(&smear(&l, h, by, round), h); } l }
 
+/// Frosted glass. What shines through stays far enough from the colour of the words that they can be read on anything, and keeps its own colour.
+fn frost(v: [f32; 3], own: [f32; 3], much: f32, dark: bool, rough: f32) -> [f32; 3] {
+    let light = (v[0] * 0.3 + v[1] * 0.59 + v[2] * 0.11).clamp(1.0, 254.0); const MOST: f32 = 96.0; let v = v.map(|q| (light + (q - light) * 1.4).clamp(0.0, 255.0));
+    let v = if dark { let k = MOST * (light / 255.0).powf(0.75) / light; v.map(|q| q * k) } else { let k = MOST * ((255.0 - light) / 255.0).powf(0.75) / (255.0 - light); v.map(|q| 255.0 - (255.0 - q) * k) };
+    std::array::from_fn(|i| v[i] + (own[i] - v[i]) * much + rough * 3.0)
+}
+/// The glass of the overlay over what lies behind it: `v`, `sw` wide, of which each stands for `each` points of the screen.
+pub fn glass(v: &[[f32; 3]], sw: usize, each: usize, (w, h): (usize, usize), own: u32, much: f32, dark: bool) -> SharedPixelBuffer<Rgb8Pixel> {
+    let (l, sh, own) = (blur(v.to_vec(), sw, 3, false), v.len() / sw, parts(own)); let mut o = SharedPixelBuffer::<Rgb8Pixel>::new(w as u32, h as u32);
+    let at = |i: usize, n: usize| { let q = ((i as f32 + 0.5) / each as f32 - 0.5).clamp(0.0, n as f32 - 1.0); let a = q as usize; (a, (a + 1).min(n - 1), q - a as f32) }; let across: Vec<_> = (0..w).map(|x| at(x, sw)).collect();
+    for (y, line) in o.make_mut_slice().chunks_mut(w).enumerate() { let (c, d, q) = at(y, sh); for (x, o) in line.iter_mut().enumerate() { let (a, b, p) = across[x]; let g = |k: usize| { let (u, v) = (l[c * sw + a][k] * (1.0 - p) + l[c * sw + b][k] * p, l[d * sw + a][k] * (1.0 - p) + l[d * sw + b][k] * p); u * (1.0 - q) + v * q }; let c = frost([g(0), g(1), g(2)], own, much, dark, grain(x, y)).map(|v| v.round().clamp(0.0, 255.0) as u8); *o = Rgb8Pixel::new(c[0], c[1], c[2]); } } o
+}
+#[test]
+fn words_can_be_read_on_any_glass() { for behind in [0.0f32, 90.0, 255.0] { for (own, dark) in [(0x1b1b1b, true), (0xf4f4f4, false)] { let o = glass(&[[behind; 3]; 80 * 50], 80, 3, (240, 150), own, 0.1, dark); assert_eq!(o.as_slice().len(), 240 * 150); assert!(o.as_slice().iter().all(|p| if dark { p.g < 98 } else { p.g > 157 }), "{behind} {dark}"); } } }
+
 /// The grounds one can choose, by the name that is kept and the one that is shown.
 pub const GROUNDS: [(&str, &str); 16] = [("terraces", "Terraces"), ("dunes", "Dunes"), ("ripples", "Ripples"), ("cells", "Cells"), ("honeycomb", "Honeycomb"), ("dots", "Dots"), ("weave", "Weave"), ("mist", "Mist"), ("waves", "Waves"), ("scales", "Scales"), ("facets", "Facets"), ("loops", "Loops"), ("grid", "Grid"), ("bricks", "Bricks"), ("stars", "Stars"), ("rain", "Rain")];
 /// Before the number of a picture of one's own.
@@ -107,6 +122,15 @@ impl Shape {
 pub fn sample(t: &Tones, name: &str, w: f32, h: f32, scale: f32) -> Image {
     let (page, ink, s) = (parts(t.page), parts(t.ink), Shape::new(name, t.dark, scale * 0.6)); let (nw, nh) = ((w * scale) as u32, (h * scale) as u32); let mut b = Buffer::new(nw, nh);
     for (i, o) in b.make_mut_slice().iter_mut().enumerate() { let v = s.at((i as u32 % nw) as f32 / scale * 1.7 + 60.0, (i as u32 / nw) as f32 / scale * 1.7 + 40.0) * 1.25; let c: [u8; 3] = std::array::from_fn(|k| (page[k] + (ink[k] - page[k]) * v).round().clamp(0.0, 255.0) as u8); *o = Rgb8Pixel::new(c[0], c[1], c[2]); } Image::from_rgb8(b)
+}
+/// Something to lie on for the preview of the overlay: a pattern, brighter than one is in the window, and soft in the `hole` under frosted glass.
+pub fn behind(t: &Tones, size: (f32, f32), scale: f32, hole: crate::scene::R, soft: bool, much: f32, own: u32) -> Image {
+    let (page, ink, s) = (parts(t.page), parts(t.ink), Shape::new("terraces", t.dark, scale * 0.8)); let (w, h) = (((size.0 * scale) as usize).max(1), ((size.1 * scale) as usize).max(1));
+    let mut l: Vec<[f32; 3]> = (0..w * h).map(|i| { let v = (s.at((i % w) as f32 / scale + 30.0, (i / w) as f32 / scale + 90.0) * 3.4).clamp(0.0, 0.62); std::array::from_fn(|k| page[k] + (ink[k] - page[k]) * v) }).collect();
+    let (x, y) = (((hole.x * scale) as usize).min(w - 1), ((hole.y * scale) as usize).min(h - 1)); let (bw, bh) = (((hole.w * scale) as usize).clamp(1, w - x), ((hole.h * scale) as usize).clamp(1, h - y)); let own = parts(own); let round = 8.0 * scale;
+    let mut b: Vec<[f32; 3]> = (0..bh).flat_map(|j| l[(y + j) * w + x..][..bw].to_vec()).collect(); if soft { b = blur(b, bw, (16.0 * scale) as usize, false); }
+    for (i, v) in b.into_iter().enumerate() { let (px, py) = (i % bw, i / bw); let far = |p: usize, n: usize| (round - p as f32 - 0.5).max(p as f32 + 0.5 - (n as f32 - round)).max(0.0); if far(px, bw).hypot(far(py, bh)) > round { continue; } l[(y + py) * w + x + px] = if soft { frost(v, own, much, t.dark, grain(px, py)) } else { std::array::from_fn(|k| v[k] + (own[k] - v[k]) * much) }; }
+    let mut o = Buffer::new(w as u32, h as u32); for (o, v) in o.make_mut_slice().iter_mut().zip(l) { let c = v.map(|v| v.round().clamp(0.0, 255.0) as u8); *o = Rgb8Pixel::new(c[0], c[1], c[2]); } Image::from_rgb8(o)
 }
 /// The ground, and the glass on it, as they are made. It takes a moment, so it is done away from the windows.
 pub struct Made { ground: Buffer, glass: Buffer, scale: f32, /** How large one tile is. */ pub size: (f32, f32) }

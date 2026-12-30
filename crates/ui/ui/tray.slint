@@ -33,7 +33,7 @@ export component TrayWindow inherits Window {
         Rectangle { height: 34px; border-radius: 8px; background: over.has-hover ? Look.raise : transparent;
             accessible-role: switch; accessible-label: "Evening light"; accessible-checked: root.evening; accessible-action-default => { root.warm(); }
             Word { x: 0px; height: 100%; text: "Evening light"; font-size: 13px; color: Look.ink; } Word { x: 96px; width: parent.width - 144px; height: 100%; text: root.says; font-size: 12px; overflow: elide; }
-            Rectangle { x: parent.width - 36px; y: 8px; width: 34px; height: 18px; border-radius: 9px; background: root.evening ? Look.rx : transparent; border-width: root.evening ? 0px : 1px; border-color: Look.faint; Rectangle { x: root.evening ? 18px : 2px; y: 2px; width: 14px; height: 14px; border-radius: 7px; background: root.evening ? Look.on-rx : Look.soft; } }
+            Rectangle { x: parent.width - 36px; y: 8px; width: 34px; height: 18px; border-radius: 9px; background: root.evening ? Look.track : transparent; border-width: root.evening ? 0px : 1px; border-color: Look.faint; Rectangle { x: root.evening ? 18px : 2px; y: 2px; width: 14px; height: 14px; border-radius: 7px; background: root.evening ? Look.knob : Look.soft; } }
             over := TouchArea { mouse-cursor: pointer; clicked => { root.warm(); } }
         }
         HorizontalLayout { spacing: 8px; alignment: start; Press { text: "Open PcPiper"; loud: true; clicked => { root.open(); } } Press { text: "Quit"; clicked => { root.quit(); } } }

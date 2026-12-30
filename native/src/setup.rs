@@ -9,7 +9,7 @@
 //! `PcPiper-setup.exe --silent` installs or updates without a window, `PcPiper.exe remove --silent [--history]` removes it.
 use crate::*;
 use pcpiper_ui::{kit, look, SetupWindow};
-use std::{os::windows::process::CommandExt, path::{Path, PathBuf}, process::Command};
+use std::{os::windows::process::CommandExt, sync::{atomic::AtomicUsize, Arc}, path::{Path, PathBuf}, process::Command};
 use whoisthere_core::{store::Store, win::{fetch::system_folder, folder as place_of, process, wall, wide, Place}};
 use windows_sys::{core::GUID, Win32::{Foundation::*, System::{Com::*, Registry::*, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
@@ -59,6 +59,24 @@ pub fn open_now() -> bool { runs(WINDOW) }
 /// The window leads apps through a proxy, Tor or a VPN just now. Nobody takes that away from under them.
 pub fn busy() -> bool { shows(Sign::Busy) }
 pub fn show(s: Sign, on: bool) { static HELD: Mutex<[Option<usize>; 5]> = Mutex::new([None; 5]); let mut h = HELD.lock().unwrap_or_else(|e| e.into_inner()); let h = &mut h[s as usize]; unsafe { if on && h.is_none() { *h = Some(CreateMutexW(std::ptr::null(), 0, wide(&sign(s)).as_ptr()) as usize); } else if !on { if let Some(x) = h.take() { CloseHandle(x as HANDLE); } } } }
+/// How far the part with the rights is: 1 it closes the old version, 2 it copies, 3 it sets it up in Windows. The names go away with that part.
+fn step_name(n: usize) -> String { format!("Local\\PcPiper-step-{n}{}", if DEV { "-dev" } else { "" }) }
+fn step(n: usize) { unsafe { CreateMutexW(std::ptr::null(), 0, wide(&step_name(n)).as_ptr()); } if test_place().is_some() { std::thread::sleep(Duration::from_millis(250)); } }
+/// What the window shows of it: the names of the steps, and which of them each of the five parts of the work is.
+fn steps(remove: bool, old: bool) -> (&'static [&'static str], [usize; 5]) {
+    if remove { (&["Permission from Windows", "Close PcPiper", "Take the program away", "Tidy up"], [0, 1, 2, 2, 3]) }
+    else if old { (&["Permission from Windows", "Close the old version", "Copy the new version", "Set it up in Windows", "Start it again"], [0, 1, 2, 3, 4]) }
+    else { (&["Permission from Windows", "Copy PcPiper", "Set it up in Windows", "Shortcuts and start"], [0, 1, 1, 2, 3]) }
+}
+/// Shows one step after the other, each long enough to be read, until all are done or `stop` says that it went wrong.
+fn follow(w: slint::Weak<SetupWindow>, at: Arc<AtomicUsize>, stop: Arc<AtomicBool>, all: usize, which: [usize; 5]) {
+    let (mut shown, mut since) = (0, std::time::Instant::now());
+    while !stop.load(Relaxed) && (shown < all || since.elapsed() < Duration::from_millis(450)) {
+        std::thread::sleep(Duration::from_millis(40));
+        if at.load(Relaxed) < all { if let Some(n) = (1..=3).rev().find(|n| runs(&step_name(*n))) { at.fetch_max(which[n], Relaxed); } }
+        if shown < at.load(Relaxed) && since.elapsed() >= Duration::from_millis(380) { shown += 1; since = std::time::Instant::now(); let _ = w.upgrade_in_event_loop(move |w| w.set_step(shown as i32)); }
+    }
+}
 /// Only the installed program, and only with the rights, looks after its own replacement.
 fn guard(who: String) { static ONE: std::sync::Once = std::sync::Once::new(); if installed() && (process::me().1 || hurry()) { ONE.call_once(|| { std::thread::spawn(move || update::guard(&who)); }); } }
 /// The part with the rights runs, and is the installed one.
@@ -105,7 +123,7 @@ pub fn run(args: &[String]) -> Result<Option<i32>, slint::PlatformError> {
     if !install && !remove { return Ok(None); }
     let old = exe().is_file();
     if has("--silent") {
-        let r = if remove { take_away(has("--history")).map(|_| ()) } else { put((!old).then_some(Wish { background: true, startup: true, desktop: true }), false, None, &[]) };
+        let r = if remove { take_away(has("--history"), &|| ()).map(|_| ()) } else { put((!old).then_some(Wish { background: true, startup: true, desktop: true }), false, None, &[], &|| ()) };
         // Opening it starts the counting too.
         if r.is_ok() && !remove { if has("--open") { open(); } else if test_place().is_none() { let _ = schtasks(&["/run", "/tn", TASK]); } }
         return Ok(Some(match r { Ok(()) => 0, Err(e) => { eprintln!("{e}"); if e == NOT_ALLOWED { REFUSED } else { 1 } } }));
@@ -131,23 +149,32 @@ pub fn run(args: &[String]) -> Result<Option<i32>, slint::PlatformError> {
     lively(w.as_weak(), std::time::Instant::now(), std::time::Duration::ZERO);
     let me_too = w.as_weak();
     w.on_drag(move || if let Some(w) = me_too.upgrade() { w.window().with_winit_window(|w| w.drag_window()); });
-    w.on_shut(|| { let _ = slint::quit_event_loop(); });
+    let me_too = w.as_weak(); w.on_shut(move || { if me_too.upgrade().is_some_and(|w| w.get_busy()) { return; } let _ = slint::quit_event_loop(); });
     let weak = w.as_weak();
     w.on_act(move || {
-        let Some(w) = weak.upgrade() else { return }; if w.get_busy() { return; } if w.get_ready() { open(); let _ = slint::quit_event_loop(); return; } w.set_busy(true); w.set_trouble("".into());
+        let Some(w) = weak.upgrade() else { return }; if w.get_busy() { return; } if w.get_ready() { open(); let _ = slint::quit_event_loop(); return; } w.set_trouble("".into());
+        let (names, which) = steps(remove, old); let said = (w.get_heading(), w.get_about()); w.set_steps(slint::ModelRc::from(names.iter().map(|n| slint::SharedString::from(*n)).collect::<Vec<_>>().as_slice())); w.set_step(0); w.set_hint("Press Yes when Windows asks".into());
+        w.set_heading(if remove { "Removing PcPiper".into() } else { format!("{} PcPiper {VERSION}", if old { "Updating to" } else { "Installing" }) }.into()); w.set_about("This takes a few seconds.".into()); w.set_busy(true);
+        let (at, stop) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false))); let show = { let (w, at, stop) = (w.as_weak(), at.clone(), stop.clone()); std::thread::spawn(move || follow(w, at, stop, names.len(), which)) };
         let desk = !remove && w.get_desktop_on(); let wish = (!old).then_some(Wish { background: w.get_background_on(), startup: w.get_background_on() && w.get_startup_on(), desktop: w.get_desktop_on() }); let start = (old && !remove).then(|| w.get_startup_on()); let (weak, history) = (w.as_weak(), w.get_history_on()); let get: Vec<&str> = [("Tor", w.get_tor_on()), ("Ovpn", w.get_ovpn_on()), ("Wire", w.get_wire_on())].into_iter().filter(|g| g.1 && !old && !remove).map(|g| g.0).collect();
         std::thread::spawn(move || {
-            let r = if remove { take_away(history) } else { put(wish, desk, start, &get).map(|_| counts()) };
+            let late = || { at.fetch_max(which[4], Relaxed); }; let r = if remove { take_away(history, &late) } else { put(wish, desk, start, &get, &late).map(|_| counts()) };
+            if r.is_ok() { at.store(names.len(), Relaxed); } else { stop.store(true, Relaxed); } let _ = show.join();
             let _ = weak.upgrade_in_event_loop(move |w| { w.set_busy(false); match r {
-                Ok(on) if !remove => { w.set_done(true); w.set_ready(true); w.set_heading(format!("PcPiper {VERSION} is ready").into()); w.set_about("Thank you for trying it.".into()); w.set_counts(if on { "It counts already, in the background." } else { "It counts as soon as you open it." }.into()); w.set_go("Open now".into()); w.set_leave("Later".into()); }
+                Ok(on) if !remove => { w.set_done(true); w.set_ready(true); w.set_heading(format!("PcPiper {VERSION} is ready").into()); w.set_about(if old { "You have the newest version." } else { "Thank you for trying it." }.into()); w.set_counts(if on { "It counts already, in the background." } else { "It counts as soon as you open it." }.into()); w.set_go("Open now".into()); w.set_leave("Later".into()); }
                 Ok(rest) => { w.set_done(true); w.set_leave("Close".into()); w.set_go("".into()); w.set_heading("PcPiper is removed".into()); w.set_about(if rest { "Your history is still in this folder." } else { "Nothing of it is left." }.into()); if rest { w.set_place(backend::data_dir().display().to_string().into()); } }
-                Err(e) => w.set_trouble(e.into()),
+                Err(e) => { w.set_heading(said.0); w.set_about(said.1); w.set_trouble(e.into()); }
             } });
         });
     });
     middle(w.window()); w.show()?; middle(w.window()); round(w.window()); badge(w.window());
     // `PCPIPER_SETUP_PICTURE=first.png`: only a picture of the window, nothing is installed.
     #[cfg(debug_assertions)] if let Ok(to) = std::env::var("PCPIPER_SETUP_PICTURE") { if to.contains("first") { w.set_first(true); w.set_desk(false); } if to.contains("ready") { w.set_done(true); w.set_ready(true); w.set_counts("It counts already, in the background.".into()); w.set_go("Open now".into()); w.set_leave("Later".into()); } let w = w.as_weak(); slint::Timer::single_shot(std::time::Duration::from_millis(900), move || { if let Some(b) = w.upgrade().and_then(|w| w.window().take_snapshot().ok()) { let _ = std::fs::write(&to, b.as_bytes()); println!("{}x{}", b.width(), b.height()); } let _ = slint::quit_event_loop(); }); }
+    // `PCPIPER_SETUP_FILM=folder`, only into a test folder: it is done for real there, with a picture every 150 ms.
+    #[cfg(debug_assertions)] if let (Ok(to), Some(_)) = (std::env::var("PCPIPER_SETUP_FILM"), test_place()) {
+        fn shot(w: slint::Weak<SetupWindow>, to: String, n: usize) { slint::Timer::single_shot(Duration::from_millis(150), move || { let Some(u) = w.upgrade() else { return }; if let Ok(b) = u.window().take_snapshot() { let _ = std::fs::write(format!("{to}/{n:03}-{}x{}.raw", b.width(), b.height()), b.as_bytes()); } if n == 3 { u.invoke_act(); } if n > 45 { let _ = slint::quit_event_loop(); return; } shot(w, to, n + 1); }); }
+        shot(w.as_weak(), to, 0);
+    }
     slint::run_event_loop()?;
     Ok(Some(0))
 }
@@ -223,7 +250,7 @@ fn with_rights(args: &str) -> Result<(), String> {
 }
 
 /// Installs, or with no wish updates: then everything the person chose stays.
-fn put(wish: Option<Wish>, desk: bool, start: Option<bool>, get: &[&str]) -> Result<(), String> {
+fn put(wish: Option<Wish>, desk: bool, start: Option<bool>, get: &[&str], late: &dyn Fn()) -> Result<(), String> {
     if let Some(w) = wish {
         // A copy from before this installer may be open. Its history comes along.
         close(WINDOW, CLOSE)?; bring()?;
@@ -234,7 +261,7 @@ fn put(wish: Option<Wish>, desk: bool, start: Option<bool>, get: &[&str]) -> Res
         if wish.is_some() { s.set("asks", "true").map_err(|e| e.to_string())?; }
     }
     with_rights(&format!("place {}", process::me().0))?;
-    begin(start)?;
+    late(); begin(start)?;
     let [menu, at] = links(); link(&menu.ok_or("Windows did not say where the Start menu is.")?, &exe(), &home())?;
     // A shortcut that was there leads to the new place; one that was not wanted is not made.
     if let Some(d) = at.filter(|d| desk || wish.is_some_and(|w| w.desktop) || d.is_file()) { link(&d, &exe(), &home())?; }
@@ -273,10 +300,10 @@ fn place(me: &Path, who: &str) -> Result<(), String> {
     if !is_person(who) { return Err("Windows did not say who you are.".into()); }
     let (home, exe) = (home(), exe()); let new = std::fs::read(me).map_err(say("The file could not be read"))?;
     std::fs::create_dir_all(&home).map_err(say("The folder could not be made"))?;
-    close(WINDOW, CLOSE)?; close(HELPER, CLOSE_HELPER)?;
+    step(1); close(WINDOW, CLOSE)?; close(HELPER, CLOSE_HELPER)?; step(2);
     // First all of it beside the old one, so a full disk never leaves half a program.
     update::put(&exe, &new)?;
-    if test_place().is_none() { if let Err(e) = enter(&exe, &home).and_then(|_| task(&exe, &home, who)) { update::back(&exe); return Err(e); } }
+    step(3); if test_place().is_none() { if let Err(e) = enter(&exe, &home).and_then(|_| task(&exe, &home, who)) { update::back(&exe); return Err(e); } }
     let _ = std::fs::remove_file(home.join("PcPiper.old"));
     Ok(())
 }
@@ -324,8 +351,8 @@ fn reg(name: &str, kind: u32, data: *const core::ffi::c_void, size: u32) -> Resu
 }
 
 /// True: the history is still there.
-fn take_away(history: bool) -> Result<bool, String> {
-    with_rights("unplace")?;
+fn take_away(history: bool, late: &dyn Fn()) -> Result<bool, String> {
+    with_rights("unplace")?; late();
     // After a crash the proxy setting of Windows may still lead here. Another copy that runs keeps its own.
     if test_place().is_none() && !old_runs() && first(WINDOW) { tunnels::tidy(); }
     tools::tidy(); if test_place().is_none() { tray::forget(); }
@@ -335,8 +362,8 @@ fn take_away(history: bool) -> Result<bool, String> {
 }
 /// With the rights: everything that `place` made, and the rules that stay without the program.
 fn unplace() -> Result<(), String> {
-    let (home, exe) = (home(), exe()); close(WINDOW, CLOSE)?; close(HELPER, CLOSE_HELPER)?;
-    if test_place().is_none() { let _ = schtasks(&["/delete", "/tn", TASK, "/f"]); let _ = wall::forget(); let _ = whoisthere_core::hosts::off(); }
+    let (home, exe) = (home(), exe()); step(1); close(WINDOW, CLOSE)?; close(HELPER, CLOSE_HELPER)?; step(2);
+    if test_place().is_none() { let _ = schtasks(&["/delete", "/tn", TASK, "/f"]); let _ = wall::forget(); let _ = whoisthere_core::hosts::off(); let _ = whoisthere_core::hosts::mine(&[]); let _ = whoisthere_core::win::pages::put(&[]); }
     for f in ["PcPiper.old", "PcPiper.new"] { let _ = std::fs::remove_file(home.join(f)); } let _ = std::fs::remove_dir_all(waiting());
     if exe.is_file() {
         if std::env::current_exe().is_ok_and(|me| same(&me, &exe)) {

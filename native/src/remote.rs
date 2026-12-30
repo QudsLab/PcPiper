@@ -56,7 +56,7 @@ mod tests {
     #[test]
     fn sends_these_numbers_and_nothing_else() {
         let p = |app: &str, title: &str, cpu: f64| Proc { pid: 7, app: app.into(), title: title.into(), name: "x.exe".into(), path: r"C:\Users\somebody\secret\x.exe".into(), cpu, ram: 100 << 20, ..Default::default() };
-        let mut s = Snapshot { ts: 5, traffic: Traffic::On, host: Host { cpu: 12.34, ram_used: 1 << 30, ram_total: 4 << 30, ..Default::default() }, volumes: vec![Volume { name: "C:".into(), label: "Private".into(), format: String::new(), disk: None, total: 10, used: 4 }], procs: vec![p("a", "Editor", 1.0), p("a", "Editor", 2.0), p("b", "", 9.0)], conns: vec![] };
+        let mut s = Snapshot { frames: vec![], ping: None, ts: 5, traffic: Traffic::On, host: Host { cpu: 12.34, ram_used: 1 << 30, ram_total: 4 << 30, ..Default::default() }, volumes: vec![Volume { name: "C:".into(), label: "Private".into(), format: String::new(), disk: None, total: 10, used: 4 }], procs: vec![p("a", "Editor", 1.0), p("a", "Editor", 2.0), p("b", "", 9.0)], conns: vec![] };
         for i in 0..30 { s.procs.push(p(&format!("n{i}"), "Small", 0.0)); }
         let v = numbers(&s, "Box"); let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" ");
         assert_eq!(keys(&v), "apps at host name system v version volumes"); assert_eq!(keys(&v["host"]), "battery disk graphics hottest memory memory_gb processor received sent up_secs"); assert_eq!((keys(&v["apps"][0]), keys(&v["volumes"][0])), ("memory_mb name processor received sent".into(), "free name size".into()));

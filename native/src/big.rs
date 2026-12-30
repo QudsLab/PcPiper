@@ -1,7 +1,7 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The large window: what it asks for and what its buttons do. How it looks and counts is in `pcpiper_ui`.
 use crate::*;
-use pcpiper_ui::{kit::{art_bytes, decode}, look, shell::{Look, Shell, Win}, traffic::{Event, Talk, Traffic, RANGES}};
+use pcpiper_ui::{kit::{art_bytes, decode}, look, shell::{kept, Look, Shell, Win}, traffic::{Event, Talk, Traffic, RANGES}};
 use slint::Image;
 use std::{cell::{Cell, RefCell}, collections::HashSet, time::{Instant, SystemTime, UNIX_EPOCH}};
 
@@ -68,7 +68,7 @@ fn wishes(w: &BigWindow) {
         Win::Minimize => win.set_minimized(true),
         Win::Maximize => win.set_maximized(!win.is_maximized()),
         Win::Close => { let _ = w.hide(); closed(w); }
-        Win::Full(on) => win.set_fullscreen(on),
+        // From a window that already fills the screen Windows would not go further, so it is made smaller first, and large again afterwards.
         Win::Look => {}
     } }
 }
@@ -108,8 +108,10 @@ fn tick(w: slint::Weak<BigWindow>, after: Duration) {
         if b.get_page() == 0 {
             let size = (b.get_graph_width(), b.get_graph_height(), win.scale_factor());
             if GRAPH.replace(size) != size { with(&b, |p, w| p.window_changed(w)); }
-            let rest = shell(|s| s.rest()).unwrap_or(0.0); next = next.min(with(&b, |p, w| p.paint(w, clock())).unwrap_or(Duration::from_millis(50)).max(Duration::from_secs_f64(rest)));
+            let rest = shell(|s| s.rest()).unwrap_or(0.0); // Under a picture that comes nobody sees it. When its own picture is taken it stands as it will be.
+            let (rides, bare) = shell(|s| (s.riding(), s.bares())).unwrap_or_default(); if !rides { next = next.min(with(&b, |p, w| { if bare { p.settle(); } p.paint(w, clock()) }).unwrap_or(Duration::from_millis(50)).max(Duration::from_secs_f64(rest))); }
         }
+        if let Some(wait) = shell(|s| s.caught(&b, clock())).flatten() { DUE.set(Some(Instant::now() + wait)); next = wait; }
         #[cfg(debug_assertions)] watch.end();
         tick(w.clone(), next.max(Duration::from_millis(1)));
     }));
@@ -123,7 +125,7 @@ impl Watch {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); let on = *ON.get_or_init(|| std::env::var_os("PCPIPER_WATCH").is_some());
         let began = Instant::now(); if on { if let Some(l) = LASTS.get() { let late = began.saturating_duration_since(l); if late > Duration::from_millis(30) { eprintln!("WATCH page {page} screen {} ms", late.as_millis()); } } } Watch { began, page, on }
     }
-    fn end(self) { if !self.on { return; } { thread_local! { static SINCE: Cell<Option<Instant>> = const { Cell::new(None) }; } let on = shell(|s| s.loads()).unwrap_or(false); match SINCE.get() { None if on => SINCE.set(Some(self.began)), Some(t) if !on => { eprintln!("WATCH page {} waited {} ms", self.page, t.elapsed().as_millis()); SINCE.set(None); } _ => {} } } let t = self.began.elapsed(); if t > Duration::from_millis(20) { eprintln!("WATCH page {} draw {} ms", self.page, t.as_millis()); } }
+    fn end(self) { if !self.on { return; } { thread_local! { static SINCE: Cell<Option<Instant>> = const { Cell::new(None) }; } let on = shell(|s| s.loads()).unwrap_or(false); match SINCE.get() { None if on => SINCE.set(Some(self.began)), Some(t) if !on => { eprintln!("WATCH page {} waited {} ms", self.page, t.elapsed().as_millis()); SINCE.set(None); } _ => {} } } let t = self.began.elapsed(); if t > Duration::from_millis(if shell(|s| s.moving()).unwrap_or(false) { 0 } else { 20 }) { eprintln!("WATCH page {} draw {} ms", self.page, t.as_millis()); } }
 }
 #[cfg(debug_assertions)]
 thread_local! { static LASTS: Cell<Option<Instant>> = const { Cell::new(None) }; }
@@ -165,7 +167,7 @@ pub fn prepare(w: &BigWindow, small: slint::Weak<SmallWindow>, tell: mpsc::Sende
             tick(w.as_weak(), Duration::from_millis(4));
         } });
     } } }
-    on!(on_choose_range, |p, w, i| { p.choose_range(w, i as usize); true });
+    on!(on_choose_range, |p, w, i| { shell(|s| s.fade_time(w, clock())); DUE.set(None); p.choose_range(w, i as usize); true });
     on!(on_resume, |p, w| { p.resume(w); true });
     on!(on_narrow, |p, w, col, key| { p.narrow(w, col as usize, key.to_string()); false });
     on!(on_point, |p, w, what, x| p.point(w, what, x));
@@ -173,11 +175,12 @@ pub fn prepare(w: &BigWindow, small: slint::Weak<SmallWindow>, tell: mpsc::Sende
     on!(on_slide, |p, w, what, x| p.slide(w, what, x));
     on!(on_whole, |p, w| { p.whole(w); true });
 }
-pub struct Work { w: slint::Weak<BigWindow>, asked: Option<(Wish, Instant)>, waves: Option<(f64, Instant)>, events: Option<Instant>, had: HashSet<String> }
+pub struct Work { w: slint::Weak<BigWindow>, asked: Option<(Wish, Instant)>, waves: Option<(f64, Instant)>, events: Option<Instant>, had: HashSet<String>, began: Option<Instant> }
 impl Work {
-    pub fn new(w: slint::Weak<BigWindow>) -> Work { Work { w, asked: None, waves: None, events: None, had: HashSet::new() } }
+    pub fn new(w: slint::Weak<BigWindow>) -> Work { Work { w, asked: None, waves: None, events: None, had: HashSet::new(), began: None } }
     /// False: the windows are gone.
     pub fn show(&mut self, s: &Snapshot, live: &[Point], to: f64) -> bool {
+        if self.began.is_none_or(|at| at.elapsed() >= Duration::from_secs(if pcpiper_ui::shell::BEGAN.load(Relaxed) > 0 { 3600 } else { 30 })) { self.began = Some(Instant::now()); began(); }
         let wish = *WISH.lock().unwrap();
         let counted = s.traffic == whoisthere_core::model::Traffic::On;
         let shot = s.clone();
@@ -192,14 +195,14 @@ impl Work {
             self.asked = Some((wish, Instant::now()));
             let (points, step, to, part) = if now { (live.to_vec(), 0.5, to, false) } else { history(wish) };
             let end = if now { clock() - 1.9 } else { to };
-            let (a, b) = wish.chosen.unwrap_or((end - wish.range * (1.0 - wish.part.0), end - wish.range * (1.0 - wish.part.1)));
+            let (a, b) = wish.chosen.unwrap_or({ let wide = kept(wish.range as i64, end) as f64; (end - wide * (1.0 - wish.part.0), end - wide * (1.0 - wish.part.1)) });
             let talks = match ask(&Request::Talks { from: a.floor() as i64, to: b.ceil() as i64, app: None }) { Ok(Reply::Talks(l)) => l, _ => vec![] };
             let talks: Vec<Talk> = talks.into_iter().map(|t| Talk { app: t.app, title: t.title, path: t.path, remote: t.remote, country: t.country, port: t.port, udp: t.udp, rx: t.rx, tx: t.tx }).collect();
             news = Some((points, step, to, part, talks));
         }
         let waves = (counted && due(&self.waves, if now { 3 } else { 30 })).then(|| {
             self.waves = Some((wish.range, Instant::now()));
-            match ask(&Request::Waves { secs: wish.range as i64, lines: false, app: None }) { Ok(Reply::Waves(m)) => m.into_iter().map(|(k, v)| (k, v.into_iter().map(|p| p.map(f64::from)).collect())).collect(), _ => std::collections::HashMap::<String, Vec<[f64; 2]>>::new() }
+            match ask(&Request::Waves { secs: kept(wish.range as i64, clock()), lines: false, app: None }) { Ok(Reply::Waves(m)) => m.into_iter().map(|(k, v)| (k, v.into_iter().map(|p| p.map(f64::from)).collect())).collect(), _ => std::collections::HashMap::<String, Vec<[f64; 2]>>::new() }
         });
         let events = self.events.is_none_or(|at| at.elapsed() >= Duration::from_secs(5)).then(|| {
             self.events = Some(Instant::now());
@@ -216,19 +219,26 @@ impl Work {
             w.set_down(pcpiper_ui::text::rate(rx).into()); w.set_up(pcpiper_ui::text::rate(tx).into());
             with(&w, |p, w| {
                 p.icons.extend(icons.into_iter().map(|(k, b)| (k, Image::from_rgba8(b)))); p.flags.extend(flags.into_iter().map(|(k, b)| (k, Image::from_rgba8(b))));
-                if let Some((points, step, to, part, talks)) = news { p.history(w, wish, points, step, to, part); p.talks(w, talks, counted); }
+                if let Some((points, step, to, part, talks)) = news { if !part && wish.range <= 600.0 { shell(|s| s.before(points.clone())); } p.history(w, wish, points, step, to, part); p.talks(w, talks, counted); if wish.range == WISH.lock().unwrap().range { shell(|s| s.fade_news()); } }
                 if let Some(m) = waves { p.waves(w, m); }
                 if let Some(l) = events { p.events(l); }
             });
         }).is_ok()
     }
 }
+/// Finds out when the first numbers were written down: roughly in the whole year, then closer.
+fn began() {
+    let first = |secs: i64| match ask(&Request::History { secs, app: None }) { Ok(Reply::History(h)) => h.points.first().map(|p| (p.ts as i64, h.to - p.ts as i64 + h.step)), _ => None };
+    // In the first minutes nothing stands in the numbers of the year yet.
+    let Some((at, secs)) = first(366 * 86400).or_else(|| first(86400)) else { return };
+    pcpiper_ui::shell::BEGAN.store(first(secs).map_or(at, |f| f.0), Relaxed);
+}
 /// A long time in minutes. When only a short part of it is looked at, every sample of that part.
 fn history(w: Wish) -> (Vec<Point>, f64, f64, bool) {
     let end = clock();
-    let (a, b) = (end - w.range * (1.0 - w.part.0), end - w.range * (1.0 - w.part.1));
+    let (a, b) = { let wide = kept(w.range as i64, end) as f64; (end - wide * (1.0 - w.part.0), end - wide * (1.0 - w.part.1)) };
     if b - a <= 7200.0 && w.range > 7200.0 && a > end - pcpiper_ui::shell::FINE_DAYS.load(Relaxed) as f64 * 86400.0 {
         if let Ok(Reply::History(h)) = ask(&Request::Fine { from: a, to: b }) { if h.points.len() > 5 { return (h.points.iter().map(point).collect(), h.step as f64, end, true); } }
     }
-    match ask(&Request::History { secs: w.range as i64, app: None }) { Ok(Reply::History(h)) => (h.points.iter().map(point).collect(), h.step as f64, h.to as f64, false), _ => (vec![], 60.0, end, false) }
+    match ask(&Request::History { secs: kept(w.range as i64, end), app: None }) { Ok(Reply::History(h)) => (h.points.iter().map(point).collect(), h.step as f64, h.to as f64, false), _ => (vec![], 60.0, end, false) }
 }

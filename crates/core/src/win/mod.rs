@@ -7,6 +7,7 @@ pub mod fetch;
 pub mod line;
 pub mod lan;
 pub mod net;
+pub mod pages;
 pub mod perf;
 pub mod process;
 pub mod proxy;

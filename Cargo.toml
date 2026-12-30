@@ -24,11 +24,15 @@ features = [
     "Win32_System_Services", "Win32_System_Time", "Win32_System_Com",
     "Win32_System_Diagnostics_Etw", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_NetManagement", "Win32_NetworkManagement_Dns",
     "Win32_NetworkManagement_Ndis", "Win32_NetworkManagement_WiFi", "Win32_Security_ExtensibleAuthenticationProtocol", "Win32_System_RemoteDesktop", "Win32_NetworkManagement_WindowsFilteringPlatform", "Win32_System_Rpc", "Win32_System_ProcessStatus", "Win32_Security_Cryptography", "Win32_Networking_WinSock", "Win32_Networking_WinInet", "Win32_Networking_WinHttp", "Win32_Security_WinTrust", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_System_LibraryLoader",
-    "Win32_System_Registry", "Win32_System_Power", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Devices_Display", "Win32_UI_ColorSystem", "Win32_Globalization",
+    "Win32_System_Registry", "Win32_System_Power", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Devices_Display", "Win32_UI_ColorSystem", "Win32_UI_Magnification", "Win32_Globalization",
 ]
 
 [profile.dev]
 debug = "line-tables-only"
+
+# What moves is drawn in here, sixty times a second also while it is being built.
+[profile.dev.package.pcpiper-ui]
+opt-level = 3
 
 [profile.dev.package."*"]
 opt-level = 2

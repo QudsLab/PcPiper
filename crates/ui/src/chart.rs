@@ -71,7 +71,6 @@ pub fn wave(v: &[[f64; 2]], size: (f32, f32), scale: f32, kind: Kind, c: Colours
     if let Some(r) = Rect::from_xywh(0.0, base, w, 1.0 / scale) { m.fill_rect(r, &paint(c.line, 255), by, None); }
     let most = v.iter().map(|p| if kind == Kind::Line { p[0].max(p[1]) } else { p[0] + p[1] }).fold(1.0, f64::max);
     let high = |q: f64| if q > 0.0 { ((q / most) as f32 * (base - 2.0)).max(1.5) } else { 0.0 };
-    let colours = [c.rx, c.tx];
     if kind == Kind::Line {
         if v.len() < 2 { return image(&m); }
         let lines = [0, 1].map(|i| {
@@ -89,12 +88,12 @@ pub fn wave(v: &[[f64; 2]], size: (f32, f32), scale: f32, kind: Kind, c: Colours
     }
     let step = w / v.len().max(1) as f32;
     let wide = (step * 0.62).min(5.0).max(1.5);
-    let mut bars = [PathBuilder::new(), PathBuilder::new()];
+    let inks = inks(c); let mut bars: Vec<PathBuilder> = inks.iter().map(|_| PathBuilder::new()).collect(); let n = inks.len() / 2;
     for (k, p) in v.iter().enumerate() {
         let mut y = base;
-        for i in [0, 1] { let tall = high(p[i]); if tall > 0.0 { rounded(&mut bars[i], k as f32 * step + (step - wide) / 2.0, y - tall, wide, tall, (wide / 2.0).min(1.5)); y -= tall + 1.0; } }
+        for i in [0, 1] { let tall = high(p[i]); if tall > 0.0 { rounded(&mut bars[i * n + k % n], k as f32 * step + (step - wide) / 2.0, y - tall, wide, tall, (wide / 2.0).min(1.5)); y -= tall + 1.0; } }
     }
-    for (b, colour) in bars.into_iter().zip(colours) { if let Some(p) = b.finish() { m.fill_path(&p, &paint(colour, 255), FillRule::Winding, by, None); } }
+    for (b, colour) in bars.into_iter().zip(inks) { if let Some(p) = b.finish() { m.fill_path(&p, &paint(colour, 255), FillRule::Winding, by, None); } }
     image(&m)
 }
 /// A box on whole pixels: thin ones stay sharp.
@@ -108,13 +107,15 @@ fn grid(m: &mut Pixmap, v: &[[f64; 2]], scale: f32, c: Colours, least: f64) {
     let (n, rows) = ((m.width() as f32 / s) as usize, (m.height() as f32 / s) as usize);
     let (left, most) = ((m.width() as f32 - n as f32 * s) / 2.0, v.iter().map(|p| p[0] + p[1]).fold(least, f64::max));
     let lit = |q: f64| if q > 0.0 { ((q / most * rows as f64).round() as usize).max(1) } else { 0 };
-    let mut dots = [PathBuilder::new(), PathBuilder::new(), PathBuilder::new()];
+    let mut inks = inks(c); let many = inks.len() / 2; inks.push(c.grid); let mut dots: Vec<PathBuilder> = inks.iter().map(|_| PathBuilder::new()).collect();
     for k in 0..n {
         let [a, b] = v.get(k * v.len() / n).map_or([0, 0], |p| p.map(lit));
-        for r in 0..rows { dots[if r < a { 0 } else if r < a + b { 1 } else { 2 }].push_circle(left + (k as f32 + 0.5) * s, m.height() as f32 - (r as f32 + 0.5) * s, s * 0.3); }
+        for r in 0..rows { dots[if r < a { k % many } else if r < a + b { many + k % many } else { 2 * many }].push_circle(left + (k as f32 + 0.5) * s, m.height() as f32 - (r as f32 + 0.5) * s, s * 0.3); }
     }
-    for (b, colour) in dots.into_iter().zip([c.rx, c.tx, c.grid]) { if let Some(p) = b.finish() { m.fill_path(&p, &paint(colour, 255), FillRule::Winding, Transform::identity(), None); } }
+    for (b, colour) in dots.into_iter().zip(inks) { if let Some(p) = b.finish() { m.fill_path(&p, &paint(colour, 255), FillRule::Winding, Transform::identity(), None); } }
 }
+/// The colours of bars and dots: those of received, then as many of sent.
+fn inks(c: Colours) -> Vec<u32> { match c.fx.ramps.filter(|_| c.fx.many) { Some(r) => r.iter().flat_map(|l| l.iter().skip(1).take(3).copied()).collect(), None => vec![c.rx, c.tx] } }
 fn rounded(b: &mut PathBuilder, x: f32, y: f32, w: f32, h: f32, r: f32) {
     let r = r.min(h / 2.0);
     b.move_to(x + r, y); b.line_to(x + w - r, y); b.quad_to(x + w, y, x + w, y + r); b.line_to(x + w, y + h - r); b.quad_to(x + w, y + h, x + w - r, y + h);

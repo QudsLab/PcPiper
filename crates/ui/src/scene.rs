@@ -52,7 +52,17 @@ impl Tones {
     /// Behind the one of several that is chosen, so it is found at once.
     pub fn lit(&self) -> u32 { thin(self.rx, if self.dark { 0.26 } else { 0.2 }) }
     /// Words on the colour of received.
-    pub fn on_rx(&self) -> u32 { let f = |s: u32| (self.rx >> s & 255) as f32; if f(16) * 0.299 + f(8) * 0.587 + f(0) * 0.114 > 150.0 { 0xff0c0c0d } else { 0xffffffff } }
+    /// The round part of a switch. White is too bright on dark: there it is quiet while off, and dark on the colour while on.
+    pub fn knob(&self, on: bool) -> u32 { if !self.dark { 0xffffffff } else if !on { self.soft } else if look::contrast(self.page, self.track()) >= 3.0 { self.page } else { self.body } }
+    /// Behind what is chosen, and of the main button. Without colours on dark this is graphite: whole areas of white would blind.
+    pub fn fill(&self) -> u32 { if self.dark && self.bare { 0xff4f5359 } else { self.rx } }
+    /// The same under the pointer.
+    pub fn fill_over(&self) -> u32 { if self.dark && self.bare { 0xff62666d } else { { let c = self.rx; let f = |s: u32| (((c >> s & 255) as f32 * 0.88) as u32) << s; 0xff00_0000 | f(16) | f(8) | f(0) } } }
+    /// Behind the round part of a switch that is on.
+    pub fn track(&self) -> u32 { if self.dark && self.bare { 0xff8f949b } else { self.rx } }
+    /// A button that matters most and a tick: its colour, the same under the pointer, and the words on it.
+    pub fn main(&self) -> (u32, u32, u32) { if self.dark { (self.fill(), self.fill_over(), self.on_fill()) } else { (self.ink, self.body, self.page) } }
+    pub fn on_fill(&self) -> u32 { let c = self.fill(); let f = |s: u32| (c >> s & 255) as f32; if f(16) * 0.299 + f(8) * 0.587 + f(0) * 0.114 > 150.0 { 0xff0c0c0d } else { 0xffffffff } }
     pub fn pair(&self) -> look::Colours { look::Colours { rx: self.rx & 0xff_ffff, tx: self.tx & 0xff_ffff, line: self.hair2 & 0xff_ffff, grid: self.grid & 0xff_ffff, fx: self.fx } }
 }
 pub fn thin(c: u32, part: f32) -> u32 { ((part.clamp(0.0, 1.0) * 255.0) as u32) << 24 | c & 0xff_ffff }
@@ -69,12 +79,12 @@ fn colour(c: u32) -> Color { Color::from_argb_encoded(c) }
 impl Piece { fn el(&self) -> El { El { x: self.r.x, y: self.r.y, w: self.r.w, h: self.r.h, fill: colour(self.fill), line: colour(self.line), round: self.round, thick: self.thick, text: self.text.as_str().into(), size: self.size, font: self.font as i32, ink: colour(self.ink), align: self.align as i32, wrap: self.wrap, pic: self.pic.i.clone(), drawn: self.pic.n != 0, sharp: self.sharp, tint: colour(self.tint), say: self.say.as_str().into(), key: self.key, on: self.on, frost: self.frost } } }
 
 #[derive(Clone, Copy, Default)]
-struct Hit { id: Id, r: R, cursor: u8 }
+pub(crate) struct Hit { id: Id, r: R, cursor: u8 }
 /// What the pointer does to something.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Touch { pub over: bool, pub click: bool, pub held: bool, pub twice: bool, /** The other button. */ pub right: bool }
 #[derive(Clone, PartialEq, Default)]
-struct Field { id: Id, r: R, hint: String, secret: bool, stamp: i32, wanted: bool }
+pub(crate) struct Field { id: Id, r: R, hint: String, secret: bool, stamp: i32, wanted: bool }
 struct Kept { stamp: u64, pic: Pic, used: u64 }
 struct Shown { r: R, els: Vec<Piece>, model: Rc<VecModel<El>> }
 
@@ -88,14 +98,14 @@ pub struct Ui {
     pub kinds: std::collections::BTreeMap<String, Kind>, pub rekind: bool,
     /// How long lists were the last time.
     talls: HashMap<Id, f32>, /** Where the mark behind a choice is on its way to the chosen one: place, width, when. */ pub glide: HashMap<Id, (f32, f32, f64)>, /** Since when something is on its way, and when that was last shown. */ pub loading: (f64, f64),
-    layers: Vec<(R, Vec<Piece>)>, stack: Vec<usize>, hits: Vec<Hit>, old: Vec<Hit>, spots: Vec<Id>, scrolls: Vec<(Id, R, f32)>, opened: Vec<(usize, f32, R)>, offs: HashMap<Id, f32>,
+    pub(crate) layers: Vec<(R, Vec<Piece>)>, stack: Vec<usize>, /** One thing takes the place of another. */ pub fades: crate::fade::Fades, pub(crate) hits: Vec<Hit>, old: Vec<Hit>, pub(crate) spots: Vec<Id>, pub(crate) scrolls: Vec<(Id, R, f32)>, opened: Vec<(usize, f32, R)>, offs: HashMap<Id, f32>,
     began: Id, hot: Id, held: Id, /** The page asks something, and all behind it is soft. */ pub veiled: bool, /** The logo and what shines may move. */ pub moves: bool, /** The window is the one in use. */ pub front: bool, /** The colours of each kind of graph. */ pub own: [look::Colours; 6], /** The logo in the bar: it is on its way, since when, it has a reason to, and where it is drawn: layer, piece, place and size. */ pub roams: (bool, f64, bool), pub roam_at: Option<(usize, usize, R)>, clicked: Id, twice: Id, right: Id, focus: Id, inside: bool, ring: bool, grabbed: f32,
-    count: usize, fields: Vec<Field>, was: Vec<Field>, texts: HashMap<Id, (String, i32)>, wanted: Id,
+    count: usize, pub(crate) fields: Vec<Field>, was: Vec<Field>, texts: HashMap<Id, (String, i32)>, wanted: Id,
     /// What lies behind the sheets, and how many of them there are in this picture.
     pub back: Option<crate::texture::Back>, pub sheets: usize, /** How many grounds there were. */ pub laid: u32,
     /// The largest panel: under it the ground is left out.
     pub hole: R,
-    cache: HashMap<u64, Kept>, serial: u64, turn: u64, areas_was: Vec<R>,
+    cache: HashMap<u64, Kept>, pub(crate) serial: u64, pub(crate) turn: u64, areas_was: Vec<R>,
     shown: Vec<Shown>, top: Rc<VecModel<Layer>>, inputs: Rc<VecModel<Input>>, areas: Rc<VecModel<Area>>,
 }
 /// Where the bar of a list goes up and down, and how long it is. A little away from the ends, where a card is round.
@@ -103,7 +113,7 @@ fn rail(at: R, inside: f32) -> (R, f32) { let h = (at.h - 12.0).max(1.0); (r(at.
 
 impl Ui {
     pub fn new(w: &BigWindow) -> Ui {
-        let u = Ui { t: Tones::of("ash", "sky", ""), scale: 1.0, size: (0.0, 0.0), clock: 0.0, loading: (0.0, -9.0), mouse: (-1.0, -1.0), from: (0.0, 0.0), esc: false, enter: false, keys: String::new(), soon: 9.0, graph: Kind::Line, small: Kind::Bars, kinds: Default::default(), rekind: false, talls: HashMap::new(), glide: HashMap::new(), layers: vec![], stack: vec![], hits: vec![], old: vec![], spots: vec![], scrolls: vec![], opened: vec![], offs: HashMap::new(), began: 0, hot: 0, held: 0, veiled: false, own: Default::default(), roams: (true, 0.0, false), roam_at: None, moves: true, front: true, clicked: 0, twice: 0, right: 0, focus: 0, inside: false, ring: false, grabbed: 0.0,
+        let u = Ui { t: Tones::of("ash", "sky", ""), scale: 1.0, size: (0.0, 0.0), clock: 0.0, loading: (0.0, -9.0), mouse: (-1.0, -1.0), from: (0.0, 0.0), esc: false, enter: false, keys: String::new(), soon: 9.0, graph: Kind::Line, small: Kind::Bars, kinds: Default::default(), rekind: false, talls: HashMap::new(), glide: HashMap::new(), layers: vec![], stack: vec![], fades: crate::fade::Fades::of(w), hits: vec![], old: vec![], spots: vec![], scrolls: vec![], opened: vec![], offs: HashMap::new(), began: 0, hot: 0, held: 0, veiled: false, own: Default::default(), roams: (true, 0.0, false), roam_at: None, moves: true, front: true, clicked: 0, twice: 0, right: 0, focus: 0, inside: false, ring: false, grabbed: 0.0,
             count: 0, fields: vec![], was: vec![], texts: HashMap::new(), wanted: 0, back: None, laid: 0, sheets: 0, hole: R::default(), cache: HashMap::new(), serial: 0, turn: 0, areas_was: vec![], shown: vec![], top: Default::default(), inputs: Default::default(), areas: Default::default() };
         w.set_layers(ModelRc::from(u.top.clone())); w.set_inputs(ModelRc::from(u.inputs.clone())); w.set_areas(ModelRc::from(u.areas.clone()));
         u
@@ -112,7 +122,7 @@ impl Ui {
         self.scale = w.window().scale_factor();
         let s = w.window().size().to_logical(self.scale);
         self.size = (s.width, s.height); self.clock = clock; self.soon = 9.0; self.turn += 1; self.sheets = 0; self.veiled = false; self.hole = R::default();
-        self.roam_at = None; self.layers.clear(); self.hits.clear(); self.spots.clear(); self.scrolls.clear(); self.opened.clear(); self.fields.clear();
+        self.fades.begin(); self.roam_at = None; self.layers.clear(); self.hits.clear(); self.spots.clear(); self.scrolls.clear(); self.opened.clear(); self.fields.clear();
         self.stack.clear(); self.layer(r(0.0, 0.0, s.width, s.height));
     }
     /// Shows what was said since `begin`. True: something was pressed, so it has to be said once more.
@@ -147,7 +157,8 @@ impl Ui {
         self.old = std::mem::take(&mut self.hits);
         let was = self.hot; self.aim();
         w.set_cursor(self.old.iter().rev().find(|h| h.id == self.hot).map_or(0, |h| h.cursor as i32));
-        if self.turn % 240 == 0 { let t = self.turn; self.cache.retain(|_, k| t - k.used < 240); }
+        // Large pictures take megabytes, so they go soon after their page was left. Small ones may wait for it to come back.
+        if self.turn % 8 == 0 { let t = self.turn; self.cache.retain(|_, k| { let s = k.pic.i.size(); t - k.used < if s.width as u64 * s.height as u64 > 60_000 { 8 } else { 240 } }); }
         again || was != self.hot
     }
     fn aim(&mut self) { self.hot = if self.held != 0 { self.held } else if !self.inside { 0 } else { self.old.iter().rev().find(|h| h.r.has(self.mouse)).map_or(0, |h| h.id) }; }
@@ -197,6 +208,10 @@ impl Ui {
     pub fn layer(&mut self, at: R) { let at = self.even(at); self.layers.push((at, vec![])); self.count = self.layers.len(); self.stack.push(self.layers.len() - 1); }
     /// What a picture of the page belongs to: size, theme and ground.
     pub fn back_key(&self) -> (i32, i32, u32) { (self.size.0 as i32, self.size.1 as i32, self.t.page ^ self.t.rx.rotate_left(5) ^ (self.laid & 255) << 24) }
+    /// Somebody presses or types.
+    pub(crate) fn busy_hands(&self) -> bool { self.held != 0 || self.clicked != 0 || self.twice != 0 || self.right != 0 || self.esc || self.enter || !self.keys.is_empty() }
+    /// Everything over this layer was taken away.
+    pub(crate) fn cut_back(&mut self, layer: usize) { self.count = self.layers.len(); if let Some(i) = self.stack.iter().position(|l| *l == layer) { self.stack.truncate(i + 1); } }
     pub fn stack_top(&self) -> &usize { self.stack.last().unwrap() }
     pub fn close(&mut self) { if self.stack.len() > 1 { self.stack.pop(); } }
     /// A list that can be longer than its place. `f` gets the rectangle of all of it; what is outside is not made.
@@ -244,7 +259,7 @@ impl Ui {
     /// One point of the screen, however large its points are.
     fn one(&self) -> f32 { self.scale.floor().max(1.0) / self.scale }
     /// Edges lie on whole points of the screen: between two of them a border would be thick on one side and thin on the other.
-    fn even(&self, a: R) -> R { let k = self.scale; let f = |v: f32| (v * k).round() / k; let (x, y) = (f(a.x), f(a.y)); r(x, y, f(a.x + a.w) - x, f(a.y + a.h) - y) }
+    pub(crate) fn even(&self, a: R) -> R { let k = self.scale; let f = |v: f32| (v * k).round() / k; let (x, y) = (f(a.x), f(a.y)); r(x, y, f(a.x + a.w) - x, f(a.y + a.h) - y) }
     pub fn push(&mut self, mut p: Piece) -> bool {
         if p.frost || p.line >> 24 != 0 { p.r = self.even(p.r); } else if p.text.is_empty() && p.pic.n == 0 && (p.r.h == 1.0 || p.r.w == 1.0) { let one = self.one(); let e = self.even(p.r); p.r = r(e.x, e.y, if p.r.w == 1.0 { one } else { e.w }, if p.r.h == 1.0 { one } else { e.h }); }
         let l = self.at(); let b = l.0.both(&p.r); if b.w <= 0.0 || b.h <= 0.0 { return false; }
@@ -296,6 +311,8 @@ impl Ui {
     }
     /// Nothing under it can be touched.
     pub fn cover(&mut self, id: Id, at: R) -> Touch { self.hit_as(id, at, 0) }
+    /// The pointer is on it.
+    pub fn is_over(&self, id: Id) -> bool { self.hot == id }
     /// It was pressed just now.
     pub fn began(&self, id: Id) -> bool { self.began == id }
     /// The window has taken the pointer: it will not tell when it is let go.

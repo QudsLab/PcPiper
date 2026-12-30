@@ -7,7 +7,7 @@ export component Num inherits Text { font-family: Look.numbers; font-size: 11.5p
 export component Dot inherits Rectangle { width: 8px; height: 8px; border-radius: 4px; }
 
 export component IconButton inherits Rectangle {
-    in property <image> icon; in property <string> label; callback clicked;
+    in property <image> icon; in property <string> label; callback clicked; out property <bool> hovered: touch.has-hover;
     width: max(24px, Look.touch ? Look.hit : 0px); height: Look.hit; border-radius: 6px;
     background: touch.has-hover || focus.has-focus ? Look.hair2 : Look.raise;
     accessible-role: button; accessible-label: label; accessible-action-default => { root.clicked(); }
@@ -16,30 +16,8 @@ export component IconButton inherits Rectangle {
     touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
-export component Meter inherits Rectangle {
-    in property <float> share; in property <bool> hot;
-    height: 3px; border-radius: 1.5px; background: Look.grid;
-    Rectangle { x: 0px; height: 100%; width: parent.width * clamp(root.share, 0, 1); border-radius: 1.5px; background: root.hot ? Look.bad : Look.rx; animate width { duration: 300ms; easing: ease-out; } }
-}
-
-export struct Reading { name: string, value: string, share: float, hot: bool }
-
-export component Cell inherits Rectangle {
-    in property <Reading> reading; height: 23px;
-    accessible-role: text; accessible-label: reading.name + " " + reading.value;
-    Word { x: 0px; y: 0px; height: 16px; text: root.reading.name; }
-    Num { x: parent.width - self.width; y: 0px; height: 16px; text: root.reading.value; }
-    Meter { y: 20px; x: 0px; width: 100%; share: root.reading.share; hot: root.reading.hot; }
-}
-
-// Readings beside each other, as many columns as fit: two in the small window, two on a phone, more on a tablet.
-export component Cells inherits Rectangle {
-    in property <[Reading]> readings; in property <length> least: 96px;
-    property <length> gap: 16px; property <int> columns: max(1, floor((self.width + gap) / (least + gap)));
-    property <length> one: (self.width - (columns - 1) * gap) / columns;
-    height: readings.length == 0 ? 0px : ceil(readings.length / columns) * 31px - 8px;
-    for r[i] in root.readings: Cell { x: mod(i, root.columns) * (root.one + root.gap); y: floor(i / root.columns) * 31px; width: root.one; reading: r; }
-}
+// One thing the small window shows. `kind`: 0 both speeds, 1 the graph, 2 the busiest app, 3 a value with its bar, 4 the button that records. `under` a value: 0 a bar, 1 dots, 2 nothing.
+export struct Block { kind: int, x: length, y: length, w: length, h: length, name: string, value: string, share: float, hot: bool, ink: color, other: color, under: int }
 
 // Glass on the ground of the window. The ground behind it is blurred beforehand, so it only has to lie in the right place.
 export component Glass inherits Rectangle {
@@ -58,12 +36,12 @@ export component Panel inherits Rectangle { Glass { width: 100%; height: 100%; }
 export component Press inherits Rectangle {
     in property <string> text; in property <image> icon; in property <bool> loud; in property <bool> red; /** In a large window. */ in property <bool> big; callback clicked;
     width: line.preferred-width + (root.big ? 44px : 28px); height: max(root.big ? 44px : 32px, Look.touch ? Look.hit : 0px); border-radius: root.big ? 10px : 8px;
-    background: red ? (area.has-hover ? #d5394a : #c42b3a) : loud ? Look.ink : area.has-hover ? Look.raise : transparent;
+    background: red ? (area.has-hover ? #d5394a : #c42b3a) : loud ? Look.main : area.has-hover ? Look.raise : transparent;
     border-width: red || loud ? 0px : 1px; border-color: Look.hair2;
     accessible-role: button; accessible-label: text; accessible-action-default => { root.clicked(); }
     line := HorizontalLayout { alignment: center; spacing: 8px;
-        if root.icon.width > 0: VerticalLayout { alignment: center; Image { source: root.icon; colorize: root.red ? #fff : root.loud ? Look.page : Look.ink; width: 14px; height: 14px; } }
-        Word { text: root.text; font-size: root.big ? 16px : 14px; font-weight: 540; color: root.red ? #fff : root.loud ? Look.page : Look.ink; }
+        if root.icon.width > 0: VerticalLayout { alignment: center; Image { source: root.icon; colorize: root.red ? #fff : root.loud ? Look.on-main : Look.ink; width: 14px; height: 14px; } }
+        Word { text: root.text; font-size: root.big ? 16px : 14px; font-weight: 540; color: root.red ? #fff : root.loud ? Look.on-main : Look.ink; }
     }
     area := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
@@ -74,9 +52,9 @@ export component Pick inherits Rectangle {
     width: line.preferred-width + 6px; height: max(34px, Look.touch ? Look.hit : 0px); border-radius: 9px; background: Look.raise; border-width: 1px; border-color: Look.hair;
     line := HorizontalLayout { x: 3px; y: 3px; width: self.preferred-width; height: parent.height - 6px; spacing: 1px;
         for o[i] in root.options: Rectangle {
-            width: word.preferred-width + 22px; border-radius: 6px; background: root.chosen == i ? Look.rx : transparent; animate background { duration: 160ms; }
+            width: word.preferred-width + 22px; border-radius: 6px; background: root.chosen == i ? Look.fill : transparent; animate background { duration: 160ms; }
             accessible-role: button; accessible-label: o; accessible-action-default => { root.choose(i); }
-            word := Word { text: o; font-size: 13px; font-weight: root.chosen == i ? 540 : 400; color: root.chosen == i ? Look.on-rx : area.has-hover ? Look.ink : Look.soft; }
+            word := Word { text: o; font-size: 13px; font-weight: root.chosen == i ? 540 : 400; color: root.chosen == i ? Look.on-fill : area.has-hover ? Look.ink : Look.soft; }
             area := TouchArea { mouse-cursor: pointer; clicked => { root.choose(i); } }
         }
     }

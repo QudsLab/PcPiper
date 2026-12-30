@@ -35,11 +35,13 @@ pub fn answer(q: &Value) -> Result<Value, String> {
         std::thread::spawn(move || run(turn, &list));
     }
     if q == "stop" { TURN.fetch_add(1, Relaxed); state(|s| (s.on, s.phase, s.now) = (false, "", 0.0)); }
-    if q == "forget" { state(|s| s.last.clear()); keep("speeds", &json!([])); }
+    if q == "forget" { state(|s| s.last.clear()); keep("speeds", &json!([])); records::forget(); }
     let mut said = Value::Null;
     if let Some(on) = q["keep"].as_bool() { keep("speedKeep", &json!(on)); if on { records::send()?; said = json!("Your speed tests are on the server too."); } }
     if q == "load" { said = json!(match records::load()? { 0 => "The server has no other tests of you.".to_string(), 1 => "One test was loaded.".into(), n => format!("{n} tests were loaded.") }); }
-    let keeps = records::on(); Ok(state(|s| json!({ "keeps": keeps, "said": said, "mean": s.mean, "peak": s.peak, "on": s.on, "at": s.list.get(s.at), "list": s.list, "phase": s.phase, "part": s.since.map_or(0.0, |t| (t.elapsed().as_secs_f64() / match s.phase { "down" => DOWN, "up" => UP, _ => 2.0 }).min(1.0)), "now": s.now, "curve": s.curve, "results": s.results, "middle": middle(&s.results), "last": s.last, "provider": s.provider })))
+    // What the places said in one of the tests from before.
+    let places = q["places"].as_i64().map(|ts| json!({ ts.to_string(): records::places(ts) }));
+    let keeps = records::on(); Ok(state(|s| json!({ "places": places, "keeps": keeps, "said": said, "mean": s.mean, "peak": s.peak, "on": s.on, "at": s.list.get(s.at), "list": s.list, "phase": s.phase, "part": s.since.map_or(0.0, |t| (t.elapsed().as_secs_f64() / match s.phase { "down" => DOWN, "up" => UP, _ => 2.0 }).min(1.0)), "now": s.now, "curve": s.curve, "results": s.results, "middle": middle(&s.results), "last": s.last, "provider": s.provider })))
 }
 /// What the line most likely can do: the middle of all that answered.
 fn middle(r: &serde_json::Map<String, Value>) -> Value {
@@ -60,8 +62,8 @@ fn run(turn: u32, list: &[String]) {
         let r = find(place).and_then(|p| { belongs(&p.down.iter().chain(p.up.iter().map(|u| &u.0)).chain([&p.ping]).map(|u| u.split("://").last().unwrap_or("").split('/').next().unwrap_or("").to_string()).collect::<Vec<_>>()); measure(turn, i, &p) }); if !on() { return; }
         state(|s| { s.results.insert(place.clone(), match r { Ok(v) => v, Err(e) => json!({ "error": e.to_string() }) }); });
     }
-    let new = state(|s| { if !on() { return None; } (s.on, s.phase, s.now) = (false, "", 0.0); let m = middle(&s.results); (m["down"].is_number() || m["up"].is_number()).then(|| records::of(now(), &m, &s.results)) });
-    if let Some(t) = new { change(|l| l.push(t)); let _ = records::send(); }
+    let new = state(|s| { if !on() { return None; } (s.on, s.phase, s.now) = (false, "", 0.0); let m = middle(&s.results); (m["down"].is_number() || m["up"].is_number()).then(|| (records::of(now(), &m, &s.results), s.results.clone())) });
+    if let Some((t, r)) = new { let ts = t["ts"].as_i64().unwrap_or(0); change(|l| l.push(t)); records::keep_places(ts, &r); let _ = records::send(); }
 }
 
 /// What goes to these hosts now is a speed test, and stands in every list under that name instead of ours.
@@ -114,8 +116,8 @@ fn flood(turn: u32, nth: usize, many: usize, secs: f64, phase: &'static str, pin
         }); }
         while on() {
             std::thread::sleep(Duration::from_secs_f64(1.0 / FINE)); let (t, b) = (from.elapsed().as_secs_f64(), bytes.load(Relaxed)); marks.push((t, b));
-            // The last second, so the line does not tremble.
-            let old = marks[marks.len().saturating_sub(FINE as usize + 1)]; let v = (b - old.1) as f64 * 8.0 / (t - old.0).max(0.05); if t > WARM + 0.5 { windows.push(v); } let from = marks.iter().copied().rfind(|m| m.0 <= WARM.min(t / 3.0)).unwrap_or(marks[0]); let mean = (b - from.1) as f64 * 8.0 / (t - from.0).max(0.1); state(|s| if TURN.load(Relaxed) == turn { (s.now, s.mean, s.peak) = (v, mean, windows.iter().copied().fold(mean, f64::max)); s.curve.push(json!([nth, (phase == "up") as u8, v.round()])); });
+            // The last second, so the line does not tremble. The start is in none of it, neither in the curve nor in the peak: at first only the memory of this computer fills, which looks faster than any line.
+            let old = marks[marks.len().saturating_sub(FINE as usize + 1)]; let v = (b - old.1) as f64 * 8.0 / (t - old.0).max(0.05); let counts = t >= WARM + 1.0; if counts { windows.push(v); } let from = marks.iter().copied().rfind(|m| m.0 <= WARM.min(t / 3.0)).unwrap_or(marks[0]); let mean = (b - from.1) as f64 * 8.0 / (t - from.0).max(0.1); state(|s| if TURN.load(Relaxed) == turn { (s.now, s.mean, s.peak) = (v, mean, windows.iter().copied().fold(mean, f64::max)); if counts { s.curve.push(json!([nth, (phase == "up") as u8, v.round()])); } });
             if t > 5.0 && b == 0 { break; }
         }
         waits.join().unwrap_or_default()
@@ -123,6 +125,8 @@ fn flood(turn: u32, nth: usize, many: usize, secs: f64, phase: &'static str, pin
     let end = marks[marks.len() - 1]; if end.1 == 0 { let w = why.into_inner().unwrap(); return Err(if w.is_empty() { "Nothing came through.".to_string() } else { w }.into()); }
     // Without the start. What stands still for a moment counts too: it is how the line is.
     let start = marks.iter().copied().rfind(|m| m.0 <= WARM.min(end.0 / 3.0)).unwrap_or(marks[0]); let mean = (end.1 - start.1) as f64 * 8.0 / (end.0 - start.0).max(0.1);
+    // On a very fast line it can be over before anything counts. Then the average is all there is.
+    if windows.is_empty() { windows.push(mean); state(|s| if TURN.load(Relaxed) == turn { for _ in 0..FINE as usize { s.curve.push(json!([nth, (phase == "up") as u8, mean.round()])); } }); }
     let m = windows.iter().sum::<f64>() / windows.len().max(1) as f64; let away = (windows.iter().map(|v| (v - m).powi(2)).sum::<f64>() / windows.len().max(1) as f64).sqrt();
     Ok(Flood { mean, peak: windows.iter().copied().fold(mean, f64::max), steady: if m > 0.0 { (1.0 - away / m).clamp(0.0, 1.0) } else { 0.0 }, used: end.1, ping: middle_of(waits) })
 }
@@ -157,7 +161,7 @@ mod tests {
         }); });
         unsafe { std::env::set_var("PCPIPER_SPEED", &base); } state(|s| s.last.clear()); assert!(answer(&json!({ "start": ["nobody"] })).is_err());
         answer(&json!({ "start": ["fast"] })).unwrap(); let mut seen = std::collections::HashSet::new(); let v = loop { let v = answer(&Value::Null).unwrap(); seen.insert(v["phase"].as_str().unwrap().to_string()); if v["on"] == false { break v; } std::thread::sleep(Duration::from_millis(60)); };
-        assert!(seen.contains("down") && seen.contains("up"), "{seen:?}"); let r = &v["results"]["fast"]; assert!(r["down"].as_f64().unwrap() > 1e6 && r["up"].as_f64().unwrap() > 1e6 && r["ping"].as_f64().unwrap() < 200.0, "{v}"); for k in ["low", "high", "connect", "ready", "peak_down", "peak_up", "steady", "ping_down", "used"] { assert!(r[k].as_f64().is_some_and(|v| v > 0.0), "{k} {r}"); } assert_eq!(r["loss"], 0.0); assert!(r["peak_down"].as_f64() >= r["down"].as_f64() && r["steady"].as_f64() <= Some(1.0)); assert!(v["curve"].as_array().unwrap().len() > 40);
+        assert!(seen.contains("down") && seen.contains("up"), "{seen:?}"); let r = &v["results"]["fast"]; assert!(r["down"].as_f64().unwrap() > 1e6 && r["up"].as_f64().unwrap() > 1e6 && r["ping"].as_f64().unwrap() < 200.0, "{v}"); for k in ["low", "high", "connect", "ready", "peak_down", "peak_up", "steady", "ping_down", "used"] { assert!(r[k].as_f64().is_some_and(|v| v > 0.0), "{k} {r}"); } assert_eq!(r["loss"], 0.0); assert!(r["peak_down"].as_f64() >= r["down"].as_f64() && r["steady"].as_f64() <= Some(1.0)); assert!(v["curve"].as_array().unwrap().len() > 25); { let l = v["curve"].as_array().unwrap(); for (way, k) in [(0, "peak_down"), (1, "peak_up")] { let top = l.iter().filter(|c| c[1] == way).filter_map(|c| c[2].as_f64()).fold(0.0, f64::max); assert!((top - r[k].as_f64().unwrap()).abs() <= 1.0 || top < r[k].as_f64().unwrap(), "the curve is never above its peak"); } } assert!(records::places(v["last"][0]["ts"].as_i64().unwrap()).is_null() || records::places(v["last"][0]["ts"].as_i64().unwrap())["fast"]["down"].is_number());
         // Stopped at once, and nothing of it is written down.
         answer(&json!({ "start": ["fast", "cloudflare"] })).unwrap(); std::thread::sleep(Duration::from_millis(400)); let v = answer(&json!("stop")).unwrap(); assert_eq!(v["on"], false); assert_eq!(v["last"].as_array().unwrap().len(), 1);
         let mut m = serde_json::Map::new(); for (k, d) in [("a", json!({ "down": 100.0, "up": 20.0 })), ("b", json!({ "down": 50.0, "up": null })), ("c", json!({ "error": "x" }))] { m.insert(k.into(), d); } let v = middle(&m); assert_eq!((v["down"].as_f64(), v["up"].as_f64(), v["n"].as_u64()), (Some(75.0), Some(20.0), Some(2)));

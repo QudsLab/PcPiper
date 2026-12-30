@@ -33,7 +33,10 @@ fn count(mut f: Flow, rx: u64, tx: u64) {
 #[derive(Debug)]
 pub enum Refused { NeedsAdmin, Other(String) }
 pub struct Listener { over: Arc<AtomicBool>, stop: Arc<AtomicBool>, #[cfg(target_os = "macos")] child: Arc<Mutex<std::process::Child>> }
-impl Listener { pub fn is_over(&self) -> bool { self.over.load(Relaxed) } }
+impl Listener { pub fn is_over(&self) -> bool { self.over.load(Relaxed) }
+    /// Nobody here tells how many pictures an app shows.
+    pub fn frames(&self, _: bool) {}
+}
 
 #[cfg(target_os = "linux")]
 impl Listener {

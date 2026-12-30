@@ -19,10 +19,26 @@ pub fn on() -> bool { setting("speedKeep") == true }
 pub fn of(ts: i64, m: &Value, results: &serde_json::Map<String, Value>) -> Value {
     let mut t = json!({ "ts": ts, "of": results.iter().filter(|r| r.1["down"].is_number()).map(|r| r.0).collect::<Vec<_>>() }); for k in NUMBERS { t[k] = m[k].clone(); } clean(&t).unwrap_or(t)
 }
+/// What each place said by itself. A test has much of it, so it stands in several settings, and only the page with the past tests asks for it.
+const PARTS: i64 = 16; const EACH: [&str; 5] = ["low", "high", "dns", "connect", "ready"];
+fn part(ts: i64) -> String { format!("speedPlaces{}", ts.rem_euclid(PARTS)) }
+fn said(v: &Value) -> Value {
+    let words = |k: &str, n: usize| v[k].as_str().map(|s| s.chars().filter(|c| !c.is_control()).take(n).collect::<String>()).filter(|s| !s.is_empty()); let mut o = json!({});
+    for (k, n) in [("server", 48), ("error", 160)] { if let Some(s) = words(k, n) { o[k] = json!(s); } } for k in NUMBERS.into_iter().chain(EACH) { if let Some(n) = number(&v[k]) { o[k] = n; } } o
+}
+/// One test more in its part, without those that are no longer in the list, and never more than fits.
+fn with(old: &Value, ts: i64, results: &serde_json::Map<String, Value>, there: impl Fn(i64) -> bool) -> Value {
+    let mut l: Vec<(i64, Value)> = old.as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.parse().ok()?, v.clone()))).filter(|t| t.0 != ts && there(t.0)).collect(); l.push((ts, results.iter().map(|(k, v)| (k.clone(), said(v))).collect::<serde_json::Map<_, _>>().into())); l.sort_by_key(|t| t.0);
+    loop { let v: Value = l.iter().map(|(t, v)| (t.to_string(), v.clone())).collect::<serde_json::Map<_, _>>().into(); if l.len() < 2 || v.to_string().len() < ROOM { return v; } l.remove(0); }
+}
+pub fn keep_places(ts: i64, results: &serde_json::Map<String, Value>) { let all: std::collections::HashSet<i64> = speed::tests().iter().filter_map(|t| t["ts"].as_i64()).collect(); keep(&part(ts), &with(&setting(&part(ts)), ts, results, |t| all.contains(&t))); }
+pub fn places(ts: i64) -> Value { setting(&part(ts))[ts.to_string()].clone() }
+pub fn forget() { for i in 0..PARTS { if setting(&part(i)).is_object() { keep(&part(i), &json!({})); } } }
+fn number(v: &Value) -> Option<Value> { v.as_f64().filter(|v| (0.0..1e13).contains(v)).map(|v| if v >= 1000.0 { json!(v.round() as i64) } else { json!((v * 1000.0).round() / 1000.0) }) }
 /// Only what belongs to a test, and only numbers that can be: also what a server sends is looked at like this.
 fn clean(t: &Value) -> Option<Value> {
     let mut o = json!({ "ts": t["ts"].as_i64().filter(|t| (1_600_000_000..5_000_000_000).contains(t))? });
-    for k in NUMBERS { if let Some(v) = t[k].as_f64().filter(|v| (0.0..1e13).contains(v)) { o[k] = if v >= 1000.0 { json!(v.round() as i64) } else { json!((v * 1000.0).round() / 1000.0) }; } }
+    for k in NUMBERS { if let Some(n) = number(&t[k]) { o[k] = n; } }
     if !o["down"].is_number() && !o["up"].is_number() { return None; }
     o["of"] = speed::PLACES.iter().filter(|p| t["of"].as_array().is_some_and(|l| l.iter().any(|x| x == *p))).copied().collect(); Some(o)
 }
@@ -64,6 +80,13 @@ mod tests {
         let t = of(1_700_000_000, &json!({ "down": 271_234_567.8, "up": Value::Null, "ping": 9.41239, "server": "x", "n": 1 }), &r);
         assert_eq!(t, json!({ "ts": 1_700_000_000, "down": 271_234_568, "ping": 9.412, "of": ["fast"] }));
         for bad in [json!({ "ts": 1_700_000_000 }), json!({ "ts": 5, "down": 1.0 }), json!({ "ts": "x", "down": 1.0 }), json!({ "ts": 1_700_000_000, "down": -1.0 }), json!("x")] { assert!(clean(&bad).is_none(), "{bad}"); }
+    }
+    #[test]
+    fn each_place_keeps_what_it_said() {
+        let r = |d: f64| -> serde_json::Map<String, Value> { [("fast".to_string(), json!({ "down": d, "low": 3.14159, "server": "Netflix,\u{7} Berlin", "other": 1 })), ("speedtest".into(), json!({ "error": "x".repeat(900) }))].into_iter().collect() };
+        let v = with(&Value::Null, 32, &r(5.0), |_| true); assert_eq!(v["32"]["fast"], json!({ "down": 5.0, "low": 3.142, "server": "Netflix, Berlin" })); assert_eq!(v["32"]["speedtest"]["error"].as_str().unwrap().len(), 160);
+        // One that left the list goes from here too, and a part never becomes too long for a setting.
+        assert!(with(&v, 48, &r(6.0), |t| t != 32)["32"].is_null()); let mut v = Value::Null; for i in 0..400 { v = with(&v, i * PARTS, &r(i as f64), |_| true); } assert!(v.to_string().len() < ROOM && v[(399 * PARTS).to_string()].is_object() && v["0"].is_null());
     }
     #[test]
     fn loads_no_test_twice() {

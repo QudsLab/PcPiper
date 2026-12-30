@@ -31,7 +31,8 @@ impl Cx {
         let mut l = vec![]; if !t.ip.is_empty() { l.push(item("why", "Why this connection?", Act::Why(t.clone()))); if there(PACKETS) { l.push(item("packets", "See its packets", Act::Packets(t.app.clone(), t.ip.clone()))); } }
         if t.country.len() == 2 { l.push(item("map", "See the country on the map", Act::Land(t.country.clone()))); }
         if t.remote != "others" { let mut one = item("copy", "Copy server", Act::Copy(t.remote.clone())); one.apart = !l.is_empty(); l.push(one); } if !t.ip.is_empty() && t.ip != t.remote { l.push(item("copy", "Copy address", Act::Copy(t.ip.clone()))); }
-        let mut a = self.app_items(&t.app, &t.title, &t.path); a.retain(|i| matches!(i.act, Act::Open(_) | Act::Block(..))); if let Some(i) = a.first_mut() { i.apart = true; i.text = format!("Open {}", t.title); } if let Some(i) = a.get_mut(1) { i.apart = false; } l.extend(a); l
+        let mut a = self.app_items(&t.app, &t.title, &t.path); a.retain(|i| matches!(i.act, Act::Open(_) | Act::Block(..))); if let Some(i) = a.first_mut() { i.apart = true; i.text = format!("Open {}", t.title); } if let Some(i) = a.get_mut(1) { i.apart = false; } l.extend(a);
+        if there(FIREWALL) && t.remote != "others" && site(&t.remote).is_ok_and(|s| s == t.remote.to_lowercase()) { l.push(item("browser", format!("Block {}", t.remote), Act::Work("wall", format!("{} is blocked. Other subdomains stay open.", t.remote), Job::Ask(Request::Site { name: t.remote.clone(), on: true })))); } l
     }
     pub fn path_items(&self, path: &str, folder: bool) -> Vec<Item> { vec![item("folder", match (cfg!(windows), folder) { (true, true) => "Open in File Explorer", (true, false) => "Show in File Explorer", (_, true) => "Open folder", _ => "Show in its folder" }, Act::Show(path.into())), item("copy", "Copy path", Act::Copy(path.into())), item("copy", "Copy name", Act::Copy(path.rsplit(['\\', '/']).next().unwrap_or(path).into()))] }
 }

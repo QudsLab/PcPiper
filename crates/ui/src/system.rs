@@ -219,7 +219,7 @@ fn called(h: &Host, i: usize) -> String {
 impl Part { fn sign(&self, h: &Host) -> &'static str { match self { Part::All => "all", Part::Cpu => "system", Part::Ram => "ram", Part::Gpu(_) => "gpu", Part::Disk(n) => if h.disks.iter().any(|d| d.number == *n && d.solid == Some(true)) { "ssd" } else { "drive" }, Part::Net => "map", Part::Battery => "battery" } } }
 fn watts(v: f64) -> String { if v < 10.0 { format!("{v:.1} W") } else { format!("{v:.0} W") } }
 fn rpm(v: f64) -> String { format!("{v:.0} rpm") }
-fn second_or_day(ts: f64, span: f64) -> String { if span <= 86400.0 { second(ts) } else { day(ts) } }
+fn second_or_day(ts: f64, span: f64) -> String { if span <= 86400.0 { second(ts) } else if span < 2.6e7 { day(ts) } else { format!("{} {}", day(ts).split(',').next().unwrap_or(""), &second_and_day(ts)[..4]) } }
 /// 2026-12-26 14:03:07, as tables want it.
 fn second_and_day(ts: f64) -> String {
     let s = ts as i64 + zone(); let (d, s) = (s.div_euclid(86400) + 719468, s.rem_euclid(86400)); let era = d.div_euclid(146097); let doe = d.rem_euclid(146097); let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; let doy = doe - (365 * yoe + yoe / 4 - yoe / 100); let mp = (5 * doy + 2) / 153; let m = if mp < 10 { mp + 3 } else { mp - 9 };

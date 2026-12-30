@@ -104,8 +104,16 @@ fn items(cx: &Cx, path: &str, folder: bool) -> Vec<crate::menu::Item> { use crat
 
 struct Node { i: u32, total: usize, rows: Vec<Row> }
 /// A piece of the map as it is drawn: the way to its folder, and its own path.
-#[derive(Clone)]
-struct Tile { at: R, way: Vec<(u32, String)>, path: String, file: Option<String>, s: f64, f: u64, t: usize, m: u64, name: String, open: bool }
+/// Large enough for the name of a folder above what is in it.
+fn titled(at: R) -> bool { at.w > 62.0 && at.h > 50.0 }
+/// The way to a folder and its path, which all that lies in it have together.
+type Place = std::rc::Rc<(Vec<(u32, String)>, String)>;
+struct Tile { at: R, up: Place, i: Option<u32>, s: f64, f: u64, t: u8, m: u64, name: Box<str>, open: bool }
+impl Tile {
+    fn path(&self) -> String { if self.name.is_empty() { self.up.1.clone() } else { join(&self.up.1, &self.name) } }
+    fn way(&self) -> Vec<(u32, String)> { let mut w = self.up.0.clone(); if let Some(i) = self.i { w.push((i, self.name.to_string())); } w }
+    fn file(&self) -> Option<&str> { (self.i.is_none() && self.m == 0).then_some(&*self.name) }
+}
 struct Wipe { l: Vec<Junk>, now: Cleaning, files: u64 }
 #[derive(Default)]
 pub struct Disk {
@@ -119,7 +127,8 @@ fn join(dir: &str, name: &str) -> String { if dir.ends_with(SEP) { format!("{dir
 fn above(path: &str) -> String { path.rsplit_once(SEP).map_or(String::new(), |p| if p.0.is_empty() { SEP.to_string() } else { p.0.into() }) }
 fn way_path(l: &[(u32, String)]) -> String { let mut o = l.first().map_or(String::new(), |p| if p.1.is_empty() { SEP.to_string() } else { p.1.clone() }); for p in l.iter().skip(1) { o = join(&o, &p.1); } o }
 impl Disk {
-    pub fn alone(&self) -> bool { self.full }
+    /// Escape: the map gives the page back to the lists.
+    pub fn back(&mut self) { self.full = false; }
     fn ask(&mut self, cx: &mut Cx, what: impl Into<String>, v: Value) { let what = what.into(); if self.wait.insert(what.clone()) { cx.job("disk", what, Job::Disk(v)); } }
     fn root(&self) -> String { self.shown.as_ref().or(self.fresh.as_ref()).map(|p| p.root.clone()).unwrap_or_default() }
     /// The largest first.
@@ -199,7 +208,7 @@ impl Disk {
         if self.fresh.is_some() { self.pace(cx, "state", json!("State"), 0.3); }
         if self.tab == 2 && self.wipe.is_none() && self.junk.as_ref().is_some_and(|j| !j.done) { self.pace(cx, "junk", json!({ "Junk": { "fresh": false } }), 0.2); } if self.wipe.as_ref().is_some_and(|w| !w.now.done) { self.pace(cx, "cleaning", json!("Cleaning"), 0.2); }
         if self.fresh.is_some() || self.wipe.as_ref().is_some_and(|w| !w.now.done) || self.tab == 2 && self.junk.as_ref().is_some_and(|j| !j.done) { ui.again(0.1); }
-        if self.full { if ui.esc { self.full = false; ui.again(0.008); } return self.map(ui, cx, at); }
+        if self.full { return self.map(ui, cx, at); }
         let mut at = at; let c = at.cut_top(94.0); at.cut_top(14.0); self.drives(ui, cx, c); let low = at.cut_low((at.h * 0.37).max(200.0)); at.cut_low(14.0); let side = at.cut_right(348.0); at.cut_right(14.0);
         self.tree(ui, cx, at); self.side(ui, cx, side); self.map(ui, cx, low);
     }
@@ -328,7 +337,7 @@ impl Disk {
     fn weigh(&mut self, cx: &mut Cx) { self.junk = Some(Found::default()); self.had.clear(); self.sure = false; self.ask(cx, "junk", json!({ "Junk": { "fresh": true } })); }
     fn junk_picture(&self, ui: &mut Ui, cx: &mut Cx, j: &Junk, x: f32, mid: f32) { let k = plain(j.name.trim_end_matches(" cache").trim_end_matches(" downloads")); match self.by_name.get(&k).filter(|_| j.id != "temp" && j.id != "bin") { Some(i) => cx.icon(ui, &self.apps[*i].picture, x, mid, 20.0), None => { ui.art(&kind_of(if j.id == "bin" { "trash" } else { "temp" }, true), r(x, (mid - 10.0).round(), 20.0, 20.0)); } } }
     fn cleaning(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
-        let t = ui.t; let mut p = at.inset(14.0, 0.0); let tick = |ui: &mut Ui, x: f32, mid: f32, on: bool| { let c = r(x, (mid - 8.0).round(), 16.0, 16.0); ui.rect(c, if on { t.ink } else { 0 }, if on { t.ink } else { t.faint }, 5.0); if on { ui.sign("check", c.x + 2.0, c.y + 2.0, 12.0, t.page); } };
+        let t = ui.t; let mut p = at.inset(14.0, 0.0); let tick = |ui: &mut Ui, x: f32, mid: f32, on: bool| { let c = r(x, (mid - 8.0).round(), 16.0, 16.0); ui.rect(c, if on { t.main().0 } else { 0 }, if on { t.main().0 } else { t.faint }, 5.0); if on { ui.sign("check", c.x + 2.0, c.y + 2.0, 12.0, t.main().2); } };
         if self.wipe.is_some() {
             let mut again = false; { let w = self.wipe.as_ref().unwrap(); let c = &w.now; let gone = c.all.files + c.all.left; let part = if c.done { 1.0 } else { (gone as f64 / w.files.max(1) as f64).min(1.0) }; let name = w.l.iter().find(|j| j.id == c.at).map(|j| j.name.clone());
             let h = p.cut_top(76.0); ui.text(r(h.x, h.y, h.w, 30.0), &format!("{} freed", bytes(c.all.bytes)), 21.0, t.ink, B, AL); let s = if c.done { format!("{} files deleted{}", count(c.all.files), if c.all.left > 0 { format!(", {} in use stayed", count(c.all.left)) } else { String::new() }) } else { format!("{}, {}", percent(part * 100.0), name.map_or("starting".into(), |n| format!("now {n}"))) }; ui.word(r(h.x, h.y + 31.0, h.w, 20.0), &s, 13.0, t.soft); ui.meter(r(h.x, h.y + 58.0, h.w, 6.0), part, t.rx);
@@ -347,37 +356,38 @@ impl Disk {
 
     /// Lays out the map: which piece stands where. Folders with room show what is in them.
     fn spread(&self, look: &Look, at: R) -> Vec<Tile> {
-        fn field(p: &Piece, up: &[(u32, String)], path: &str, at: R, deep: usize, out: &mut Vec<Tile>) {
-            if at.w < 1.0 || at.h < 1.0 { return; }
+        fn field(p: &Piece, up: &Place, at: R, deep: usize, out: &mut Vec<Tile>) {
+            if at.w < 0.5 || at.h < 0.5 { return; }
             // Folders with nearly nothing but one more folder in them are drawn as one, under the outer name.
             // When one large file is at the end of it, the file is drawn: its name says more.
-            let (mut q, mut qup, mut qpath) = (p, up.to_vec(), path.to_string()); while q.i.is_some() && q.k.first().is_some_and(|k| k.s > q.s * 0.94 && k.m == 0) { qup.push((q.i.unwrap(), q.n.clone())); qpath = join(&qpath, &q.n); q = &q.k[0]; }
-            let single = !std::ptr::eq(p, q); let (shown, up, path) = if single && q.i.is_none() { (q, qup.clone(), qpath.clone()) } else { (p, up.to_vec(), path.to_string()) }; let own = if shown.n.is_empty() { path.clone() } else { join(&path, &shown.n) }; let mut way = up.clone(); if let Some(i) = shown.i { way.push((i, shown.n.clone())); }
-            let kids: &[Piece] = if single && q.i.is_some() { &q.k } else { &shown.k }; let open = shown.i.is_some() && !kids.is_empty() && deep < 3 && at.w > 86.0 && at.h > 62.0;
-            out.push(Tile { at, way: way.clone(), path: own.clone(), file: (shown.i.is_none() && shown.m == 0).then(|| shown.n.clone()), s: shown.s, f: shown.f, t: shown.t.min(6), m: shown.m, name: shown.n.clone(), open }); if !open { return; }
-            let (way, own) = if single && q.i.is_some() { let mut w = qup.clone(); w.push((q.i.unwrap(), q.n.clone())); (w, join(&qpath, &q.n)) } else { (way, own) }; let l: Vec<&Piece> = kids.iter().filter(|k| k.s > 0.0).collect(); for (p, b) in l.iter().zip(lay(&l.iter().map(|p| p.s).collect::<Vec<_>>(), r(at.x + 4.0, at.y + 26.0, at.w - 8.0, at.h - 30.0))) { field(p, &way, &own, b, deep + 1, out); }
+            let into = |q: &Piece, up: &Place| -> Place { let mut w = up.0.clone(); w.push((q.i.unwrap(), q.n.clone())); (w, join(&up.1, &q.n)).into() };
+            let (mut q, mut qup) = (p, up.clone()); while q.i.is_some() && q.k.first().is_some_and(|k| k.s > q.s * 0.94 && k.m == 0) { qup = into(q, &qup); q = &q.k[0]; }
+            let single = !std::ptr::eq(p, q); let (shown, up) = if single && q.i.is_none() { (q, &qup) } else { (p, up) };
+            let kids: &[Piece] = if single && q.i.is_some() { &q.k } else { &shown.k }; let open = shown.i.is_some() && !kids.is_empty() && deep < 9 && at.w > 18.0 && at.h > 18.0;
+            out.push(Tile { at, up: up.clone(), i: shown.i, s: shown.s, f: shown.f, t: shown.t.min(6) as u8, m: shown.m, name: shown.n.as_str().into(), open }); if !open { return; }
+            let up = if single && q.i.is_some() { into(q, &qup) } else { into(shown, up) }; let l: Vec<&Piece> = kids.iter().filter(|k| k.s > 0.0).collect(); for (p, b) in l.iter().zip(lay(&l.iter().map(|p| p.s).collect::<Vec<_>>(), if titled(at) { r(at.x + 4.0, at.y + 26.0, at.w - 8.0, at.h - 30.0) } else { at.inset(2.0, 2.0) })) { field(p, &up, b, deep + 1, out); }
         }
-        let l: Vec<&Piece> = look.tree.k.iter().filter(|k| k.s > 0.0).collect(); let mut out = vec![]; let base = way_path(&look.path); for (p, b) in l.iter().zip(lay(&l.iter().map(|p| p.s).collect::<Vec<_>>(), r(0.0, 0.0, at.w, at.h))) { field(p, &look.path, &base, b, 0, &mut out); } out
+        let l: Vec<&Piece> = look.tree.k.iter().filter(|k| k.s > 0.0).collect(); let mut out = vec![]; let base: Place = (look.path.clone(), way_path(&look.path)).into(); for (p, b) in l.iter().zip(lay(&l.iter().map(|p| p.s).collect::<Vec<_>>(), r(0.0, 0.0, at.w, at.h))) { field(p, &base, b, 0, &mut out); } out.shrink_to_fit(); out
     }
     fn map(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
         let t = ui.t; ui.panel(at); let mut bar = r(at.x + 14.0, at.y + 3.0, at.w - 26.0, 44.0); let stage = r((at.x + 14.0).round(), (at.y + 48.0).round(), (at.w - 28.0).floor(), (at.h - 62.0).floor());
-        if ui.press_r(id("grow", 0), &mut bar, if self.full { "Leave full screen" } else { "Full screen" }, if self.full { "shrink" } else { "grow" }, How::Plain) { self.full = !self.full; } let Some(look) = self.look.clone().or_else(|| self.whole.clone()) else { return };
+        if ui.press_r(id("grow", 0), &mut bar, if self.full { "Leave full view" } else { "Full view" }, if self.full { "shrink" } else { "grow" }, How::Plain) { self.full = !self.full; } let Some(look) = self.look.clone().or_else(|| self.whole.clone()) else { return };
         let words: f32 = KINDS.iter().map(|k| wide(k, 12.0, W) + 32.0).sum(); if bar.w > words + 320.0 { let c = bar.cut_right(words); let mut x = c.x; for i in [1, 2, 3, 4, 5, 6, 0] { ui.rect(r(x, c.mid() - 5.0, 10.0, 10.0), t.kinds[i], 0, 3.0); ui.word(r(x + 16.0, c.y, 200.0, c.h), KINDS[i], 12.0, t.soft); x += wide(KINDS[i], 12.0, W) + 32.0; } }
         let (mut x, mut go) = (bar.x, None); let n = look.path.len(); let skip = n.saturating_sub(5); for (k, (_, name)) in look.path.iter().enumerate().skip(skip) { let name: &str = if name.is_empty() { std::path::MAIN_SEPARATOR_STR } else { name }; if k > skip { ui.word(r(x, bar.y, 12.0, bar.h), "›", 14.0, t.faint); x += 13.0; } let w = wide(name, 14.0, W).min(220.0) + 4.0; if x + w > bar.right() { break; } let hit = ui.spot(id("crumb", k), r(x - 2.0, bar.mid() - 13.0, w + 4.0, 26.0), name, 5.0, 0, 0); ui.word(r(x, bar.y, w + 4.0, bar.h), name, 14.0, if k + 1 == n || hit.over { t.ink } else { t.soft }); if hit.click { go = Some((look.path[..k + 1].to_vec(), None)); } x += w + 5.0; } ui.text(r(x + 8.0, bar.y, 90.0, bar.h), &bytes(look.tree.s), 13.0, t.soft, N, AL);
         if stage.w < 20.0 || stage.h < 20.0 { return; } let stamp = id("", (self.version, stage.w as i32, stage.h as i32)); if self.tiles.0 != stamp { self.tiles = (stamp, self.spread(&look, stage)); } let tiles = std::mem::take(&mut self.tiles.1); if tiles.is_empty() { ui.none(stage, "Only small files in here. The tree above has all of them."); }
         let hit = ui.hit(id("map of files", 0), stage); let on = if hit.over { let m = (ui.mouse.0 - stage.x, ui.mouse.1 - stage.y); tiles.iter().rev().find(|b| b.at.has(m)) } else { None };
         let pic = ui.kept(id("file map", 0), id("", (stamp, t.panel, t.raise)), |k| { let mut m = Pixmap::new(((stage.w * k) as u32).max(1), ((stage.h * k) as u32).max(1)).unwrap(); for b in &tiles {
-            let c = b.at; let q = r(c.x + 1.0, c.y + 1.0, (c.w - 2.0).max(0.6), (c.h - 2.0).max(0.6)); let (fill, a) = if b.open { (t.raise, 255) } else { (t.kinds[b.t], if b.m > 0 { 76 } else { 224 }) }; if q.w < 3.0 || q.h < 3.0 { graph::flat(&mut m, [(q.x * k) as i32, (q.y * k) as i32, (q.w * k).ceil() as i32, (q.h * k).ceil() as i32], fill & 0xff_ffff, a); continue; }
+            let c = b.at; let gap = if c.w.min(c.h) > 9.0 { 1.0 } else if c.w.min(c.h) > 3.0 { 0.5 } else { 0.15 }; let q = r(c.x + gap, c.y + gap, (c.w - 2.0 * gap).max(0.6), (c.h - 2.0 * gap).max(0.6)); let (fill, a) = if b.open { (t.raise, 255) } else { (t.kinds[b.t as usize], if b.m > 0 { 76 } else { 224 }) }; if q.w < 3.0 || q.h < 3.0 { graph::flat(&mut m, [(q.x * k) as i32, (q.y * k) as i32, (q.w * k).ceil() as i32, (q.h * k).ceil() as i32], fill & 0xff_ffff, a); continue; }
             let round = 5f32.min(q.w / 3.0).min(q.h / 3.0); let Some(p) = soft(q, round) else { continue }; let by = Transform::from_scale(k, k); m.fill_path(&p, &chart::paint(fill & 0xff_ffff, a), FillRule::Winding, by, None); if b.open { m.stroke_path(&p, &chart::paint(t.hair2 & 0xff_ffff, 255), &Stroke { width: 0.8, ..Default::default() }, by, None); }
         } chart::image(&m) }); ui.picture(stage, pic, true, 0);
         for b in &tiles {
-            let c = b.at; if c.w < 50.0 || c.h < 24.0 { continue; } let q = r(stage.x + c.x + 8.0, stage.y + c.y + 6.0, c.w - 13.0, if b.open { 18.0 } else { c.h - 9.0 }); if b.m > 0 { ui.word(r(q.x, q.y, q.w, 17.0), &format!("{} smaller", count(b.m)), 12.0, t.ink); if c.h > 42.0 { ui.text(r(q.x, q.y + 16.0, q.w, 16.0), &bytes(b.s), 11.0, t.soft, N, AL); } continue; }
-            let (ink, less) = if b.open { (t.ink, t.soft) } else { (ON, ON) }; let folder = b.file.is_none(); let a = self.about(&b.path, folder); let tall = q.h >= 34.0 && q.w > 44.0 && !folder || q.h >= 60.0; let large = tall && q.h > 74.0 && q.w > 90.0; let s = if large { 26.0 } else { 14.0 }; self.picture(ui, cx, &a, &b.name, folder, q.x, q.y + if large { 17.0 } else { 9.0 }, s); let x = q.x + s + 7.0; let w = q.right() - x; let size = bytes(b.s); let own = wide(&b.name, 12.0, B);
+            let c = b.at; if c.w < 50.0 || c.h < 24.0 || b.open && !titled(c) { continue; } let q = r(stage.x + c.x + 8.0, stage.y + c.y + 6.0, c.w - 13.0, if b.open { 18.0 } else { c.h - 9.0 }); if b.m > 0 { ui.word(r(q.x, q.y, q.w, 17.0), &format!("{} smaller", count(b.m)), 12.0, t.ink); if c.h > 42.0 { ui.text(r(q.x, q.y + 16.0, q.w, 16.0), &bytes(b.s), 11.0, t.soft, N, AL); } continue; }
+            let (ink, less) = if b.open { (t.ink, t.soft) } else { (ON, ON) }; let folder = b.file().is_none(); let a = self.about(&b.path(), folder); let tall = q.h >= 34.0 && q.w > 44.0 && !folder || q.h >= 60.0; let large = tall && q.h > 74.0 && q.w > 90.0; let s = if large { 26.0 } else { 14.0 }; self.picture(ui, cx, &a, &b.name, folder, q.x, q.y + if large { 17.0 } else { 9.0 }, s); let x = q.x + s + 7.0; let w = q.right() - x; let size = bytes(b.s); let own = wide(&b.name, 12.0, B);
             ui.text(r(x, q.y, w, 17.0), &b.name, 12.0, ink, B, AL); if tall { ui.text(r(x, q.y + 16.0, w, 16.0), &size, 11.0, less, N, AL); if !a.note.is_empty() && q.h > 56.0 { ui.word(r(if large { q.x } else { x }, q.y + 34.0, q.right() - if large { q.x } else { x }, 16.0), &a.note, 11.0, less); } } else if own + 80.0 < w { ui.text(r(x + own + 9.0, q.y, 70.0, 17.0), &size, 11.0, less, N, AL); }
         }
         if let Some(b) = on {
-            ui.rect(r(stage.x + b.at.x, stage.y + b.at.y, b.at.w, b.at.h), 0, t.ink, 6.0); let a = if b.m > 0 { Told::default() } else { self.about(&b.path, b.file.is_none()) }; let last = if !a.note.is_empty() { a.note } else if !a.app.is_empty() { a.app } else if b.m > 0 { "Click to see all of them in the tree".into() } else if b.file.is_none() { format!("{} files", count(b.f)) } else { KINDS[b.t].into() };
-            ui.tip(&[(if b.m > 0 { format!("{} smaller files", count(b.m)) } else { b.name.clone() }, 0, false), (format!("{}  {}", bytes(b.s), percent(b.s / look.tree.s.max(1.0) * 100.0)), 0, true), (last, 0, false)]); if hit.click { go = Some((b.way.clone(), b.file.clone())); } if hit.right && b.m == 0 { let m = items(cx, &b.path, b.file.is_none()); cx.menu(ui.mouse, m); }
+            let c = r(stage.x + b.at.x, stage.y + b.at.y, b.at.w, b.at.h); if c.w.min(c.h) < 10.0 { let c = r(c.x - 2.0, c.y - 2.0, c.w + 4.0, c.h + 4.0); ui.rect(c, t.ink, 0, 2.0); } else { ui.rect(c, 0, t.ink, 6.0); } let a = if b.m > 0 { Told::default() } else { self.about(&b.path(), b.file().is_none()) }; let last = if !a.note.is_empty() { a.note } else if !a.app.is_empty() { a.app } else if b.m > 0 { "Click to see all of them in the tree".into() } else if b.file().is_none() { format!("{} files", count(b.f)) } else { KINDS[b.t as usize].into() };
+            ui.tip(&[(if b.m > 0 { format!("{} smaller files", count(b.m)) } else { b.name.to_string() }, 0, false), (format!("{}  {}", bytes(b.s), percent(b.s / look.tree.s.max(1.0) * 100.0)), 0, true), (last, 0, false)]); if hit.click { go = Some((b.way(), b.file().map(String::from))); } if hit.right && b.m == 0 { let m = items(cx, &b.path(), b.file().is_none()); cx.menu(ui.mouse, m); }
         }
         self.tiles.1 = tiles; if let Some((way, file)) = go { self.reveal(cx, &way, file.as_deref()); }
     }

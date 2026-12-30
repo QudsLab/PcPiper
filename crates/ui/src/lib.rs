@@ -6,6 +6,7 @@ pub mod band;
 pub mod chart;
 pub mod detail;
 pub mod disk;
+pub mod fade;
 pub mod graph;
 pub mod kit;
 pub mod lands;

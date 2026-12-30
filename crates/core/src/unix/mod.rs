@@ -9,6 +9,7 @@ pub mod fetch;
 pub mod lan;
 pub mod line;
 pub mod net;
+pub mod pages;
 #[cfg_attr(target_os = "linux", path = "perf_linux.rs")]
 #[cfg_attr(target_os = "macos", path = "perf_mac.rs")]
 pub mod perf;

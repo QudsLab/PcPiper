@@ -29,6 +29,7 @@ mod mcp;
 #[cfg_attr(windows, path = "windows/desk.rs")]
 #[cfg_attr(unix, path = "unix/desk.rs")]
 mod desk;
+#[cfg(windows)] #[path = "windows/lens.rs"] mod lens;
 #[cfg_attr(unix, path = "unix/setup.rs")]
 mod setup;
 #[cfg(target_os = "linux")]

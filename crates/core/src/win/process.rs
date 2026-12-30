@@ -38,6 +38,8 @@ pub struct Raw {
     pub handles: u32,
 }
 
+/// The names of all programs that run now, in small letters.
+pub fn names() -> std::collections::HashSet<String> { list().into_iter().map(|p| p.name.to_lowercase()).collect() }
 /// Every process in one question. Works without administrator rights, also for other people's processes.
 pub fn list() -> Vec<Raw> {
     // The full list also says what went to a disk. Without administrator rights there is only the short one, which

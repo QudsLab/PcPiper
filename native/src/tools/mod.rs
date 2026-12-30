@@ -4,6 +4,7 @@ use crate::*;
 pub mod bench;
 pub mod evening;
 pub mod packets;
+pub mod recorder;
 pub mod records;
 #[cfg_attr(unix, path = "../unix/screens.rs")]
 pub mod screens;
@@ -12,7 +13,7 @@ pub mod speed;
 
 pub fn answer(v: &Value) -> Result<Value, String> {
     let (tool, q) = v.as_object().and_then(|o| o.iter().next()).ok_or("Nothing was asked.")?;
-    match tool.as_str() { "screens" => screens::answer(q), "evening" => evening::answer(q), "tray" => tray::answer(q), "speed" => speed::answer(q), "disk" => bench::answer(q), "shred" => shred::answer(q), "packets" => packets::answer(q), "ground" => ground(q), "remote" => remote::answer(q), "account" => account::answer(q), "update" => update::answer(q), "report" => report::answer(q), "guest" => guest::answer(q), "advice" => advice::answer(q), _ => Err("There is no such tool.".into()) }
+    match tool.as_str() { "screens" => screens::answer(q), "evening" => evening::answer(q), "recorder" => recorder::answer(q), "tray" => tray::answer(q), "speed" => speed::answer(q), "disk" => bench::answer(q), "shred" => shred::answer(q), "packets" => packets::answer(q), "ground" => ground(q), "remote" => remote::answer(q), "account" => account::answer(q), "update" => update::answer(q), "report" => report::answer(q), "guest" => guest::answer(q), "advice" => advice::answer(q), _ => Err("There is no such tool.".into()) }
 }
 /// What was set the last time is set again.
 pub fn resume() { packets::forget(); account::resume(); tidy(); screens::resume(); evening::resume(); }

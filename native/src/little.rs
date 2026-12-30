@@ -2,7 +2,7 @@
 //! The small window.
 use crate::*;
 use std::collections::HashMap;
-use pcpiper_ui::{chart::Kind, small::{self, Choice, Numbers}};
+use pcpiper_ui::{chart::Kind, small::{self, Choice}};
 use slint::{LogicalSize, PhysicalPosition};
 
 /// What was chosen in the large window counts here too: the same names in the same place.
@@ -11,11 +11,13 @@ fn choice() -> Choice {
     Choice {
         theme: theme(&look),
         pair: text(&graph, "pair").or(text(&look["own"], "net")).or(text(&look, "pair")).unwrap_or(d.pair),
-        fx: ["line", "thick"].map(|k| text(&look, k).unwrap_or_default()).join(" "),
+        under: text(&graph, "under").unwrap_or_default(),
+        fx: ["line", "thick"].map(|k| text(&graph, k).or(text(&look, k)).unwrap_or_default()).join(" "),
         kind: Kind::of(graph["kind"].as_str().unwrap_or("bars")),
         span: graph["span"].as_f64().filter(|v| (10.0..=600.0).contains(v)).unwrap_or(d.span),
         tall: graph["tall"].as_f64().filter(|v| (10.0..=200.0).contains(v)).map_or(d.tall, |v| v as f32),
         shown: mini.as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or(d.shown),
+        wide: graph["wide"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default(),
         back: text(&graph, "back").unwrap_or(d.back), much: graph["much"].as_f64().map_or(d.much, |v| v as f32 / 100.0), colour: graph["colour"].as_str().and_then(pcpiper_ui::look::hex),
     }
 }
@@ -40,32 +42,29 @@ impl Busy {
     }
 }
 static BUSY: Mutex<Option<String>> = Mutex::new(None);
-fn numbers(s: &Snapshot, busiest: (String, String)) -> Numbers {
-    let (h, card) = (&s.host, s.host.cards.iter().find(|c| !c.npu));
-    let hottest = h.heat.iter().filter(|h| h.name != "Mainboard").map(|h| h.heat).fold(0.0, f64::max);
-    Numbers {
-        rx: h.rx, tx: h.tx, cpu: h.cpu, ram: (h.ram_used as f64, h.ram_total as f64), gpu: h.gpu,
-        vram: Some(card.map_or((h.gpu_ram as f64, 0.0), |c| (c.ram_used as f64, c.ram_total as f64))),
-        heat: card.and_then(|c| c.heat), disk_heat: (hottest > 0.0).then_some(hottest), watts: card.and_then(|c| c.watts), io: h.read + h.write, busiest,
-    }
-}
 
-/// At the top left of the main screen. In the lower half of a screen the lower edge stays where it is when the height changes.
+/// Where one side of it goes when its length changes: whatever is nearer to the edge of the screen stays, and nothing ends up outside.
+fn stay(at: i32, was: i32, now: i32, from: i32, long: i32) -> i32 { let at = if at + was / 2 > from + long / 2 { at + was - now } else { at }; at.min(from + long - now).max(from) }
+/// At the top left of the main screen at first.
 fn fit(w: &SmallWindow, first: bool) {
     let (k, win) = (w.window().scale_factor(), w.window());
-    let new = LogicalSize::new(250.0, w.get_needs().ceil()).to_physical(k);
+    let new = if w.get_folded() { LogicalSize::new(48.0, 48.0) } else { LogicalSize::new(250.0, w.get_needs().ceil()) }.to_physical(k);
     let old = win.size();
     if !first && old == new { return; }
     if first {
         if let Some(Some((p, s))) = win.with_winit_window(|w| w.primary_monitor().or(w.current_monitor()).map(|m| (m.position(), m.size()))) {
             win.set_position(PhysicalPosition::new(p.x + ((14.0 * k) as i32).min(s.width as i32 - new.width as i32), p.y + (14.0 * k) as i32));
         }
-    } else if let (p, Some(Some((m, s)))) = (win.position(), win.with_winit_window(|w| w.current_monitor().map(|m| (m.position(), m.size())))) { if p.y + old.height as i32 / 2 > m.y + s.height as i32 / 2 { win.set_position(PhysicalPosition::new(p.x, p.y + old.height as i32 - new.height as i32)); } }
+    } else if let (p, Some(Some((m, s)))) = (win.position(), win.with_winit_window(|w| w.current_monitor().map(|m| (m.position(), m.size())))) {
+        let to = PhysicalPosition::new(stay(p.x, old.width as i32, new.width as i32, m.x, s.width as i32), stay(p.y, old.height as i32, new.height as i32, m.y, s.height as i32)); if to != p { win.set_position(to); }
+    }
     win.set_size(new);
 }
-pub fn open(w: &SmallWindow) { let _ = w.show(); GLASS.store(9, Relaxed); SEEN.small.store(true, Relaxed); }
-/// What lies behind it now: 1 made soft, 0 as it is, 9 not said yet.
-static GLASS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(9);
+/// Only the logo is left of it, or everything is there again.
+fn fold(w: &SmallWindow, on: bool) {
+    if on { let n = (34.0 * w.window().scale_factor()).round() as u32; if w.get_logo().size().height != n { w.set_logo(pcpiper_ui::kit::mushroom(pcpiper_ui::kit::Step(0, false), n)); } } w.set_folded(on);
+}
+pub fn open(w: &SmallWindow) { let _ = w.show(); SEEN.small.store(true, Relaxed); }
 /// It came by itself, so it goes by itself.
 static CAME: AtomicBool = AtomicBool::new(false);
 /// While the large window is closed or lies in the taskbar, this one keeps the speeds in sight.
@@ -83,8 +82,10 @@ impl Stand {
 pub fn prepare(w: &SmallWindow, big: slint::Weak<BigWindow>, tell: mpsc::Sender<()>) {
     let me = w.as_weak();
     w.on_drag(move || { if let Some(w) = me.upgrade() { w.window().with_winit_window(|w| w.drag_window()); } });
+    let me = w.as_weak(); w.on_fold(move |on| { if let Some(w) = me.upgrade() { fold(&w, on); fit(&w, false); } std::thread::spawn(move || keep("folded", &json!(on))); });
     let me = w.as_weak();
     w.on_shut(move || { if CAME.swap(false, Relaxed) { big::overlay(false); std::thread::spawn(|| keep("overlay", &json!(false))); } SEEN.small.store(false, Relaxed); if let Some(w) = me.upgrade() { let _ = w.hide(); } tray::left(); });
+    let say = tell.clone(); w.on_record(move || { tools::recorder::go(); let _ = say.send(()); });
     w.on_app(|| if let Some(a) = BUSY.lock().unwrap().clone().filter(|a| !a.is_empty()) { big::go(big::To::App(a)); });
     let say = tell.clone();
     w.on_open(move || { if let Some(b) = big.upgrade() { big::open(&b); let _ = say.send(()); } });
@@ -95,16 +96,23 @@ pub struct Work { w: slint::Weak<SmallWindow>, placed: bool, dark: Option<bool>,
 impl Work {
     pub fn new(w: slint::Weak<SmallWindow>) -> Work { Work { w, placed: false, dark: None, busy: Busy::default() } }
     pub fn show(&mut self, s: &Snapshot, points: &[Point], to: f64) -> bool {
-        let (c, n) = (choice(), numbers(s, self.busy.look(s))); *BUSY.lock().unwrap() = Some(self.busy.app.clone());
+        let (c, n) = (choice(), small::Numbers { rec: tools::recorder::secs(), ..small::numbers(s, self.busy.look(s), desk::front()) }); *BUSY.lock().unwrap() = Some(self.busy.app.clone());
         let dark = pcpiper_ui::look::is_dark(&c.theme);
         let turned = self.dark.replace(dark) != Some(dark);
-        let first = !std::mem::replace(&mut self.placed, true);
+        let first = !std::mem::replace(&mut self.placed, true); let folded = first && setting("folded") == true;
         let traffic: Vec<_> = points.iter().map(|p| (p.ts, p.rx, p.tx)).collect();
         self.w.upgrade_in_event_loop(move |w| {
             small::show(&w, &n, &traffic, to, &c);
             if turned { menu_theme(dark); }
-            if first { desk::little(w.window()); } let frost = u8::from(c.back == "frost"); if GLASS.swap(frost, Relaxed) != frost { desk::glass(w.window(), frost == 1); }
+            if first { desk::little(w.window()); fold(&w, folded); } #[cfg(windows)] lens::over(&w, small::frost(&c).map(|(own, much, dark)| lens::Glass { own, much, dark, scale: w.window().scale_factor() }));
             fit(&w, first);
         }).is_ok()
     }
+}
+
+#[test]
+fn stays_at_the_near_edge() {
+    assert_eq!(stay(14, 250, 48, 0, 1920), 14); assert_eq!(stay(1656, 250, 48, 0, 1920), 1858); assert_eq!(stay(1858, 48, 250, 0, 1920), 1656);
+    // The logo was put in the middle or partly outside: what comes back is all on the screen.
+    assert_eq!(stay(-20, 48, 250, 0, 1920), 0); assert_eq!(stay(1900, 48, 250, 0, 1920), 1670); assert_eq!(stay(-1900, 250, 48, -1920, 1920), -1900);
 }

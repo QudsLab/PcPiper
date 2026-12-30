@@ -14,8 +14,8 @@ Windows only tells administrators how much each app sends and receives, and only
 While it runs, any program of a person signed in at this computer can ask it for data and also change blocks and the VPN.
 
 - **Firewall:** uses the Windows Filtering Platform. Blocks hold as long as PcPiper runs, also in the background, and come back when it starts. With "Keep blocking without PcPiper", Windows itself keeps a rule for each blocked app, also after a restart; turning it off or removing PcPiper takes all of them away. "Stop all traffic" always ends with PcPiper. A block belongs to the program's path, so an app that updates into a new folder has to be blocked again. Windows services can not be blocked one by one.
-- **Ask before a new app goes online:** a new app is noticed by its first connection, so its first packets may get out before it is blocked. Programs in the Windows folder are left alone.
-- **Profiles:** each has its own blocked apps and its own "ask before a new app goes online". A new one begins as a copy of the one in use.
+- **Ask before new apps go online:** a new app is noticed by its first connection, so its first packets may get out before it is blocked. Programs in the Windows folder are left alone.
+- **Profiles:** each has its own blocked apps and its own "ask before new apps go online". A new one begins as a copy of the one in use.
 - **Your router:** every 5 seconds PcPiper compares the hardware address of the router with the one it had before, from the list Windows keeps. Another one while you stay in the same network gives a warning, because that is how ARP spoofing looks; a new router looks the same. Nothing is sent for it.
 - **Copies of your Wi-Fi:** off until you turn it on. Every 30 seconds it looks whether a network with the name of yours has no password, or whether yours comes from a device that was not there before. Windows counts this as knowing your location and may ask for it. A copy that also imitates the number of the device is not found.
 - **WireGuard for chosen apps:** takes a WireGuard `.conf` file and needs [WireSock](https://www.wiresock.net), which is free for personal use only. It will not start while another WireSock tunnel runs.
@@ -85,9 +85,11 @@ Only when you press Start. PcPiper measures at each place you chose: the delay w
 
 These places see your address, as with any page you open. PcPiper is not made or approved by them.
 
-The average leaves out the first moments, the peak is the best second. Both are kept with each test on this computer, under "Past tests".
+The average leaves out the first moments, the peak is the best second after them, and the graph shows exactly those seconds: at first only the memory of the computer fills, which looks faster than any line. Graph and bars have one scale for all places and both ways, so the same speed is as high everywhere.
 
-"Keep my tests on the server too" is off until you tick it there. Then each finished test goes to our server: the time, average and peak of both ways, ping, jitter, lost packets, and at which of the three places it was measured. It works without an account: a key made for this, encrypted on this computer, shows which tests are yours. "Load from the server" fetches them again. With an account, or as a guest, they can be found again on a newly installed computer too. The website does not have its part yet; until then PcPiper says so and sends the tests later.
+Each test is kept on this computer, under "Past tests", with the average and with what every place said by itself: its server, average and peak of both ways, ping with its lowest and highest, jitter, lost packets, the ping while the line is full, evenness, finding a name, connecting, the first answer and the data used. Of older tests there is only the average.
+
+"Keep my tests on the server too" is off until you tick it there. Then each finished test goes to our server: the time, average and peak of both ways, ping, jitter, lost packets, and at which of the three places it was measured, not what each place said by itself. It works without an account: a key made for this, encrypted on this computer, shows which tests are yours. "Load from the server" fetches them again. With an account, or as a guest, they can be found again on a newly installed computer too. The website does not have its part yet; until then PcPiper says so and sends the tests later.
 
 ## Health and speed of a disk
 
@@ -98,6 +100,14 @@ The speed test writes a file of up to 1 GB on the drive (or up to 256 MB or 4 GB
 ## Account
 
 Not needed. Without one you are a guest, and only what stands under [Reports](#reports) can go to our server. You sign in on the website in your own browser, and the server gives the program a token, which it keeps encrypted for this person. So you know the computer again in your account, its name, its system, the version of PcPiper and a sum that stands for this installation of the system go along when you sign in, and once a day after that. When the website does not answer, PcPiper tries again every hour. The sum can not be turned back into the number it was made of. One computer may be in several accounts. The website can open PcPiper for that with a `pcpiper:` link. The link holds a code that works once and for a short time, never the token. PcPiper hands the code to the server together with a secret that only the program which began the sign-in knows, so there is nothing to read or type. When the sign-in did not begin in PcPiper, it asks you first, because any page could open such a link. Only a token that the server knows counts. It is asked now and then whether that is still so; if not, you are a guest again.
+
+## Overlay
+
+- **FPS:** Windows itself says when an app shows a picture (DirectX 9 to 12, Vulkan and OpenGL). PcPiper listens to that only while FPS or 1% low are in the overlay, puts nothing into the game, and needs administrator access. They are those of the game, film or browser in front, also when it draws more pictures than the screen can show. With anything else in front they are not in the overlay. Some players hand their film to Windows without telling, and then there is nothing to count. "1% low" is the speed of its slowest pictures.
+- **Ping:** every two seconds one to `1.1.1.1`, only while it is in the overlay.
+- **Recording:** PcPiper records nothing itself. It presses the keys of the recorder that runs already, those you set in the NVIDIA App, `Ctrl+Shift+E` of AMD Software, or `Win+Alt+R` of the Game Bar, and then looks whether a new film appears in its folder. Without one it says that recording did not start. The film stays where that program keeps its films.
+- **Opacity:** "Frosted" does not need the transparency effects of Windows. PcPiper asks Windows for the small part of the screen below the overlay, up to seven times a second and only while the overlay is there, blurs it in memory and draws it. That picture is never kept or sent. However low the opacity is, what shines through stays far enough from the colour of the words. While Windows does not hand it over, the overlay is nearly solid instead.
+- A game in exclusive full screen draws over every other window, so choose "borderless" there to see the overlay.
 
 ## Screens
 
@@ -110,6 +120,14 @@ What an app or the computer used comes from the history that is kept anyway. It 
 ## Ads and trackers
 
 Off until you turn it on. PcPiper then fetches the list of Peter Lowe from `pgl.yoyo.org`, about 3,500 servers, and writes them between two marked lines into the hosts file of Windows, so their names lead nowhere, in every app. What stood in that file stays. Turning it off, or uninstalling PcPiper, takes out only what is between those lines. It is renewed once a week. A browser with its own secure DNS does not ask the hosts file, and ads from the same server as the page stay.
+
+## Blocked domains and pages
+
+A domain you block stands in the hosts file of Windows, between two marked lines of its own, so exactly this name leads nowhere: `example.com` is blocked, `www.example.com` is not.
+
+Which page of a website is opened is encrypted, and PcPiper does not open that encryption. So it gives the address to the browsers, which refuse it themselves: the lists `URLBlocklist` of Chrome, Edge, Brave, Vivaldi and Chromium, and `WebsiteFilter` of Firefox, under `HKLM\SOFTWARE\Policies`. Blocked domains stand there too, for browsers with their own secure DNS. An address counts with everything that begins like it, and capital letters matter behind the domain. Other browsers and other apps still reach a blocked page. A page that a website shows without opening a new address is not noticed.
+
+As long as something is blocked there, a browser may say that it is managed by your organization. A browser that was open already does not know a new list at once. Chrome and those like it read it again within about 15 minutes, or when you open `chrome://policy` and press "Reload policies"; Firefox reads it when it starts. PcPiper tells you when this is so. Both kinds stay blocked while PcPiper is closed. Allowing them again, or uninstalling PcPiper, takes away only what PcPiper wrote. Domains Windows itself needs can not be blocked.
 
 ## Overwrite and delete
 
@@ -135,7 +153,7 @@ Measured on 28 December 2026 on Windows 11 with a window of 1920 by 1080, as Tas
 
 The part in the background takes another 16 MB. The history was new, so a long one can take more. Not measured: capturing packets, Tor and other tunnels, looking for copies, a picture of your own, a 4K screen, larger drives, Linux and macOS.
 
-The jumping logo takes about a tenth of one processor core while PcPiper is the window in use. "Moving logo" turns it off.
+The jumping logo takes about a tenth of one processor core while PcPiper is the window in use. "Motion" on the page Theme turns it off, together with the way pages come and go.
 
 ## On Linux
 

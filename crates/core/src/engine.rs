@@ -72,6 +72,7 @@ const ROOMS: &str = "record.room";
 const PROFILES: &str = "wall.profiles";
 const LIMITS: &str = "wall.limits";
 const ADS: &str = "wall.ads";
+const SITES: &str = "wall.sites";
 const WIFI: &str = "net.wifi";
 const WIFI_KNOWN: &str = "net.wifi.known";
 fn yes(s: &Store, key: &str) -> bool { s.setting(key).ok().flatten().as_deref() == Some("true") }
@@ -102,6 +103,7 @@ impl Engine {
     pub fn start(dir: &Path) -> Res<Engine> {
         std::fs::create_dir_all(dir)?;
         let mut store = Store::open(&dir.join("whoisthere.db"))?; if let Err(e) = store.sort_out() { crate::note(&format!("The old speed tests were not sorted out: {e}")); }
+        crate::beat::wants(&store.setting("mini").ok().flatten().unwrap_or_default());
         let was: Option<(bool, u32)> = store.setting("record").ok().flatten().and_then(|s| serde_json::from_str(&s).ok());
         let (room, short): (u32, bool) = store.setting(ROOMS).ok().flatten().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or((record::ROOM, false)); let (on, minutes) = was.unwrap_or((false, 30));
         let rec = Rec { state: Recording { on, minutes, room, short, ..Default::default() }, next: None };
@@ -150,6 +152,7 @@ impl Engine {
             Request::Block { app, on } => { by_hand(&self.shared, &app); done(self.block(&app, on).map(|_| Reply::Done)) }
             Request::Limit { app, bytes, month, block } => done(self.limit(app, bytes, month, block).map(|_| Reply::Done)),
             Request::Ads { on } => done((|| { lock(&self.shared.gate).wall.as_ref().map_err(|e| e.clone())?; ads(&self.shared, on)?; Ok(Reply::Done) })()),
+            Request::Site { name, on } => done(self.site(&name, on).map(|_| Reply::Done)),
             Request::Pause { on } => done((|| { by_hand(&self.shared, ""); lock(&self.shared.gate).wall.as_mut().map_err(|e| e.clone())?.block_all(on).map_err(say)?; store().set("pause", if on { "true" } else { "false" }) })().map(|_| Reply::Done)),
             Request::AskFirst { on } => done((|| { if on { lock(&self.shared.gate).wall.as_ref().map_err(|e| e.clone())?; } store().set("ask", if on { "true" } else { "false" }) })().map(|_| Reply::Done)),
             Request::Devices => done(self.devices().map(Reply::Devices)),
@@ -219,9 +222,9 @@ impl Engine {
             Request::Tests { ips } => { tested::at(ips.iter().take(200).filter_map(|i| i.parse().ok())); Reply::Done }
             Request::Tries { ips } => { trace::call(ips.iter().take(2000).filter_map(|i| i.parse().ok()), "Free servers"); Reply::Done }
             Request::Setting { key } if key.starts_with(OWN) => Reply::Error("this setting is not for you".into()),
-            Request::Set { key, .. } if key.starts_with(OWN) || ["pause", "ask", "born", "record", ROOMS, LASTS, PROFILES, LIMITS, ADS, WIFI, WIFI_KNOWN].contains(&key.as_str()) => Reply::Error("this setting is not for you".into()),
+            Request::Set { key, .. } if key.starts_with(OWN) || ["pause", "ask", "born", "record", ROOMS, LASTS, PROFILES, LIMITS, ADS, SITES, WIFI, WIFI_KNOWN].contains(&key.as_str()) => Reply::Error("this setting is not for you".into()),
             Request::Setting { key } => done(store().setting(&key).map(Reply::Setting)),
-            Request::Set { key, value } => done(store().set(&key, &value).map(|_| Reply::Done)),
+            Request::Set { key, value } => { if key == "mini" { crate::beat::wants(&value); } done(store().set(&key, &value).map(|_| Reply::Done)) }
         }
     }
     /// The samples as they were. What is not in the database yet is still in memory.
@@ -261,8 +264,16 @@ impl Engine {
         let (mut apps, paused, ask) = { let s = lock(&self.shared.store); (s.blocked()?, s.setting("pause")?.as_deref() == Some("true"), s.setting("ask")?.as_deref() == Some("true")) };
         let g = lock(&self.shared.gate);
         for a in &mut apps { a.error = g.errors.get(&a.app).cloned().unwrap_or_default(); }
-        let (lasts, p, mut limits, ads) = { let s = lock(&self.shared.store); (yes(&s, LASTS), Profiles::of(&s), limits(&s), s.setting(ADS)?.and_then(|t| serde_json::from_str(&t).ok())) }; { let used = lock(&self.shared.used); for l in &mut limits { l.used = used.get(&l.app).copied().unwrap_or(0.0); } }
-        Ok(WallState { limits, ads, lasts, profile: p.all[p.now].name.clone(), profiles: p.all.into_iter().map(|p| p.name).collect(), ready: g.wall.is_ok(), why: g.wall.as_ref().err().cloned().unwrap_or_default(), ask, paused, apps })
+        let (lasts, p, mut limits, ads, sites) = { let s = lock(&self.shared.store); (yes(&s, LASTS), Profiles::of(&s), limits(&s), s.setting(ADS)?.and_then(|t| serde_json::from_str(&t).ok()), sites(&s)) }; { let used = lock(&self.shared.used); for l in &mut limits { l.used = used.get(&l.app).copied().unwrap_or(0.0); } }
+        Ok(WallState { limits, ads, sites, lasts, profile: p.all[p.now].name.clone(), profiles: p.all.into_iter().map(|p| p.name).collect(), ready: g.wall.is_ok(), why: g.wall.as_ref().err().cloned().unwrap_or_default(), ask, paused, apps })
+    }
+    /// One domain, or one page of it. Domains lead nowhere for every program; browsers have a list of their own, for pages and for those that ask elsewhere for names.
+    fn site(&self, name: &str, on: bool) -> Res<()> {
+        let g = lock(&self.shared.gate); g.wall.as_ref().map_err(|e| e.clone())?; let name = whoisthere_model::site(name)?; let old = sites(&lock(&self.shared.store)); let mut new = old.clone(); new.retain(|s| s.0 != name);
+        if on { if !name.contains('/') && crate::hosts::needed(&name) { return Err("Windows itself needs this domain, so it stays open.".into()); } if new.len() >= 500 { return Err("There is room for 500. Allow one first.".into()); } new.insert(0, old.iter().find(|s| s.0 == name).cloned().unwrap_or((name, now()))); }
+        // Both or none.
+        let put = |l: &[(String, i64)]| -> Result<(), String> { let l: Vec<&str> = l.iter().map(|s| s.0.as_str()).collect(); crate::win::pages::put(&l)?; crate::hosts::mine(&l.iter().copied().filter(|s| !s.contains('/')).collect::<Vec<_>>()) };
+        if let Err(e) = put(&new) { let _ = put(&old); return Err(e.into()); } lock(&self.shared.store).set(SITES, &serde_json::to_string(&new)?)
     }
     fn remember(&self, path: &str, by_hand: bool) -> Res<Named> {
         let path = program_file(path)?; let n = process::named(&path);
@@ -451,6 +462,7 @@ fn watch_limits(s: &Shared) -> Res<()> {
     if changed { keep_limits(&lock(&s.store), &all)?; } Ok(())
 }
 fn ads(s: &Shared, on: bool) -> Res<()> { if on { let n = crate::hosts::on()?; lock(&s.store).set(ADS, &serde_json::to_string(&(n as u32, now()))?) } else { crate::hosts::off()?; lock(&s.store).unset(ADS) } }
+fn sites(s: &crate::store::Store) -> Vec<(String, i64)> { s.setting(SITES).ok().flatten().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() }
 /// New names come once a week, while it is on.
 fn renew_ads(s: &Shared) { let old = lock(&s.store).setting(ADS).ok().flatten().and_then(|t| serde_json::from_str::<(u32, i64)>(&t).ok()).is_some_and(|a| now() - a.1 > 7 * 86400); if old && lock(&s.gate).wall.is_ok() { if let Err(e) = ads(s, true) { crate::note(&format!("The list of ads was not renewed: {e}")); } } }
 /// Such an event belongs to no app.
@@ -645,7 +657,7 @@ impl Watch {
         let secs = self.at.elapsed().as_secs_f64();
         self.at = Instant::now();
         let p = self.counters.read();
-        let mut flows = trace::take();
+        if let Some(l) = &self.listener { l.frames(crate::beat::FRAMES.load(Relaxed)); } let mut flows = trace::take();
         // What the relay sends is not its own: it belongs to the apps it did it for.
         let (relay, carried) = self.relay.take().map_or((None, vec![]), |r| (Some(r.0), r.1));
         if let Some(pid) = relay { flows.retain(|f, _| f.pid != pid); }
@@ -743,7 +755,7 @@ impl Watch {
         for c in &mut cards { if let Some((load, ram)) = c.luid.and_then(|l| p.cards.get(&l)) { c.load.get_or_insert(*load); if c.ram_used == 0 { c.ram_used = *ram; } } }
         if let Some(t) = p.board { heat.push(Heat { name: if cfg!(windows) { "Mainboard" } else { "Processor" }.into(), heat: t }); }
         let host = Host { cpu: busy, cores: p.cores, ram_used, ram_total, commit_used, commit_limit, gpu: p.gpu, gpu_ram: p.gpu_ram, read: host.read, write: host.write, rx: host.rx, tx: host.tx, up_secs: perf::up_secs(), cards, heat, disks, battery: perf::battery() };
-        Some((Snapshot { ts: now(), traffic: self.traffic.clone(), host, volumes: self.volumes.clone(), procs, conns }, secs))
+        Some((Snapshot { ts: now(), traffic: self.traffic.clone(), host, volumes: self.volumes.clone(), procs, conns, frames: crate::beat::frames(), ping: crate::beat::way() }, secs))
     }
 
     /// The average of the beats since the last look.

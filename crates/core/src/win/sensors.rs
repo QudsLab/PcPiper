@@ -54,13 +54,14 @@ unsafe fn card(h: u32) -> Option<(Card, bool)> {
     let shares = size.0 < 1 << 30; let size = if shares { size.0 + size.1 } else { size.0 };
     let now = ask::<D3DKMT_ADAPTER_PERFDATA>(h, KMTQAITYPE_ADAPTERPERFDATA).map(|p| (p.Temperature, p.Power, p.FanRPM)).unwrap_or_default();
     let most = ask::<D3DKMT_ADAPTER_PERFDATACAPS>(h, KMTQAITYPE_ADAPTERPERFDATA_CAPS).map_or(0, |c| c.MaxFanRPM);
+    let clock = ask::<D3DKMT_NODE_PERFDATA>(h, KMTQAITYPE_NODEPERFDATA).map(|n| n.Frequency as f64 / 1e6).filter(|c| (1.0..10_000.0).contains(c));
     let some = |v: u32, k: f64| (v > 0).then_some(v as f64 / k);
-    Some((Card { name, npu, ram_total: size, heat: some(now.0, 10.0).filter(|t| (1.0..130.0).contains(t)), power: some(now.1, 10.0).filter(|p| *p <= 200.0), rpm: some(now.2, 1.0).filter(|r| *r < 20_000.0), fan: (100..20_000).contains(&most).then(|| (now.2 as f64 / most as f64 * 100.0).min(100.0)), ..Default::default() }, shares))
+    Some((Card { clock, name, npu, ram_total: size, heat: some(now.0, 10.0).filter(|t| (1.0..130.0).contains(t)), power: some(now.1, 10.0).filter(|p| *p <= 200.0), rpm: some(now.2, 1.0).filter(|r| *r < 20_000.0), fan: (100..20_000).contains(&most).then(|| (now.2 as f64 / most as f64 * 100.0).min(100.0)), ..Default::default() }, shares))
 }
 /// The maker's own library knows more. Where there is one, its numbers win.
 fn merge(mut all: Vec<Card>, told: Vec<Card>) -> Vec<Card> {
     for t in told {
-        match all.iter_mut().find(|c| c.name == t.name && c.watts.is_none() && c.load.is_none()) { Some(c) => *c = Card { luid: c.luid, power: c.power, rpm: c.rpm, fan: t.fan.or(c.fan), ..t }, None => all.push(t) }
+        match all.iter_mut().find(|c| c.name == t.name && c.watts.is_none() && c.load.is_none()) { Some(c) => *c = Card { luid: c.luid, clock: c.clock, power: c.power, rpm: c.rpm, fan: t.fan.or(c.fan), ..t }, None => all.push(t) }
     }
     all
 }

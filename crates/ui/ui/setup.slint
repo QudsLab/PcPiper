@@ -5,8 +5,8 @@ import { Word, Press, IconButton } from "parts.slint";
 component Tick inherits Rectangle {
     in property <string> text; in-out property <bool> on; in property <bool> enabled: true; opacity: root.enabled ? 1 : 0.4; height: max(30px, Look.touch ? Look.hit : 0px);
     accessible-role: checkbox; accessible-label: text; accessible-checked: on; accessible-action-default => { root.on = !root.on; }
-    Rectangle { x: 0px; width: 18px; height: 18px; border-radius: 5px; background: root.on && root.enabled ? Look.ink : transparent; border-width: 1px; border-color: root.on && root.enabled ? Look.ink : area.has-hover ? Look.soft : Look.hair2;
-        if root.on && root.enabled: Path { width: 10px; height: 8px; viewbox-width: 10; viewbox-height: 8; stroke: Look.page; stroke-width: 2px; commands: "M1 4 L4 7 L9 1"; } }
+    Rectangle { x: 0px; width: 18px; height: 18px; border-radius: 5px; background: root.on && root.enabled ? Look.main : transparent; border-width: 1px; border-color: root.on && root.enabled ? Look.main : area.has-hover ? Look.soft : Look.hair2;
+        if root.on && root.enabled: Path { width: 10px; height: 8px; viewbox-width: 10; viewbox-height: 8; stroke: Look.on-main; stroke-width: 2px; commands: "M1 4 L4 7 L9 1"; } }
     Word { x: 28px; text: root.text; font-size: 14px; color: Look.body; }
     area := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.on = !root.on; } }
 }
@@ -15,8 +15,8 @@ component Tick inherits Rectangle {
 component Part inherits Rectangle {
     in property <string> text; in property <string> why; in-out property <bool> on; in property <bool> enabled: true; height: max(32px, Look.touch ? Look.hit : 0px); opacity: root.enabled ? 1 : 0.45;
     accessible-role: checkbox; accessible-label: text; accessible-description: why; accessible-checked: on; accessible-action-default => { if (root.enabled) { root.on = !root.on; } }
-    Rectangle { x: 18px; width: 12px; height: 12px; border-radius: 3px; background: root.on && root.enabled ? Look.ink : transparent; border-width: 1px; border-color: root.on && root.enabled ? Look.ink : area.has-hover ? Look.ink : Look.soft;
-        if root.on && root.enabled: Path { width: 7px; height: 5.6px; viewbox-width: 10; viewbox-height: 8; stroke: Look.page; stroke-width: 1.5px; commands: "M1 4 L4 7 L9 1"; } }
+    Rectangle { x: 18px; width: 12px; height: 12px; border-radius: 3px; background: root.on && root.enabled ? Look.main : transparent; border-width: 1px; border-color: root.on && root.enabled ? Look.main : area.has-hover ? Look.ink : Look.soft;
+        if root.on && root.enabled: Path { width: 7px; height: 5.6px; viewbox-width: 10; viewbox-height: 8; stroke: Look.on-main; stroke-width: 1.5px; commands: "M1 4 L4 7 L9 1"; } }
     Text { x: 42px; text: root.text; font-size: 14.5px; font-weight: 540; color: Look.ink; vertical-alignment: center; }
     Text { x: 230px; width: parent.width - 246px; text: root.why; font-size: 13px; color: area.has-hover ? Look.body : Look.soft; overflow: elide; vertical-alignment: center; }
     area := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.on = !root.on; } }
@@ -33,10 +33,25 @@ component Extra inherits Rectangle {
     area := TouchArea { mouse-cursor: pointer; clicked => { root.on = !root.on; } }
 }
 
+// One thing the installer does: to come, just now, or done.
+component Step inherits Rectangle {
+    in property <string> text; in property <string> hint; in property <int> state; height: 34px;
+    property <angle> turn: root.state == 1 ? mod(animation-tick(), 1.1s) / 1.1s * 360deg : 0deg;
+    accessible-role: AccessibleRole.text; accessible-label: root.text + (state == 2 ? ", done" : state == 1 ? ", now" : "");
+    Rectangle { x: 0px; width: 20px; height: 20px; border-radius: 10px; background: root.state == 2 ? Look.main : transparent; border-width: root.state == 2 ? 0px : 2px; border-color: Look.hair2; animate background { duration: 200ms; }
+        if root.state == 2: Path { width: 10px; height: 8px; viewbox-width: 10; viewbox-height: 8; stroke: Look.on-main; stroke-width: 2px; commands: "M1 4 L4 7 L9 1"; }
+        if root.state == 1: Path { width: 20px; height: 20px; viewbox-width: 20; viewbox-height: 20; stroke: Look.main; stroke-width: 2px;
+            MoveTo { x: 10 + 9 * cos(root.turn); y: 10 + 9 * sin(root.turn); }
+            ArcTo { x: 10 + 9 * cos(root.turn + 110deg); y: 10 + 9 * sin(root.turn + 110deg); radius-x: 9; radius-y: 9; sweep: true; } }
+    }
+    Text { x: 36px; text: root.text; font-size: 16px; font-weight: root.state == 1 ? 600 : 500; color: root.state == 1 ? Look.ink : root.state == 2 ? Look.body : Look.soft; vertical-alignment: center; }
+    if root.state == 1 && root.hint != "": Text { x: 260px; width: parent.width - 260px; text: root.hint; font-size: 14px; color: Look.main; horizontal-alignment: right; overflow: elide; vertical-alignment: center; }
+}
+
 // Puts the program on this computer, or takes it away.
 export component SetupWindow inherits Window {
     in property <string> heading; in property <string> about; in property <string> place; in property <string> trouble;
-    in property <string> go; in property <bool> done; in property <bool> busy; in property <string> leave: "Cancel";
+    in property <string> go; in property <bool> done; in property <bool> busy; /** What is done one after the other, and how many of them are done. */ in property <[string]> steps; in property <int> step; in property <string> hint; in property <string> leave: "Cancel";
     /// Installed for the first time: these are asked.
     in property <bool> first; /** The shortcut is asked for with an update too. */ in property <bool> desk; in-out property <bool> background-on: true; in-out property <bool> startup-on: true; in-out property <bool> desktop-on: true; /** It is there now: open it at once, or later. */ in property <bool> ready; in property <string> counts;
     /// Programs of others for a VPN, fetched when PcPiper opens.
@@ -45,36 +60,42 @@ export component SetupWindow inherits Window {
     in property <image> logo; out property <length> mark: 126px;
     in property <bool> history-tick; in-out property <bool> history-on;
     callback act; callback shut; callback drag;
-    title: root.heading; no-frame: true; width: 720px; height: root.ready ? 440px : root.first ? 508px : root.desk ? 392px : 360px; background: Look.panel; default-font-family: Look.words;
+    title: root.heading; no-frame: true; width: 720px; height: root.ready || root.busy ? 392px : root.first ? 508px : root.desk ? 392px : 360px; background: Look.panel; default-font-family: Look.words;
     TouchArea { moved => { if (self.pressed) { root.drag(); } } }
-    IconButton { x: parent.width - 44px; y: 18px; icon: @image-url("../icons/close.svg"); label: "Close"; clicked => { root.shut(); } }
+    if !root.busy: IconButton { x: parent.width - 44px; y: 18px; icon: @image-url("../icons/close.svg"); label: "Close"; clicked => { root.shut(); } }
     Image { x: 28px; y: 8px; width: root.mark; height: root.mark; source: root.logo; }
     Text { x: 172px; y: 34px; height: 42px; width: 480px; text: root.heading; font-size: 31px; font-weight: 540; color: Look.ink; vertical-alignment: center; }
     Word { x: 172px; y: 78px; height: 28px; width: 500px; text: root.about; font-size: 17px; overflow: elide; }
-    Rectangle { x: 42px; y: 144px; width: parent.width - 84px; height: 60px; border-radius: 12px; border-width: 1px; border-color: Look.hair2; background: Look.bar;
+    if root.busy: Rectangle { x: 42px; y: 144px; width: parent.width - 84px; height: 214px;
+        Rectangle { x: 0px; y: 8px; width: parent.width - 66px; height: 8px; border-radius: 4px; background: Look.hair2;
+            Rectangle { x: 0px; width: parent.width * max(0.04, root.step / max(1, root.steps.length)); height: 100%; border-radius: 4px; background: Look.main; animate width { duration: 450ms; easing: ease-out; } } }
+        Text { x: parent.width - 60px; y: 0px; width: 60px; height: 24px; text: min(root.step + 1, root.steps.length) + " of " + root.steps.length; font-family: Look.numbers; font-size: 14px; color: Look.soft; horizontal-alignment: right; vertical-alignment: center; }
+        for s[i] in root.steps: Step { x: 0px; y: 38px + i * 35px; width: parent.width; text: s; hint: i == 0 ? root.hint : ""; state: i < root.step ? 2 : i == root.step ? 1 : 0; }
+    }
+    if !root.busy && !root.ready: Rectangle { x: 42px; y: 144px; width: parent.width - 84px; height: 60px; border-radius: 12px; border-width: 1px; border-color: Look.hair2; background: Look.bar;
         Word { x: 18px; text: "Folder"; font-size: 14px; }
         Text { x: 84px; width: parent.width - 102px; text: root.place; font-family: Look.numbers; font-size: 15px; color: Look.ink; overflow: elide; vertical-alignment: center; }
     }
-    if root.history-tick && !root.done: Tick { x: 42px; y: 224px; width: parent.width - 84px; text: "Also delete the history, settings and VPN profiles"; on <=> root.history-on; }
+    if root.history-tick && !root.done && !root.busy: Tick { x: 42px; y: 224px; width: parent.width - 84px; text: "Also delete the history, settings and VPN profiles"; on <=> root.history-on; }
     // One below the other.
-    if (root.desk || root.first) && !root.done: Rectangle { x: 42px; y: 218px; width: parent.width - 84px; height: list.preferred-height; border-radius: 12px; border-width: 1px; border-color: Look.hair2;
+    if (root.desk || root.first) && !root.done && !root.busy: Rectangle { x: 42px; y: 218px; width: parent.width - 84px; height: list.preferred-height; border-radius: 12px; border-width: 1px; border-color: Look.hair2;
         list := VerticalLayout { padding-top: 6px; padding-bottom: 6px;
             if root.first: Part { text: "Run in the background"; why: "Counts also while the window is closed"; on <=> root.background-on; }
             Part { text: "Start with Windows"; why: "Counts from the first minute, without a window"; on <=> root.startup-on; enabled: !root.first || root.background-on; }
             Part { text: "Desktop shortcut"; why: "Opens PcPiper with one click"; on <=> root.desktop-on; }
         }
     }
-    if root.ready: Rectangle { x: 42px; y: 224px; width: parent.width - 84px; height: 112px; border-radius: 12px; border-width: 1px; border-color: #3cc27e.with-alpha(45%); background: #3cc27e.with-alpha(13%);
+    if root.ready: Rectangle { x: 42px; y: 164px; width: parent.width - 84px; height: 112px; border-radius: 12px; border-width: 1px; border-color: #3cc27e.with-alpha(45%); background: #3cc27e.with-alpha(13%);
         Path { x: 26px; y: 28px; width: 22px; height: 18px; viewbox-width: 10; viewbox-height: 8; stroke: #3cc27e; stroke-width: 2.4px; commands: "M1 4 L4 7 L9 1"; }
         Text { x: 68px; y: 20px; height: 32px; width: parent.width - 88px; text: root.counts; font-size: 18px; font-weight: 540; color: Look.ink; vertical-alignment: center; }
         Word { x: 68px; y: 58px; height: 28px; width: parent.width - 88px; text: "Open it now, or later from the Start menu."; font-size: 16px; }
     }
-    if root.first && !root.done: Rectangle { x: 42px; y: 344px; width: parent.width - 84px; height: 72px;
+    if root.first && !root.done && !root.busy: Rectangle { x: 42px; y: 344px; width: parent.width - 84px; height: 72px;
         Word { x: 0px; y: 0px; height: 24px; text: "Need a VPN? This is fetched from its maker too:"; font-size: 14px; }
         HorizontalLayout { x: 0px; y: 32px; height: 40px; spacing: 10px; Extra { text: "Tor"; size: "23 MB"; on <=> root.tor-on; } Extra { text: "OpenVPN"; size: "6 MB"; on <=> root.ovpn-on; } Extra { text: "WireGuard"; size: "19 MB"; on <=> root.wire-on; } }
     }
-    if root.trouble != "" || root.busy: Text { x: 42px; y: parent.height - 72px; width: 360px; height: 44px; text: root.busy ? "Waiting for Windows…" : root.trouble; font-size: 15px; color: root.busy ? Look.soft : Look.bad; wrap: word-wrap; vertical-alignment: center; }
-    HorizontalLayout { x: 42px; y: parent.height - 72px; width: parent.width - 84px; height: 44px; spacing: 12px; alignment: end;
+    if root.trouble != "" && !root.busy: Text { x: 42px; y: parent.height - 72px; width: 360px; height: 44px; text: root.trouble; font-size: 15px; color: Look.bad; wrap: word-wrap; vertical-alignment: center; }
+    if !root.busy: HorizontalLayout { x: 42px; y: parent.height - 72px; width: parent.width - 84px; height: 44px; spacing: 12px; alignment: end;
         Press { big: true; text: root.leave; clicked => { root.shut(); } }
         if root.go != "": Press { big: true; text: root.go; loud: true; clicked => { root.act(); } }
     }

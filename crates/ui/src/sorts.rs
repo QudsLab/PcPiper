@@ -32,6 +32,13 @@ pub fn of(title: &str, path: &str, known: bool, kind: &str) -> u8 {
     // Without a name of its own, only that of its file in small letters, it was not made to be seen.
     if !known && (name.is_empty() || title == name && name == file || name == format!("{file}.exe")) { ADVANCED } else { DAILY }
 }
+/// Whether its pictures a second say something: games, players of films, browsers and the like, and whatever fills the whole screen.
+pub fn plays(title: &str, path: &str, full: bool) -> bool { let sort = of(title, path, true, ""); sort == GAME || sort == DAILY || full && sort != SYSTEM }
+#[test]
+fn knows_what_plays() {
+    assert!(plays("It Takes Two", r"D:\SteamLibrary\steamapps\common\ItTakesTwo\ItTakesTwo.exe", false) && plays("VLC media player", r"C:\Program Files\VideoLAN\VLC\vlc.exe", false) && plays("Google Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe", false));
+    assert!(!plays("Windows Explorer", r"C:\Windows\explorer.exe", true) && !plays("Visual Studio Code", r"C:\Programs\Code.exe", false));
+}
 /// Several files of one name are one app for the person: the main one keeps its place, the others go to what only few need and say which file they are.
 pub fn tidy(l: &mut Vec<Some1>) {
     // This program itself is nothing to choose.

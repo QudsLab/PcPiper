@@ -118,9 +118,10 @@ impl Ui {
     pub fn press_width(text: &str, sign: &str) -> f32 { (wide(text, 14.0, B) + if sign.is_empty() { 28.0 } else if text.is_empty() { 32.0 } else { 50.0 }).ceil() }
     pub fn press(&mut self, key: Id, at: R, text: &str, sign: &str, how: How) -> bool {
         let t = self.t;
-        let (fill, over, ink) = match how { How::Plain => (0, t.raise, t.ink), How::Main => (t.ink, t.body, t.page), How::Red => (0xffc42b3a, 0xffd5394a, 0xffffffff), How::Good => (0xff17854a, 0xff1b9655, 0xffffffff), How::Off => (0, 0, t.faint) };
+        let (fill, over, ink) = match how { How::Plain => (0, t.raise, t.ink), How::Main => t.main(), How::Red => (0xffc42b3a, 0xffd5394a, 0xffffffff), How::Good => (0xff17854a, 0xff1b9655, 0xffffffff), How::Off => (0, 0, t.faint) };
         if matches!(how, How::Plain | How::Off) { self.rect(at, 0, t.hair2, 8.0); }
         let hit = if how == How::Off { Touch::default() } else { self.spot(key, at, if text.is_empty() { sign } else { text }, 8.0, fill, over) };
+        if how == How::Main && t.dark && t.bare { self.rect(at, 0, thin(t.ink, 0.28), 8.0); }
         let w = wide(text, 14.0, B); let mut x = at.x + (at.w - w - if sign.is_empty() { 0.0 } else if text.is_empty() { 14.0 } else { 22.0 }) / 2.0;
         if !sign.is_empty() { self.sign(sign, x.round(), (at.mid() - 7.0).round(), 14.0, ink); x += 22.0; }
         self.text(r(x, at.y, w + 6.0, at.h), text, 14.0, ink, B, AL);
@@ -134,19 +135,22 @@ impl Ui {
     pub fn pick_width(options: &[&str]) -> f32 { options.iter().map(|o| (wide(o, 13.0, W) + 22.0).ceil() + 1.0).sum::<f32>() + 5.0 }
     /// One of a few.
     pub fn pick(&mut self, key: &str, x: f32, y: f32, options: &[&str], chosen: usize) -> Option<usize> {
-        let t = self.t; let mut out = None; self.rect(r(x, y, Ui::pick_width(options), 34.0), t.raise, t.hair, 9.0);
+        let t = self.t; let mut out = None; let me = id(key, "pick"); let (layer, first) = (*self.stack_top(), self.at().1.len()); if self.fades.other(me, chosen as u64, self.turn) { self.fades.picked = true; self.fades.chosen = Some(me); }
+        self.rect(r(x, y, Ui::pick_width(options), 34.0), t.raise, t.hair, 9.0);
         // The colour goes over to the one that was chosen, so the eye sees what changed.
         let mut to = 3.0; for o in options.iter().take(chosen) { to += (wide(o, 13.0, W) + 22.0).ceil() + 1.0; } let mark = id(key, "mark");
         if let Some(o) = options.get(chosen) {
             let goal = (to, (wide(o, 13.0, W) + 22.0).ceil()); let (gx, gw, was) = self.glide.get(&mark).copied().unwrap_or((goal.0, goal.1, self.clock)); let f = 1.0 - (-(self.clock - was).clamp(0.0, 0.05) as f32 * 20.0).exp();
-            let now = (gx + (goal.0 - gx) * f, gw + (goal.1 - gw) * f); let there = (now.0 - goal.0).abs() + (now.1 - goal.1).abs() < 0.6; let now = if there || !self.moves { goal } else { self.again(0.012); now }; self.glide.insert(mark, (now.0, now.1, self.clock)); self.rect(r(x + now.0, y + 3.0, now.1, 28.0), t.rx, 0, 6.0);
+            let now = (gx + (goal.0 - gx) * f, gw + (goal.1 - gw) * f); let there = (now.0 - goal.0).abs() + (now.1 - goal.1).abs() < 0.6; let now = if there || !self.moves { goal } else { self.again(0.006); now }; self.glide.insert(mark, (now.0, now.1, self.clock)); self.rect(r(x + now.0, y + 3.0, now.1, 28.0), t.fill(), 0, 6.0);
         }
         let mut x = x + 3.0;
         for (i, o) in options.iter().enumerate() {
             let w = (wide(o, 13.0, W) + 22.0).ceil(); let at = r(x, y + 3.0, w, 28.0);
             let hit = self.spot_on(id(key, i), at, o, 6.0, 0, if i == chosen { 0 } else { t.chosen }, i == chosen);
-            self.text(at, o, 13.0, if i == chosen { t.on_rx() } else if hit.over { t.ink } else { t.soft }, if i == chosen { B } else { W }, AC); if hit.click && i != chosen { out = Some(i); } x += w + 1.0;
+            self.text(at, o, 13.0, if i == chosen { t.on_fill() } else if hit.over { t.ink } else { t.soft }, if i == chosen { B } else { W }, AC); if hit.click && i != chosen { out = Some(i); } x += w + 1.0;
         }
+        if self.fades.chosen == Some(me) { let (at, l) = (self.layers[layer].0, &self.layers[layer].1[first..]); self.fades.lifted = l.iter().cloned().map(|mut p| { p.r.x += at.x; p.r.y += at.y; p }).collect(); }
+        if let Some(i) = out { self.fades.known(me, i as u64, self.turn); self.fades.picked = true; self.fades.chosen = Some(me); }
         out
     }
     pub fn pick_r(&mut self, key: &str, bar: &mut R, options: &[&str], chosen: usize) -> Option<usize> { let c = bar.cut_right(Ui::pick_width(options)); bar.cut_right(10.0); self.pick(key, c.x, c.mid() - 17.0, options, chosen) }
@@ -156,18 +160,18 @@ impl Ui {
     /// A small tick with a word beside it. How wide it is, and whether it was pressed.
     pub fn tick(&mut self, key: Id, x: f32, y: f32, on: bool, can: bool, say: &str) -> (f32, Touch) {
         let t = self.t; let w = wide(say, 12.5, W).ceil() + 24.0; let at = r(x, y, w, 24.0); let hit = if can { self.spot_on(key, r(x - 4.0, y, w + 8.0, 24.0), say, 6.0, 0, t.raise, on) } else { Touch::default() };
-        let b = r(x, y + 5.0, 14.0, 14.0); let lit = on && can; self.rect(b, if lit { t.rx } else { 0 }, if lit { t.rx } else { t.hair2 }, 4.0); if lit { self.sign("check", b.x + 2.0, b.y + 2.0, 10.0, t.on_rx()); } self.word(r(at.x + 21.0, at.y, w, at.h), say, 12.5, if can { t.body } else { t.faint }); (w, hit)
+        let b = r(x, y + 5.0, 14.0, 14.0); let lit = on && can; self.rect(b, if lit { t.fill() } else { 0 }, if lit { t.fill() } else { t.hair2 }, 4.0); if lit { self.sign("check", b.x + 2.0, b.y + 2.0, 10.0, t.on_fill()); } self.word(r(at.x + 21.0, at.y, w, at.h), say, 12.5, if can { t.body } else { t.faint }); (w, hit)
     }
     pub fn toggle(&mut self, key: Id, right: f32, mid: f32, on: bool, can: bool, say: &str) -> bool {
-        let t = self.t; let at = r(right - 38.0, mid - 11.0, 38.0, 22.0); let fill = if !can { t.raise } else if on { t.rx } else { t.hair2 };
+        let t = self.t; let at = r(right - 38.0, mid - 11.0, 38.0, 22.0); let fill = if !can { t.raise } else if on { t.track() } else { t.hair2 };
         let click = if can { self.spot_on(key, at, say, 11.0, fill, fill, on).click } else { self.rect(at, fill, t.hair2, 11.0); false };
-        self.rect(r(if on { at.x + 19.0 } else { at.x + 3.0 }, at.y + 3.0, 16.0, 16.0), if can { 0xffffffff } else { t.faint }, 0, 8.0); click
+        self.rect(r(if on { at.x + 19.0 } else { at.x + 3.0 }, at.y + 3.0, 16.0, 16.0), if can { t.knob(on) } else { t.faint }, 0, 8.0); click
     }
 
     // ---------- numbers as lengths
     pub fn meter(&mut self, at: R, share: f64, c: u32) { let g = self.t.grid; self.rect(at, g, 0, at.h / 2.0); let w = (at.w as f64 * share.clamp(0.0, 1.0)) as f32; if w > 0.4 { self.rect(r(at.x, at.y, w.max(at.h.min(2.0)), at.h), c, 0, at.h / 2.0); } }
     /// A number on its way to where it belongs, so nothing jumps.
-    pub fn eased(&mut self, key: Id, goal: f32) -> f32 { let (x, _, was) = self.glide.get(&key).copied().unwrap_or((goal, 0.0, self.clock)); let x = x + (goal - x) * (1.0 - (-(self.clock - was).clamp(0.0, 0.1) as f32 * 9.0).exp()); let x = if (goal - x).abs() < 0.003 || !self.moves { goal } else { self.again(0.02); x }; self.glide.insert(key, (x, 0.0, self.clock)); x }
+    pub fn eased(&mut self, key: Id, goal: f32) -> f32 { let (x, _, was) = self.glide.get(&key).copied().unwrap_or((goal, 0.0, self.clock)); let x = x + (goal - x) * (1.0 - (-(self.clock - was).clamp(0.0, 0.1) as f32 * 9.0).exp()); let x = if (goal - x).abs() < 0.003 || !self.moves { goal } else { self.again(0.006); x }; self.glide.insert(key, (x, 0.0, self.clock)); x }
     /// Received and sent, against the most of the list.
     pub fn two_bar(&mut self, at: R, rx: f64, tx: f64, most: f64, c: u32) { let t = self.t; let m = most.max(1.0); let a = (at.w as f64 * rx / m) as f32; let b = (at.w as f64 * tx / m) as f32; self.rect(at, t.grid, 0, 1.5); if a > 0.4 { self.rect(r(at.x, at.y, a, at.h), c, 0, 1.5); } if b > 2.4 { self.rect(r(at.x + a + 2.0, at.y, b - 2.0, at.h), t.tx, 0, 1.5); } }
     /// A length that can be drawn with the pointer. Gives back where it is held.
@@ -252,6 +256,11 @@ impl Ui {
         let hit = self.spot(key, at, text, at.h / 2.0, 0, thin(t.ink, 0.10)); self.sign(sign, at.x + 14.0, at.mid() - 8.0, 16.0, t.ink); self.text(r(at.x + 37.0, at.y, at.w - 44.0, at.h), text, 14.0, t.ink, B, AL); hit
     }
     pub fn shine_width(text: &str) -> f32 { (wide(text, 14.0, B) + 54.0).ceil() }
+    /// The logo of a place that measures the speed, as sharp as the screen can show it.
+    pub fn tester(&mut self, name: &str, at: R) {
+        let data: &'static [u8] = match name { "cloudflare" => include_bytes!("../icons/place-cloudflare.webp"), "speedtest" => include_bytes!("../icons/place-speedtest.webp"), "fast" => include_bytes!("../icons/place-fast.webp"), _ => return };
+        let n = (at.w * self.scale).round() as u32; let p = self.kept(id("place", (name, n)), 0, |_| image::load_from_memory(data).map(|p| { let p = p.to_rgba8(); shrink(&SharedPixelBuffer::clone_from_slice(p.as_raw(), p.width(), p.height()), n, n) }).unwrap_or_default()); self.picture(at, p, false, 0);
+    }
     pub fn art(&mut self, name: &str, at: R) -> bool { let p = self.kept(id("art", name), 0, |_| art(name).unwrap_or_default()); let ok = p.n != 0; self.picture(at, p, false, 0); ok }
     pub fn place(&mut self, code: &str, x: f32, mid: f32, w: f32) {
         let t = self.t; let h = w * 0.75;

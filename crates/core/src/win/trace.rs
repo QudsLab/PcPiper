@@ -12,6 +12,12 @@ const SESSION: &str = "PcPiper ";
 const OLD: &str = "WhoIsThere";
 const NETWORK: GUID = GUID::from_u128(0x7dd42a49_5329_4832_8dfd_43d979153a88); // Microsoft-Windows-Kernel-Network
 const DNS: GUID = GUID::from_u128(0x1c95126e_7eea_49a9_a3fe_a378b03ddb4d); // Microsoft-Windows-DNS-Client
+/// Every picture an app shows. Graphics libraries say it once for each; the system itself also knows those that use another one.
+/// What a picture is drawn on stands first in what the graphics library tells.
+fn on(data: &[u8]) -> u64 { data.get(..8).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap())) }
+const DXGI: GUID = GUID::from_u128(0xca11c036_0102_4a2d_a6ad_f03cfed5d3c9);
+const D3D9: GUID = GUID::from_u128(0x783aca0a_790e_4d7f_8451_aa850511c6b9);
+const DXGKRNL: GUID = GUID::from_u128(0x802ec45a_1e99_4b83_9920_87c98277ba9d);
 const MAX_NAMES: usize = 20_000;
 const MAX_FLOWS: usize = 50_000;
 
@@ -89,6 +95,9 @@ unsafe extern "system" fn heard(e: *mut EVENT_RECORD) {
     if e.UserData.is_null() { return; }
     let (id, data) = (e.EventHeader.EventDescriptor.Id, std::slice::from_raw_parts(e.UserData as *const u8, e.UserDataLength as usize));
     if e.EventHeader.ProviderId.data1 == NETWORK.data1 { if let Some(p) = packet(id, data) { with(|s| s.count(p)); } }
+    else if e.EventHeader.ProviderId.data1 == DXGI.data1 { let test = data.get(8..12).is_some_and(|f| f[0] & 1 != 0); if (id == 42 || id == 55) && !test { crate::beat::picture(e.EventHeader.ProcessId, Some(on(data)), e.EventHeader.TimeStamp); } }
+    else if e.EventHeader.ProviderId.data1 == D3D9.data1 { if id == 1 { crate::beat::picture(e.EventHeader.ProcessId, Some(on(data)), e.EventHeader.TimeStamp); } }
+    else if e.EventHeader.ProviderId.data1 == DXGKRNL.data1 { if id == 184 { crate::beat::picture(e.EventHeader.ProcessId, None, e.EventHeader.TimeStamp); } }
     else if id == 3008 { if let Some((n, a)) = lookup(data) { with(|s| s.learn(&n, &a, e.EventHeader.ProcessId)); } }
 }
 
@@ -121,7 +130,7 @@ fn is_left(name: &str, runs: &HashSet<u32>) -> bool { name == OLD || name.strip_
 fn end(name: &str) { unsafe { ControlTraceW(std::mem::zeroed(), wide(name).as_ptr(), &mut props().p, EVENT_TRACE_CONTROL_STOP); } }
 
 /// The running event stream, and whether it still runs.
-pub struct Listener { name: String, over: Arc<AtomicBool> }
+pub struct Listener { name: String, over: Arc<AtomicBool>, h: CONTROLTRACE_HANDLE, frames: AtomicBool }
 impl Listener {
     pub fn start() -> Result<Listener, Refused> {
         let why = |what: &str, code: u32| if code == ERROR_ACCESS_DENIED { Refused::NeedsAdmin } else { Refused::Other(format!("{what}: {}", std::io::Error::from_raw_os_error(code as i32))) };
@@ -130,7 +139,7 @@ impl Listener {
             let mut h: CONTROLTRACE_HANDLE = std::mem::zeroed();
             let r = StartTraceW(&mut h, name.as_ptr(), &mut props().p);
             if r != 0 { return Err(why("Windows did not start the event stream", r)); }
-            let over = Arc::new(AtomicBool::new(false)); let me = Listener { name: own, over: over.clone() }; // from here on, leaving early also ends the stream
+            let over = Arc::new(AtomicBool::new(false)); let me = Listener { name: own, over: over.clone(), h, frames: AtomicBool::new(false) }; // from here on, leaving early also ends the stream
             let r = EnableTraceEx2(h, &NETWORK, EVENT_CONTROL_CODE_ENABLE_PROVIDER, TRACE_LEVEL_INFORMATION as u8, 0x30, 0, 0, std::ptr::null());
             if r != 0 { return Err(why("Windows did not turn on the network events", r)); }
             // Names of servers are a nice extra: without them the addresses are shown.
@@ -148,6 +157,16 @@ impl Listener {
     }
 }
 impl Listener {
+    /// Hears about pictures, or no more. Only the one event of each that counts is let through, so it costs next to nothing.
+    pub fn frames(&self, on: bool) {
+        if self.frames.swap(on, Relaxed) == on { return; }
+        for (who, keys, ids) in [(&DXGI, 0x2u64, [42u16, 55]), (&D3D9, 0x2, [1, 1]), (&DXGKRNL, 0x800_0000, [184, 184])] {
+            // On or off, how many, and which.
+            let list: [u16; 4] = [1, ids.len() as u16, ids[0], ids[1]]; let mut only: EVENT_FILTER_DESCRIPTOR = unsafe { std::mem::zeroed() }; only.Ptr = list.as_ptr() as u64; only.Size = size_of_val(&list) as u32; only.Type = EVENT_FILTER_TYPE_EVENT_ID;
+            let mut p: ENABLE_TRACE_PARAMETERS = unsafe { std::mem::zeroed() }; p.Version = ENABLE_TRACE_PARAMETERS_VERSION_2; p.EnableFilterDesc = &mut only; p.FilterDescCount = 1;
+            unsafe { EnableTraceEx2(self.h, who, if on { EVENT_CONTROL_CODE_ENABLE_PROVIDER } else { EVENT_CONTROL_CODE_DISABLE_PROVIDER }, TRACE_LEVEL_INFORMATION as u8, if on { keys } else { 0 }, 0, 0, if on { &p } else { std::ptr::null() }); }
+        }
+    }
     /// Somebody else stopped it: Windows itself, or another program for measuring.
     pub fn is_over(&self) -> bool { self.over.load(Relaxed) }
 }

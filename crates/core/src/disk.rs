@@ -11,6 +11,8 @@ use windows_sys::Win32::{Foundation::*, Storage::FileSystem::*};
 
 /// Smaller files are only counted, or a drive with millions of them would fill the memory.
 const BIG: u64 = 1 << 20;
+/// So many things one drawing has at most.
+const PIECES: usize = 16_000;
 
 /// What a file is for, by its ending. 0 is everything else.
 const KINDS: [&str; 7] = ["",
@@ -203,7 +205,10 @@ impl Scan {
         let mut endings: Vec<_> = if at == 0 { w.kinds.iter().map(|(k, v)| (k.clone(), v.0, v.1, kind(k))).collect() } else { vec![] };
         endings.sort_by_key(|k| std::cmp::Reverse(k.1));
         endings.truncate(200);
-        Some(Look { path: up, tree: piece(f, at, (here.size / 900).max(1), 14), kinds: here.kinds.map(|k| (k as f64 * MB) as u64), endings, largest: largest.into_iter().map(|(i, n, s)| (i, n.to_string(), path(f, i).unwrap_or_default(), s, kind(&ending(n)))).collect() })
+        // As many as there is room for on a screen: each has at least about one point of it.
+        let mut sizes = vec![]; let mut todo = vec![at]; let fair = (here.size / 1_500_000).max(1); while let Some(i) = todo.pop() { let d = &f[i as usize]; if d.size < fair { continue; } sizes.push(d.size); todo.extend(&d.kids); sizes.extend(d.big.iter().map(|b| b.1).filter(|s| *s >= fair)); }
+        let least = if sizes.len() > PIECES { *sizes.select_nth_unstable_by_key(PIECES, |s| std::cmp::Reverse(*s)).1 + 1 } else { fair }; let mut tree = piece(f, at, least, 14); let dir = path(f, at);
+        let answer = Look { path: up, tree: Piece::default(), kinds: here.kinds.map(|k| (k as f64 * MB) as u64), endings, largest: largest.into_iter().map(|(i, n, s)| (i, n.to_string(), path(f, i).unwrap_or_default(), s, kind(&ending(n)))).collect() }; drop(w); if let Some(d) = dir { small_ones(&mut tree, &d); } Some(Look { tree, ..answer })
     }
 }
 /// More than this nobody reads.
@@ -219,6 +224,14 @@ impl Shared {
 impl Drop for Scan { fn drop(&mut self) { self.0.stop.store(true, Relaxed); self.0.more.notify_all(); } }
 
 fn path(f: &[Folder], mut i: u32) -> Option<String> { let mut p = vec![&*f.get(i as usize)?.name]; while i != 0 { i = f[i as usize].up; p.push(&f[i as usize].name); } p.reverse(); Some(p.join(&SEP.to_string())) }
+/// The files below 1 MB of this one folder by their names too: the scan only counted them.
+fn small_ones(p: &mut Piece, dir: &str) {
+    if p.k.is_empty() && p.f > 0 { p.k.push(Piece { s: p.s, f: p.f, m: p.f, t: p.t, ..Default::default() }); }
+    let Some(rest) = p.k.last_mut().filter(|r| r.m > 0) else { return }; 
+    let mut l: Vec<Piece> = read(&format!("{dir}{SEP}"), &mut vec![0u64; 16 * 1024]).unwrap_or_default().into_iter().filter(|e| !e.dir && e.size > 0 && e.size < BIG).map(|e| Piece { t: kind(&ending(&e.name)), n: e.name, s: e.size, f: 1, ..Default::default() }).collect();
+    l.sort_by_key(|p| std::cmp::Reverse(p.s)); l.truncate(PIECES); let (s, n) = l.iter().fold((0, 0), |a, p| (a.0 + p.s, a.1 + 1)); if s > rest.s || n > rest.m { return; }
+    rest.s -= s; rest.f -= n; rest.m -= n; let gone = rest.s == 0 || rest.m == 0; if gone { p.k.pop(); } p.k.extend(l); p.k.sort_by_key(|p| std::cmp::Reverse(p.s));
+}
 fn piece(f: &[Folder], i: u32, least: u64, deep: u32) -> Piece {
     let d = &f[i as usize];
     let mut k = vec![];
@@ -392,4 +405,11 @@ mod tests {
         let mut o = vec![]; assert_eq!(s.table(0, &mut o).unwrap(), 5); let o = String::from_utf8(o).unwrap(); assert!(o.contains(&format!("\"{}\",File,{},,,\r\n", dir.join("big.bin").display(), 2 << 20)) && o.lines().count() == 6, "{o}"); assert_eq!((day(951_782_400).as_str(), day(1_798_329_600).as_str()), ("2000-02-29", "2026-12-27"));
         std::fs::remove_dir_all(dir).unwrap();
     }
+}
+#[test]
+#[ignore = "reads a real folder, PCPIPER_SCAN"]
+fn shows_the_small_ones_of_a_real_folder() {
+    let root = std::env::var("PCPIPER_SCAN").unwrap(); let s = Scan::start(&root, None); while !s.progress().done { std::thread::sleep(std::time::Duration::from_millis(50)); }
+    fn count(p: &Piece) -> (u64, u64) { let mut a = if p.k.is_empty() { (1, if p.m > 0 { p.m as u64 } else { 0 }) } else { (0, 0) }; for k in &p.k { let b = count(k); a.0 += b.0; a.1 += b.1; } a }
+    for at in [0, 1] { let t = Instant::now(); let Some(l) = s.look(at) else { continue }; let ms = t.elapsed().as_millis(); let n = count(&l.tree); println!("{at}: {} files, {} drawn, {} only counted, {ms} ms, {} KB sent", l.tree.f, n.0, n.1, serde_json::to_vec(&l).unwrap().len() / 1024); }
 }

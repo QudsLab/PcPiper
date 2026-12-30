@@ -1,6 +1,6 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Charts that share one moment: pointing at it in one shows it in all of them. And the strip that chooses a part of the time.
-use crate::{chart::{self, Kind}, graph::{self, View}, kit::How, scene::*, shell::{often, Answer, Cx, Job, RANGES}, text::*};
+use crate::{chart::{self, Kind}, graph::{self, View}, kit::How, scene::*, shell::{kept, often, Answer, Cx, Job, RANGES}, text::*};
 use tiny_skia::*;
 use whoisthere_model::{Point, Reply, Request};
 
@@ -32,13 +32,13 @@ pub struct Time {
 }
 impl Time {
     pub fn new(to: &'static str, app: Option<String>) -> Time { Time { to, app, range: 0, f: (0.0, 1.0), points: vec![], step: 0.5, sel: None, least: 0, all: (vec![], 0.5), over: None, plots: vec![], from: None, still: false, strip: R::default(), end: 0.0, grab: (0.0, 1.0, 9, 0.0), now: 0.0 } }
-    pub fn secs(&self) -> i64 { RANGES[self.range].0.max(self.least) }
+    pub fn secs(&self) -> i64 { kept(RANGES[self.range].0, if self.now > 0.0 { self.now } else { f64::MAX }).max(self.least) }
     fn live(&self) -> bool { self.secs() == 300 }
     pub fn set_range(&mut self, cx: &mut Cx, i: usize) { self.range = i; self.f = (0.0, 1.0); self.points.clear(); self.all.0.clear(); self.sel = None; self.still = false; self.end = 0.0; cx.stale(self.to, "time"); }
     /// The time does not go on, but everything is still written down.
     pub fn stopped(&self) -> bool { self.still || self.sel.is_some() }
     pub fn resume(&mut self, cx: &mut Cx) { self.sel = None; self.still = false; cx.stale(self.to, "time"); }
-    fn whole(&self) -> (f64, f64) { let end = if self.live() { self.now - LAG } else if self.end > 0.0 { self.end } else { self.now }; (end - self.secs() as f64, end) }
+    fn whole(&self) -> (f64, f64) { let end = if self.live() { self.now - LAG } else if self.end > 0.0 { self.end } else { self.now }; (end - kept(RANGES[self.range].0, end).max(self.least) as f64, end) }
     /// What is seen of it.
     /// All of it, also what is not looked at.
     pub fn span(&self) -> (f64, f64) { self.whole() }
@@ -87,13 +87,12 @@ impl Time {
         let pairs = twin || kind == Kind::Bars; let two: Vec<graph::Point> = if pairs { l.iter().map(|p| graph::Point { ts: p.ts, rx: (d.a)(p), tx: if twin { (d.b)(p) } else { 0.0 }, idle: false }).collect() } else { vec![] };
         let drawn = pairs.then(|| graph::prepare(&two, step, &v, kind));
         let most = drawn.as_ref().map_or_else(|| l.iter().map(|p| (d.a)(p)).fold(0.0, f64::max), |d| d.most); let top = d.max.unwrap_or_else(|| if d.sign == "system" { [5.0, 10.0, 25.0, 50.0].into_iter().find(|v| *v >= most).unwrap_or(100.0) } else { graph::top(most.max(if d.own.is_some() && !twin { 1.0 } else { 1024.0 })) });
-        let gap = [30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 604800].into_iter().find(|s| (b - a) / *s as f64 <= (plot.w as f64 / 130.0).max(2.0)).unwrap_or(1209600) as f64; let z = zone() as f64;
-        let marks: Vec<f64> = (0..).map(|i| (((a + z) / gap).ceil() + i as f64) * gap - z).take_while(|s| *s < b).collect(); let xs: Vec<f32> = marks.iter().map(|s| v.x(*s)).collect();
+        let marks = graph::dates(a, b, plot.w, zone()); let xs: Vec<f32> = marks.iter().map(|m| v.x(m.0)).collect();
         let key = id("band", (self.to, &d.name)); let stamp = id("", ((a / px).round() as i64, (b / px).round() as i64, l.len(), l.last().map(|p| (p.ts.to_bits(), (d.a)(p).to_bits())), top.to_bits(), (kind as u8, t.rx, t.fx, t.grid, plot.w as i32, plot.h as i32)));
         let live = self.live() && d.own.is_none();
         let p = ui.kept(key, stamp, |_| if let Some(q) = &drawn { graph::draw(q, &two, step, &v, top, &xs, t.pair(), t.hair & 0xff_ffff) } else { single(&l, step, live, kind, &v, d, top, &xs, &t) });
         ui.picture(plot, p, true, 0); ui.rect(r(plot.x, plot.low() - 1.0, plot.w, 1.0), t.hair2, 0, 0.0);
-        for (s, x) in marks.iter().zip(&xs).filter(|_| !tight) { if *x > 30.0 && *x < plot.w - 30.0 { ui.text(r(plot.x + x - 60.0, foot.y + 2.0, 120.0, 18.0), &when(*s, if gap < 60.0 { 0.0 } else if gap < 86400.0 { 86400.0 } else { 1e9 }), 11.0, t.soft, N, AC); } }
+        for (s, x) in marks.iter().zip(&xs).filter(|_| !tight) { if *x > 30.0 && *x < plot.w - 30.0 { ui.text(r(plot.x + x - 60.0, foot.y + 2.0, 120.0, 18.0), &s.1, 11.0, t.soft, N, AC); } }
         if d.max.is_none() { let s = (d.show)(top).replace(".0 ", " "); let w = wide(&s, 11.0, N) + 6.0; if !plain { ui.rect(r(plot.x, plot.y, w, 16.0), t.panel, 0, 0.0); } ui.text(r(plot.x + 2.0, plot.y + 1.0, w + 8.0, 15.0), &s, 11.0, t.soft, N, AL); }
         // It may not have been written down for so long.
         if let Some(o) = &d.own { let x = o.first().map_or(plot.w, |p| v.x(p.ts)); if x > 140.0 { ui.text(r(plot.x, plot.mid() - 10.0, x, 20.0), &o.first().map_or("No numbers here".into(), |p| format!("From {} on", second(p.ts))), 12.0, t.faint, W, AC); } }

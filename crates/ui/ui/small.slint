@@ -1,54 +1,61 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 import { Look } from "look.slint";
-import { Word, Num, Dot, IconButton, Cells, Reading } from "parts.slint";
+import { Word, Num, Dot, Block } from "parts.slint";
 
-// The content alone, so a phone can show the same at the top of its first page.
+// The content alone. Where each part stands is worked out in small.rs.
 export component Board inherits Rectangle {
-    in property <bool> speeds: true; in property <string> down; in property <string> up;
-    in property <bool> chart: true; in property <image> picture; in property <length> tall: 30px;
-    in property <string> busiest; in property <string> busiest-much; in property <[Reading]> readings; in property <bool> buttons: true;
-    callback app; callback open; callback shut;
-    height: column.preferred-height;
-    column := VerticalLayout {
-        x: 0px; y: 0px; width: 100%; spacing: 8px; alignment: start;
-        Rectangle {
-            height: Look.hit;
-            if root.speeds: HorizontalLayout {
-                x: 0px; spacing: 6px; alignment: start;
-                VerticalLayout { alignment: center; Dot { background: Look.rx; } } Num { text: root.down; font-size: 12px; min-width: 66px; }
-                VerticalLayout { alignment: center; Dot { background: Look.tx; } } Num { text: root.up; font-size: 12px; min-width: 66px; }
-            }
-            if root.buttons: HorizontalLayout {
-                x: parent.width - self.width; width: self.preferred-width; spacing: 5px;
-                IconButton { icon: @image-url("../icons/grow.svg"); label: "Open PcPiper"; clicked => { root.open(); } }
-                IconButton { icon: @image-url("../icons/close.svg"); label: "Close"; clicked => { root.shut(); } }
-            }
+    in property <[Block]> blocks; in property <image> picture; out property <bool> hovered; callback app; callback record;
+    for b in root.blocks: Rectangle {
+        x: b.x; y: b.y; width: b.w; height: b.h;
+        if b.kind == 0: HorizontalLayout {
+            x: 0px; spacing: 6px; alignment: start;
+            VerticalLayout { alignment: center; Dot { background: b.ink; } } Num { text: b.name; font-size: 12px; min-width: 66px; }
+            VerticalLayout { alignment: center; Dot { background: b.other; } } Num { text: b.value; font-size: 12px; min-width: 66px; }
         }
-        if root.chart: Image { height: root.tall; source: root.picture; image-fit: fill; accessible-role: image; accessible-label: "Traffic of the last minutes"; }
-        // Which app moves the most just now. A click leads to it in the large window.
-        if root.busiest != "": Rectangle {
-            height: 26px; border-radius: 7px; border-width: 1px; border-color: Look.hair2; background: look-at.has-hover && root.busiest-much != "" ? Look.raise : transparent;
-            accessible-role: button; accessible-label: "Busiest app: " + root.busiest; accessible-action-default => { root.app(); }
-            Word { x: 9px; width: parent.width - much.width - 24px; height: 100%; text: root.busiest; font-size: 12px; color: Look.body; overflow: elide; vertical-alignment: center; }
-            much := Num { x: parent.width - self.width - 9px; height: 100%; text: root.busiest-much; font-size: 12px; }
-            look-at := TouchArea { mouse-cursor: root.busiest-much != "" ? pointer : default; clicked => { root.app(); } }
+        if b.kind == 1: Image { width: 100%; height: 100%; source: root.picture; image-fit: fill; accessible-role: image; accessible-label: "Traffic of the last minutes"; }
+        // Which app moves the most just now: a click leads to it in the large window. And the button that records.
+        if b.kind == 2 || b.kind == 4: Rectangle {
+            border-radius: 7px; border-width: 1px; border-color: b.hot ? Look.bad : Look.hair2; background: touch.has-hover ? Look.raise : transparent;
+            accessible-role: button; accessible-label: b.kind == 2 ? "Busiest app: " + b.name : b.name; accessible-action-default => { if (b.kind == 2) { root.app(); } else { root.record(); } }
+            if b.kind == 4: Rectangle { x: 9px; width: 8px; height: 8px; border-radius: b.hot ? 2px : 4px; background: Look.bad; }
+            Word { x: b.kind == 4 ? 24px : 9px; width: parent.width - self.x - much.width - 12px; height: 100%; text: b.name; font-size: 12px; color: Look.body; overflow: elide; vertical-alignment: center; }
+            much := Num { x: parent.width - self.width - 9px; height: 100%; text: b.value; font-size: 12px; }
+            touch := TouchArea { mouse-cursor: pointer; clicked => { if (b.kind == 2) { root.app(); } else { root.record(); } } }
         }
-        if root.readings.length > 0: HorizontalLayout { padding-right: 3px; Cells { readings: root.readings; } }
+        if b.kind == 3: Rectangle {
+            accessible-role: text; accessible-label: b.name + " " + b.value;
+            Word { x: 0px; y: 0px; height: 16px; text: b.name; color: Look.body; }
+            Num { x: parent.width - self.width; y: 0px; height: 16px; text: b.value; color: b.hot ? Look.bad : Look.ink; }
+            if b.under == 0: Rectangle { y: 20px; x: 0px; width: 100%; height: 3px; border-radius: 1.5px; background: Look.grid; Rectangle { x: 0px; height: 100%; width: parent.width * clamp(b.share, 0, 1); border-radius: 1.5px; background: b.hot ? Look.bad : b.ink; animate width { duration: 300ms; easing: ease-out; } } }
+            if b.under == 1: Rectangle { y: 20px; x: 0px; width: 100%; height: 3px; for i in floor(b.w / 6px): Rectangle { x: i * 6px; width: 3px; height: 3px; border-radius: 1.5px; background: i < b.share * floor(b.w / 6px) ? (b.hot ? Look.bad : b.ink) : Look.grid; } }
+        }
     }
 }
 
+// Nothing happens here, so whoever misses a button by a little moves nothing.
+component Still inherits TouchArea { }
+component Corner inherits Rectangle {
+    in property <image> icon; in property <string> label; callback clicked; out property <bool> hovered: touch.has-hover;
+    width: 28px; height: 28px; border-radius: 6px; background: touch.pressed ? Look.hair2 : touch.has-hover ? Look.raise : transparent;
+    accessible-role: button; accessible-label: label; accessible-action-default => { root.clicked(); }
+    Image { source: root.icon; colorize: Look.ink; width: 16px; height: 16px; }
+    touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 export component SmallWindow inherits Window {
-    in property <bool> speeds <=> board.speeds; in property <string> down <=> board.down; in property <string> up <=> board.up;
-    in property <bool> chart <=> board.chart; in property <image> picture <=> board.picture; in property <length> tall <=> board.tall;
-    in property <string> busiest <=> board.busiest; in property <string> busiest-much <=> board.busiest-much; callback app <=> board.app; in property <[Reading]> readings <=> board.readings;
-    out property <length> needs: board.height + 21px;
-    in property <color> back: Look.panel; in property <color> rim; in property <bool> frosted; in property <image> grain;
-    callback open <=> board.open; callback shut <=> board.shut; callback drag; callback menu(string, string);
-    title: "PcPiper, small"; no-frame: true; always-on-top: true; width: 250px; background: root.back; default-font-family: Look.words;
-    if root.frosted: Image { width: 100%; height: 100%; source: root.grain; horizontal-tiling: repeat; vertical-tiling: repeat; }
+    in property <[Block]> blocks <=> board.blocks; in property <image> picture <=> board.picture; in property <length> tall; callback app <=> board.app; callback record <=> board.record;
+    out property <length> needs: root.tall + 21px;
+    in property <color> back: Look.panel; in property <color> rim; in property <image> glass;
+    callback open; callback shut; callback drag; callback menu(string, string); callback fold(bool); property <bool> inside; in property <bool> folded; in property <image> logo;
+    title: "PcPiper, small"; no-frame: true; always-on-top: true; width: root.folded ? 48px : 250px; background: root.back; default-font-family: Look.words;
+    Image { width: 100%; height: 100%; source: root.glass; image-fit: fill; }
     Rectangle { width: 100%; height: 100%; border-width: 1px; border-color: root.rim; border-radius: 8px; }
     ContextMenuArea {
         Menu {
+            MenuItem { title: "Open PcPiper"; activated => { root.open(); } }
+            MenuItem { title: root.folded ? "Show the overlay" : "Hide to the logo"; activated => { root.inside = false; root.fold(!root.folded); } }
+            MenuItem { title: "Close"; activated => { root.shut(); } }
+            MenuSeparator {}
             Menu { title: "Background"; MenuItem { title: "Frosted"; activated => { root.menu("back", "frost"); } } MenuItem { title: "Clear"; activated => { root.menu("back", "clear"); } } MenuItem { title: "Solid"; activated => { root.menu("back", "solid"); } } }
             Menu { title: "Opacity"; MenuItem { title: "20%"; activated => { root.menu("much", "20"); } } MenuItem { title: "40%"; activated => { root.menu("much", "40"); } } MenuItem { title: "60%"; activated => { root.menu("much", "60"); } } MenuItem { title: "80%"; activated => { root.menu("much", "80"); } } }
             Menu { title: "Graph"; MenuItem { title: "Bars"; activated => { root.menu("kind", "bars"); } } MenuItem { title: "Dots"; activated => { root.menu("kind", "dots"); } } MenuItem { title: "Line"; activated => { root.menu("kind", "line"); } } }
@@ -57,7 +64,28 @@ export component SmallWindow inherits Window {
             Menu { title: "Colours"; MenuItem { title: "Sky and amber"; activated => { root.menu("pair", "sky"); } } MenuItem { title: "Iris and teal"; activated => { root.menu("pair", "iris"); } } MenuItem { title: "Blue and rose"; activated => { root.menu("pair", "rose"); } } MenuItem { title: "Violet and orange"; activated => { root.menu("pair", "violet"); } } MenuItem { title: "Aqua and copper"; activated => { root.menu("pair", "aqua"); } } MenuItem { title: "Lime and blue"; activated => { root.menu("pair", "lime"); } } MenuItem { title: "Jade and violet"; activated => { root.menu("pair", "jade"); } } }
             Menu { title: "Theme"; MenuItem { title: "Ash"; activated => { root.menu("theme", "ash"); } } MenuItem { title: "Coal"; activated => { root.menu("theme", "coal"); } } MenuItem { title: "Paper"; activated => { root.menu("theme", "paper"); } } MenuItem { title: "Sand"; activated => { root.menu("theme", "sand"); } } }
         }
-        TouchArea { mouse-cursor: grab; pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.drag(); } } double-clicked => { root.open(); } }
-        board := Board { x: 13px; y: 10px; width: parent.width - 23px; }
+        // Notices the pointer anywhere, and lets nothing be moved from the edge.
+        ground := TouchArea { }
+        // Only the middle takes hold of it. The corners belong to the buttons and to nobody.
+        if !root.folded: TouchArea { x: 14px; y: 12px; width: parent.width - 28px; height: parent.height - 24px; mouse-cursor: grab; changed has-hover => { root.inside = self.has-hover; } pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.drag(); } } double-clicked => { root.open(); } }
+        if !root.folded: Still { x: 0px; y: 0px; width: 30px; height: 30px; }
+        if !root.folded: Still { x: 0px; y: parent.height - self.height; width: 30px; height: 30px; }
+        if !root.folded: Still { x: parent.width - self.width; y: parent.height - self.height; width: 30px; height: 30px; }
+        board := Board { visible: !root.folded; x: 13px; y: 10px; width: 224px; height: root.tall; }
+        // The buttons are always there and only seen while the pointer is. If they came and went with it, a click could fall between.
+        if !root.folded: Rectangle {
+            x: parent.width - self.width; y: 0px; width: 110px; height: min(44px, parent.height); opacity: ground.has-hover || root.inside || still.has-hover || a.hovered || b.hovered || c.hovered ? 1 : 0;
+            still := Still { }
+            Rectangle { x: 8px; y: 5px; width: 97px; height: 34px; border-radius: 8px; background: Look.panel; border-width: 1px; border-color: Look.hair2; }
+            a := Corner { x: 11px; y: 8px; icon: @image-url("../icons/grow.svg"); label: "Open PcPiper"; clicked => { root.open(); } }
+            b := Corner { x: 41px; y: 8px; icon: @image-url("../icons/win-min.svg"); label: "Hide to the logo"; clicked => { root.inside = false; root.fold(true); } }
+            c := Corner { x: 71px; y: 8px; icon: @image-url("../icons/close.svg"); label: "Close"; clicked => { root.shut(); } }
+        }
+        // Hidden: only the logo. A click brings the rest back, and it can still be moved.
+        if root.folded: Rectangle {
+            property <bool> moved; accessible-role: button; accessible-label: "Show the overlay"; accessible-action-default => { root.fold(false); }
+            Image { width: 34px; height: 34px; source: root.logo; image-fit: contain; }
+            hold := TouchArea { mouse-cursor: pointer; pointer-event(e) => { if (e.kind == PointerEventKind.down) { moved = false; } } moved => { if (self.pressed && !parent.moved && (abs(self.mouse-x - self.pressed-x) > 4px || abs(self.mouse-y - self.pressed-y) > 4px)) { parent.moved = true; root.drag(); } } clicked => { if (!parent.moved) { root.fold(false); } } }
+        }
     }
 }

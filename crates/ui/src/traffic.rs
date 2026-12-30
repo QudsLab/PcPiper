@@ -1,6 +1,6 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The Traffic page: what it shows, and what a pointer or a finger does to it. It is told the numbers and gives back what it wants to know.
-use crate::{chart::{self, Kind}, graph::{self, Point, View}, lands::country, look::Colours, text::*, BigWindow, Mark, Row, Tag};
+use crate::{chart::{self, Kind}, graph::{self, Point, View}, lands::country, look::Colours, shell::kept, text::*, BigWindow, Mark, Row, Tag};
 use slint::{ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
 use std::{collections::{HashMap, HashSet}, rc::Rc, time::Duration};
 
@@ -46,13 +46,13 @@ pub struct Traffic {
     /// By the path of the program, and by the letters of the country.
     pub icons: HashMap<String, Image>, pub flags: HashMap<String, Image>,
     range: f64, part: (f64, f64), points: Vec<Point>, step: f64, live: bool, end: f64, all: (Vec<Point>, f64, f64, f64), up: f64, chosen: Option<(f64, f64)>, hold: Hold, over: Option<f32>,
-    talks: Vec<Talk>, only: [Option<String>; 4], /** The list something was chosen in last. */ newest: usize, waves: HashMap<String, Vec<[f64; 2]>>, pictures: HashMap<String, Image>, events: Vec<Event>, dirty: bool, last: f64,
+    talks: Vec<Talk>, only: [Option<String>; 4], /** The list something was chosen in last. */ newest: usize, waves: HashMap<String, Vec<[f64; 2]>>, pictures: HashMap<String, Image>, events: Vec<Event>, dirty: bool, settled: bool, last: f64,
     rows: [Rc<VecModel<Row>>; 4], marks: Rc<VecModel<Mark>>, tags: Rc<VecModel<Tag>>,
 }
 impl Traffic {
     pub fn new(w: &BigWindow, zone: i64) -> Traffic {
         let t = Traffic { kind: Kind::Line, small: Kind::Bars, zone, colours: Colours::default(), hair: 0, counted: false, icons: HashMap::new(), flags: HashMap::new(), range: RANGES[0], part: (0.0, 1.0), points: vec![], step: 0.5, live: true, end: 0.0,
-            all: (vec![], 0.0, 1.0, 0.5), up: 1024.0, chosen: None, hold: Hold::No, over: None, talks: vec![], only: Default::default(), newest: 0, waves: HashMap::new(), pictures: HashMap::new(), events: vec![], dirty: true, last: 0.0, rows: Default::default(), marks: Default::default(), tags: Default::default() };
+            all: (vec![], 0.0, 1.0, 0.5), up: 1024.0, chosen: None, hold: Hold::No, over: None, talks: vec![], only: Default::default(), newest: 0, waves: HashMap::new(), pictures: HashMap::new(), events: vec![], dirty: true, settled: false, last: 0.0, rows: Default::default(), marks: Default::default(), tags: Default::default() };
         let [a, b, c, d] = &t.rows;
         w.set_apps(a.clone().into()); w.set_servers(b.clone().into()); w.set_kinds(c.clone().into()); w.set_lands(d.clone().into());
         w.set_marks(ModelRc::from(t.marks.clone())); w.set_tags(ModelRc::from(t.tags.clone()));
@@ -61,24 +61,28 @@ impl Traffic {
     pub fn wish(&self) -> Wish { Wish { range: self.range, part: self.part, chosen: self.chosen } }
     /// The theme or the kind of graph is another one.
     pub fn restyle(&mut self, w: &BigWindow) { self.pictures.clear(); self.dirty = true; self.strip(w); self.fill(w); }
-    fn span(&self) -> (f64, f64) { let from = self.end - self.range; (from + self.range * self.part.0, from + self.range * self.part.1) }
+    fn span(&self) -> (f64, f64) { let wide = kept(self.range as i64, self.end) as f64; let from = self.end - wide; (from + wide * self.part.0, from + wide * self.part.1) }
     fn view(&self, w: &BigWindow) -> View { let (a, b) = self.span(); View { a, b, w: w.get_graph_width(), h: w.get_graph_height(), scale: w.window().scale_factor() } }
 
     /// `part`: only the chosen piece of the time, with every sample; the strip keeps what it had.
     pub fn history(&mut self, w: &BigWindow, wish: Wish, points: Vec<Point>, step: f64, to: f64, part: bool) {
         if wish.range != self.range { return; } // the answer to an older question
         self.live = wish.range == RANGES[0];
-        if !part { self.all = (points.clone(), to - wish.range, to, step); self.strip(w); }
+        if !part { self.all = (points.clone(), to - kept(wish.range as i64, to) as f64, to, step); self.strip(w); }
         self.points = points; self.step = step; if !self.live { self.end = to; }
         self.dirty = true;
         let (a, b) = self.chosen.unwrap_or(self.span());
         let (mut sum, mut last) = (0.0, None);
         for p in self.points.iter().filter(|p| p.ts >= a && p.ts <= b) { sum += (p.rx + p.tx) * last.map_or(if self.live { 0.5 } else { step }, |l: f64| (p.ts - l).min(step * 2.5)); last = Some(p.ts); }
         w.set_total(bytes(sum).into());
+        // Less was written down than the time that was chosen: say since when.
+        w.set_total_name(if self.chosen.is_none() && self.part.0 == 0.0 && self.end > 0.0 && (kept(wish.range as i64, self.end) as f64) < wish.range * 0.97 { format!("Total since {}", moment(a, if self.end - a < 43200.0 { 86400.0 } else { 1e9 }, self.zone).split(',').next().unwrap_or("")) } else { "Total in this time".into() }.into());
     }
     pub fn talks(&mut self, w: &BigWindow, l: Vec<Talk>, counted: bool) { self.talks = l; self.counted = counted; w.set_counted(counted); self.fill(w); }
     pub fn waves(&mut self, w: &BigWindow, all: HashMap<String, Vec<[f64; 2]>>) { self.waves = all; self.pictures.clear(); self.fill(w); }
     pub fn events(&mut self, l: Vec<Event>) { self.events = l; self.dirty = true; }
+    /// The next picture is drawn as it is in the end.
+    pub fn settle(&mut self) { (self.settled, self.dirty) = (true, true); }
     pub fn window_changed(&mut self, w: &BigWindow) { self.dirty = true; self.strip(w); }
 
     fn fill(&mut self, w: &BigWindow) {
@@ -172,19 +176,16 @@ impl Traffic {
         let d = graph::prepare(&seen, self.step, &v, self.kind);
         let want = graph::top(d.most.max(1024.0));
         self.up += (want - self.up) * if self.points.is_empty() { 1.0 } else { 1.0 - (-dt / 0.14).exp() };
-        if (want - self.up).abs() < want * 0.002 { self.up = want; }
+        if (want - self.up).abs() < want * 0.002 || std::mem::take(&mut self.settled) { self.up = want; }
         let moving = self.up != want;
         if live || moving || self.dirty { self.look(w, &v, &d, &seen); }
         self.dirty = false;
         if moving { Duration::from_millis(16) } else if live { Duration::from_secs_f64(((v.b - v.a) / (v.w * v.scale) as f64 / 3.0).clamp(0.016, 1.0)) } else { Duration::from_millis(33) }
     }
     fn look(&mut self, w: &BigWindow, v: &View, d: &graph::Drawn, seen: &[Point]) {
-        let every = graph::every(v.b - v.a, (v.w as f64 / 120.0).floor().max(2.0) + 1.0);
-        let span = if every < 60 { 0.0 } else if every < 86400 { 86400.0 } else { 1e9 };
-        let first = ((v.a as i64 + self.zone).div_euclid(every) + 1) * every - self.zone;
-        let at: Vec<(f32, i64)> = (0..40).map(|i| first + i * every).take_while(|s| (*s as f64) < v.b).map(|s| (v.x(s as f64), s)).collect();
+        let at: Vec<(f32, String)> = graph::dates(v.a, v.b, v.w, self.zone).into_iter().map(|(s, t)| (v.x(s), t)).collect();
         w.set_picture(graph::draw(d, seen, self.step, v, self.up, &at.iter().map(|m| m.0).collect::<Vec<_>>(), self.colours, self.hair));
-        sync(&self.marks, at.iter().filter(|m| m.0 > 40.0 && m.0 < v.w - 26.0).map(|m| Mark { x: m.0, text: moment(m.1 as f64, span, self.zone).into() }).collect());
+        sync(&self.marks, at.iter().filter(|m| m.0 > 40.0 && m.0 < v.w - 26.0).map(|m| Mark { x: m.0, text: m.1.as_str().into() }).collect());
         let short = |v: f64| SharedString::from(rate(v).replace(".0 ", " "));
         w.set_boxed(self.kind == Kind::Dots); w.set_highest(short(self.up)); w.set_half(short(self.up / 2.0));
         let (x0, x1) = self.chosen.map_or((0.0, 0.0), |(a, b)| (v.x(a).max(0.0), v.x(b).min(v.w)));

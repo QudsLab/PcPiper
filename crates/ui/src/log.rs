@@ -80,7 +80,7 @@ impl Log {
     pub fn show(&mut self, event: i64) { self.seek = Some(event); self.clear = true; self.part = 0; self.find(); }
     fn find(&mut self) { if let Some(e) = self.seek.and_then(|s| self.all.iter().find(|e| e.id == s)) { let old = age(e.ts); if old > RANGES[self.range].0 { self.range = (0..RANGES.len()).find(|i| RANGES[*i].0 >= old).unwrap_or(RANGES.len() - 1); } self.table.seek = self.seek.take(); self.table.opened = Some(format!("e{}", e.id)); } }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
-        ui.panel(at); let secs = RANGES[self.range].0; let to = cx.now.ceil() as i64; let pace = if secs == 300 { 2.0 } else { often(secs) };
+        ui.panel(at); let secs = crate::shell::kept(RANGES[self.range].0, cx.now); let to = cx.now.ceil() as i64; let pace = if secs == 300 { 2.0 } else { often(secs) };
         cx.every("log", "talks", pace, || Job::Ask(Request::Talks { from: to - secs, to, app: None })); cx.every("log", "events", 3.0, || Job::Ask(Request::Events { limit: 500 }));
         let find = id("log find", 0); if std::mem::take(&mut self.clear) { ui.put(find, ""); }
         let mut bar = r(at.x + 18.0, at.y + 10.0, at.w - 36.0, 44.0); if let Some(i) = ui.pick_l("log what", &mut bar, &["Everything", "Events only"], self.part) { self.part = i; }
