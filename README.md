@@ -31,7 +31,7 @@ Your computer talks to a dozen countries before breakfast. Which app was it? Why
 
 PcPiper is a task manager, a network map, a firewall and a VPN switch for each app. One small program, made in Rust, with no browser inside.
 
-https://github.com/user-attachments/assets/5d8c70d8-f28b-4205-9623-648063b78d18
+https://github.com/user-attachments/assets/96ac62a5-440d-4b49-8a09-91e73f02d297
 
 | | You ask | It answers |
 | :---: | --- | --- |
