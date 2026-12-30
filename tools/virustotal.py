@@ -50,6 +50,12 @@ def verdict(f):
 def colour(bad): return "1fae74" if bad == 0 else "d9a514" if bad <= 3 else "e06c1f" if bad <= 9 else "c92a3a"
 def badge(label, text, bad): return json.dumps({"schemaVersion": 1, "label": label, "message": text, "color": colour(bad), "labelColor": "1b221f", "namedLogo": "virustotal", "logoColor": "white", "cacheSeconds": 3600})
 
+def done(i):
+    try: return vt("/analyses/" + i)["data"]["attributes"]["status"] == "completed"
+    except urllib.error.HTTPError as e:
+        if e.code != 404: raise
+        return False # just sent, and not known everywhere yet
+
 def check(tag, to):
     if not KEY: sys.exit("VIRUSTOTAL_KEY is not set.")
     l, waits = files(tag), {}
@@ -60,7 +66,7 @@ def check(tag, to):
             print(f"{f['name']}: new, sent"); waits[f["name"]] = send(f)
     end = time.time() + 45 * 60
     for name, i in waits.items():
-        while vt("/analyses/" + i)["data"]["attributes"]["status"] != "completed":
+        while not done(i):
             if time.time() > end: sys.exit(f"{name} took too long.")
             time.sleep(15)
     for f in l.values():
