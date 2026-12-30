@@ -1,6 +1,6 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Every address this computer talked to, each once, with all that is known about it. The server is asked about one
-//! address after the other, and only about those on the screen.
+//! address after the other, and only about those on the screen, here and in the other lists of the log.
 use crate::{kit::*, scene::*, shell::{often, Answer, Cx, Job}, text::*, why::{flags, kind, says}};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -37,6 +37,13 @@ impl Addresses {
             Answer::Bad(e) => { self.bad = e; self.tried.remove(ip); self.last += 60.0; } _ => {}
         }
     }
+    /// One question at a time, and only about what is seen.
+    pub fn wants(&mut self, ui: &mut Ui, cx: &mut Cx, ip: String) {
+        if self.off || self.asks.is_some() { return; } let now = cx.now; if now - self.last < PACE { ui.again(0.3); return; }
+        self.last = now; let n = self.tried.get(&ip).map_or(0, |t| t.1); self.tried.insert(ip.clone(), (now, n + 1)); self.asks = Some(ip.clone()); let what = format!("owner {ip}"); cx.job("log", &what, Job::Owner(ip, false));
+    }
+    /// The first of these that was not asked about just now.
+    pub fn first(&self, l: &[String], now: f64) -> Option<String> { l.iter().find(|ip| self.tried.get(*ip).is_none_or(|t| now - t.0 > AGAIN)).cloned() }
     fn sorted(&mut self, q: &str) {
         let key = (q.to_string(), self.sort); if self.made.as_ref() == Some(&key) { return; } let l = &self.rows; let mut o: Vec<usize> = (0..l.len()).filter(|i| q.is_empty() || l[*i].hay.contains(q)).collect();
         // What is empty stands last.
@@ -71,8 +78,7 @@ impl Addresses {
             if order.len() > shown { more = ui.press(id("address more", 0), r(p.x + p.w / 2.0 - 60.0, y + 10.0, 120.0, 32.0), "Show more", "", How::Plain); y += 52.0; } y - p.y + 8.0
         });
         if more { self.shown += 300; } if why.is_some() { cx.why = why; } if let Some(k) = menu { let m = cx.talk_items(&k); cx.menu(ui.mouse, m); }
-        // One question at a time, and only about what is seen.
-        if let Some(ip) = next.filter(|_| !self.off && self.asks.is_none()) { if now - self.last >= PACE { self.last = now; let n = self.tried.get(&ip).map_or(0, |t| t.1); self.tried.insert(ip.clone(), (now, n + 1)); self.asks = Some(ip.clone()); let what = format!("owner {ip}"); cx.job("log", &what, Job::Owner(ip, false)); } else { ui.again(0.3); } }
+        if let Some(ip) = next { self.wants(ui, cx, ip); }
         let f = r(at.x + 18.0, at.low() - foot, at.w - 36.0, foot); ui.line(at.x, f.y, at.w); let known = self.rows.iter().filter(|r| r.known()).count(); let mut x = f.x;
         if self.off { let w = Ui::press_width("See who they are", ""); if ui.press(id("address on", 0), r(x, f.y + 5.0, w, 28.0), "See who they are", "", How::Main) { cx.job("log", "addresses on", Job::Tool(json!({ "guest": { "all": true } }))); } x += w + 14.0; }
         let say = format!("{} addresses{}, {known} with an owner{}", self.rows.len(), if q.is_empty() { String::new() } else { format!(", {} fit the search", self.order.len()) }, if self.bad.is_empty() { String::new() } else { format!(". {}", self.bad) }); ui.word(r(x, f.y, f.right() - x, f.h), &say, 12.5, t.soft);

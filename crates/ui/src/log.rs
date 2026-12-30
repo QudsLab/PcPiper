@@ -1,6 +1,6 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! The network log: who talked to whom, and what happened. Also used for one app.
-use crate::{apps::waves_of, kit::*, scene::*, shell::{often, ranges, Answer, Cx, Job, RANGES}, text::*};
+use crate::{apps::waves_of, kit::*, scene::*, shell::{often, ranges, Answer, Cx, Job, RANGES}, text::*, why::says};
 use std::collections::HashMap;
 use whoisthere_model::*;
 
@@ -17,7 +17,7 @@ enum Line<'a> { Talk(&'a Talk), Event(&'a Event) }
 fn key(t: &Talk) -> String { format!("{}\n{}\n{}\n{}\n{}", t.app, t.remote, t.ip, t.port, t.udp) }
 /// Lines under each other, newest first, with the hour beside them.
 #[derive(Default)]
-pub struct Diary { pub talks: Vec<Talk>, pub events: Vec<Event>, pub span: i64, shown: usize, opened: Option<String>, waves: HashMap<String, Vec<[f64; 2]>>, /** This event has to be found and marked. */ seek: Option<i64>, marked: Option<i64> }
+pub struct Diary { pub talks: Vec<Talk>, pub events: Vec<Event>, pub span: i64, shown: usize, opened: Option<String>, waves: HashMap<String, Vec<[f64; 2]>>, /** This event has to be found and marked. */ seek: Option<i64>, marked: Option<i64>, /** Addresses on the screen whose owner is not known. */ blank: Vec<String> }
 impl Diary {
     pub fn got_waves(&mut self, a: Answer) { if let Answer::Reply(Reply::Waves(m)) = a { self.waves = waves_of(m); } }
     /// Draws it and tells how high it is. `only`: events alone.
@@ -31,7 +31,7 @@ impl Diary {
         if let Some(i) = self.seek.and_then(|s| all.iter().position(|a| matches!(a.1, Line::Event(e) if e.id == s))) { self.shown = self.shown.max(i + 100); }
         if let Some(o) = self.opened.as_ref().filter(|o| !o.starts_with('e')).map(|o| o.split('\n').next().unwrap_or("").to_string()) { let secs = self.span; cx.every(to, "waves", if secs <= 300 { 2.0 } else { 15.0 }, || Job::Ask(Request::Waves { secs, lines: true, app: Some(o) })); }
         let (hour, time) = (if long { 118.0 } else { 62.0 }, if long { 58.0 } else { 78.0 }); let (kind, amount) = (if one { 96.0 } else { 118.0 }, 86.0); let left = p.x + 18.0 + hour; let right = p.right() - 20.0; let who = if one { 0.0 } else { ((right - left) * 0.2).clamp(150.0, 280.0) }; let land = if one { 134.0 } else { 140.0 };
-        let (mut y, mut last, mut open, mut go) = (p.y, String::new(), None, None); let total = all.len();
+        let (mut y, mut last, mut open, mut go) = (p.y, String::new(), None, None); let total = all.len(); self.blank.clear();
         for (ts, l) in all.into_iter().take(self.shown) {
             let ts = ts as f64; let k = match &l { Line::Talk(t) => key(t), Line::Event(e) => format!("e{}", e.id) }; let on = self.opened.as_ref() == Some(&k); let h = 40.0 + if !on { 0.0 } else if matches!(l, Line::Talk(_)) { 72.0 } else { 46.0 }; let c = r(p.x, y, p.w, h); y += h;
             let o = if long { day((ts / 3600.0).floor() * 3600.0) } else { minute((ts / 3600.0).floor() * 3600.0) }; let first = o != last; if first { last.clone_from(&o); }
@@ -49,6 +49,8 @@ impl Diary {
                     if hit.right && !net { let m = cx.app_items(&e.app, &e.title, &e.path); cx.menu(ui.mouse, m); } if hit.click { open = Some(k); }
                 }
                 Line::Talk(a) => {
+                    // On the open net: the own network has no owner to ask for.
+                    if a.owner.is_empty() && !a.ip.is_empty() && a.country.len() == 2 && !self.blank.contains(&a.ip) { self.blank.push(a.ip.clone()); }
                     let hit = ui.spot(id("log line", &k), row, &a.remote, 8.0, 0, thin(t.ink, 0.05)); if !one { cx.icon(ui, &a.path, x, mid, 22.0); ui.word(r(x + 32.0, c.y, who - 38.0, 40.0), &a.title, 14.0, t.ink); x += who; }
                     let name = if a.remote == "others" { "Other servers" } else { &a.remote }; let end = right - 2.0 * amount - kind - land - 24.0; ui.word(r(x, c.y, end - x - 14.0, 40.0), name, 14.0, if one { t.ink } else { t.body }); let from = x + wide(name, 14.0, W) + 12.0; if !a.owner.is_empty() && end - from > 80.0 { ui.word(r(from, c.y, end - from - 14.0, 40.0), &a.owner, 12.5, t.faint); } ui.place(&a.country, end, mid, 22.0); ui.word(r(end + 30.0, c.y, land - 32.0, 40.0), name_of(&a.country), 13.0, t.soft); ui.word(r(end + land + 4.0, c.y, kind, 40.0), &port(a.port, a.udp), 13.0, t.soft);
                     let none = !counted && a.rx + a.tx == 0.0; if none { ui.num(r(right - 2.0 * amount, c.y, 2.0 * amount, 40.0), "Not counted", 13.0, t.faint); } else { ui.num(r(right - 2.0 * amount, c.y, amount - 4.0, 40.0), &bytes(a.rx), 13.0, t.rx); ui.num(r(right - amount, c.y, amount, 40.0), &bytes(a.tx), 13.0, t.tx); }
@@ -73,7 +75,10 @@ impl Log {
         match (what, a) {
             ("talks", Answer::Reply(Reply::Talks(l))) => self.table.talks = l,
             ("events", Answer::Reply(Reply::Events(l))) => { self.all = l; self.find(); }
-            ("waves", a) => self.table.got_waves(a), (w, a) => self.addresses.got(w, a),
+            ("waves", a) => self.table.got_waves(a),
+            (w, a) => {
+                if let (Some(ip), Answer::Json(v)) = (w.strip_prefix("owner "), &a) { if let Some(o) = says(&v["data"], "owner").or(says(&v["data"], "network")) { for t in self.table.talks.iter_mut().filter(|t| t.ip == ip) { t.owner.clone_from(&o); } } } self.addresses.got(w, a);
+            }
         }
     }
     /// Leads to one event, however old it is, and marks it.
@@ -93,7 +98,7 @@ impl Log {
         if let Some(i) = ui.pick_r("log range", &mut bar, &ranges(), self.range) { self.range = i; self.table.talks.clear(); cx.stale("log", "talks"); } let q = ui.find_r(find, &mut bar, "App, server, address or country", 280.0);
         self.table.span = secs; self.table.events = self.all.iter().filter(|e| e.ts >= to - secs).cloned().collect();
         let list = r(at.x + 1.0, at.y + 62.0, at.w - 2.0, at.h - 63.0); let t = ui.t; ui.rect(r(list.x, list.y - 1.0, list.w, 1.0), t.hair2, 0, 0.0); let key = id("log list", 0); let (only, table) = (self.part == 1, &mut self.table);
-        ui.flow(key, list, |ui, p| table.draw(ui, cx, "log", p, &q, false, only, Some((key, list))));
+        ui.flow(key, list, |ui, p| table.draw(ui, cx, "log", p, &q, false, only, Some((key, list)))); if let Some(ip) = self.addresses.first(&self.table.blank, cx.now) { self.addresses.wants(ui, cx, ip); }
     }
 }
 fn age(ts: i64) -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64) - ts + 5 }
