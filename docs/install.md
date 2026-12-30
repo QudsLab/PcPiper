@@ -2,6 +2,14 @@
 
 Take the newest file from [Releases](https://github.com/QudsLab/PcPiper/releases). The name says for which system it is, `win`, `mac` or `linux`, and for which processor: `x64` for Intel and AMD, `arm64` for ARM and for Macs with an Apple chip.
 
+## Check the file
+
+The release has the SHA-256 of each file, and [this list](https://github.com/QudsLab/PcPiper/tree/badges) what about 70 antivirus programs at VirusTotal say about it. From 0.0.4 on, GitHub signs which build made a package, so you can ask with the [GitHub program](https://cli.github.com):
+
+```bash
+gh attestation verify PcPiper-win-0.0.4-x64.exe -R QudsLab/PcPiper
+```
+
 ## Linux
 
 ```bash

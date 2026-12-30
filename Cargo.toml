@@ -2,7 +2,7 @@
 resolver = "2"
 members = ["crates/model", "crates/core", "crates/ui", "native"]
 default-members = ["crates/core", "native"]
-exclude = ["app"]
+exclude = ["app", "fuzz"]
 
 [workspace.package]
 version = "0.0.4"

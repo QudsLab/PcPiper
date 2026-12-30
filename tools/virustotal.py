@@ -79,6 +79,7 @@ def readme(tag):
     for k, f in files(tag).items():
         s, n = re.subn(rf"(virustotal-{k}\.json\)\]\({re.escape(GUI)})[0-9a-f]*", rf"\g<1>{f['sum']}", s)
         if n != 1: sys.exit(f"README.md has no place for {k}.")
+    v = tag.lstrip("v"); s = re.sub(r"(PcPiper-(?:win|mac|linux)-)[0-9.]+(-(?:x64|arm64)\.)", rf"\g<1>{v}\2", s); s = re.sub(r"(/releases/download/v)[0-9.]+/", rf"\g<1>{v}/", s)
     open("README.md", "w", encoding="utf-8", newline="").write(s)
 
 if __name__ == "__main__":

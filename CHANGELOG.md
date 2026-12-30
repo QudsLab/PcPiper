@@ -7,7 +7,7 @@
 - Words can be read over any picture you choose as the background. The glass in both upper corners is equally wide.
 - Disk: the map in full view fills the page and not the screen. The installer shows each step while it updates.
 - The first word to the server is tried again when it can not be reached: every minute, then less and less often.
-- Newer parts by others: SQLite and D-Bus without the problems that were known.
+- Newer parts by others: SQLite 3.55 fixes CVE-2026-119375, which could be reached only by files put on your own computer.
 - Packages say which build made them, and VirusTotal looks at every file.
 
 ## 0.0.3, 30 December 2026

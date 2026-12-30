@@ -1,0 +1,29 @@
+[package]
+name = "pcpiper-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+whoisthere-core = { path = "../crates/core" }
+
+[[bin]]
+name = "packet"
+path = "targets/packet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "capture"
+path = "targets/capture.rs"
+test = false
+doc = false
+bench = false
