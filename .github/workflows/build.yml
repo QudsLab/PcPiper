@@ -9,12 +9,13 @@ jobs:
   # Beside the packages, so nobody waits for the other. Macs with an Apple chip are rare there and a second one often never
   # comes, so the job that builds their package also runs their tests.
   test:
-    strategy: {fail-fast: false, matrix: {on: [windows-latest, windows-11-arm, ubuntu-22.04, ubuntu-22.04-arm, macos-15-intel]}}
+    strategy: {fail-fast: false, matrix: {on: [windows-latest, windows-11-arm, ubuntu-22.04, ubuntu-22.04-arm]}}
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: {save-if: "${{ github.ref == 'refs/heads/main' }}"}
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -35,14 +36,6 @@ jobs:
         run: 'cargo test --workspace --locked -- --skip engine:: --skip win::'
       - if: runner.os == 'Linux'
         run: cargo test --locked -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui
-      # One after another, so the name of a test that ends the whole program is the last word.
-      - if: runner.os == 'macOS'
-        run: cargo test --locked --no-fail-fast -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui -- --test-threads=1 --nocapture
-      # What goes over the line has to be counted for its app, and soon.
-      - if: runner.os == 'macOS'
-        run: cargo test --locked -p whoisthere-core counts_this_program -- --ignored --nocapture
-      - if: failure() && runner.os == 'macOS'
-        run: sleep 8; for f in ~/Library/Logs/DiagnosticReports/*.ips; do echo "== $f"; python3 -c "import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; r=json.loads(t); print(r.get('exception'), r.get('asi')); [print(i, x.get('symbol'), r['usedImages'][x['imageIndex']].get('name')) for i,x in enumerate(r['threads'][r.get('faultingThread',0)]['frames'][:30])]" "$f"; done
 
   windows:
     # Signs which commit and which run a package comes from, so anybody can check it: gh attestation verify.
@@ -53,6 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: {save-if: "${{ github.ref == 'refs/heads/main' }}"}
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -98,6 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: {save-if: "${{ github.ref == 'refs/heads/main' }}"}
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -159,15 +154,17 @@ jobs:
           curl -s --limit-rate 100k -o /dev/null 'https://speed.cloudflare.com/__down?bytes=40000000' &
           docker run --rm --pid=host --network=host -v "$PWD:/w" '${{ matrix.image }}' bash /w/run.sh '${{ matrix.image }}'
 
+  # One Mac with an Apple chip makes both packages. Intel Macs are so rare there that a release once waited for one in vain;
+  # what is made here for them runs here too, through Rosetta, and intel.yml looks at it on a real one without anybody waiting.
   macos:
     # Signs which commit and which run a package comes from, so anybody can check it: gh attestation verify.
     permissions: {contents: read, id-token: write, attestations: write}
-    strategy: {fail-fast: false, matrix: {include: [{on: macos-15, chip: arm64}, {on: macos-15-intel, chip: x64}]}}
-    runs-on: ${{ matrix.on }}
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with: {save-if: "${{ github.ref == 'refs/heads/main' }}"}
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
@@ -179,27 +176,43 @@ jobs:
             target/*/build/whoisthere*
             target/*/deps/*pcpiper*
             target/*/deps/*whoisthere*
+            target/x86_64-apple-darwin/release/.fingerprint/pcpiper*
+            target/x86_64-apple-darwin/release/.fingerprint/whoisthere*
+            target/x86_64-apple-darwin/release/build/pcpiper*
+            target/x86_64-apple-darwin/release/build/whoisthere*
+            target/x86_64-apple-darwin/release/deps/*pcpiper*
+            target/x86_64-apple-darwin/release/deps/*whoisthere*
           key: "own-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}"
           restore-keys: "own-${{ github.job }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-"
       - run: python3 tools/unchanged.py || python tools/unchanged.py
         shell: bash
-      - run: bash packaging/macos/build.sh
+      - run: rustup target add x86_64-apple-darwin; arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
+      - run: bash packaging/macos/build.sh arm64
+      - run: bash packaging/macos/build.sh x64
       - name: Install it and open every page
         run: |
-          hdiutil attach output/*.dmg -mountpoint /tmp/pcpiper; cp -R /tmp/pcpiper/PcPiper.app /Applications/; hdiutil detach /tmp/pcpiper
+          hdiutil attach output/*-arm64.dmg -mountpoint /tmp/pcpiper; cp -R /tmp/pcpiper/PcPiper.app /Applications/; hdiutil detach /tmp/pcpiper
           curl -s --limit-rate 300k -o /dev/null 'https://speed.cloudflare.com/__down?bytes=40000000' &
           /Applications/PcPiper.app/Contents/MacOS/PcPiper tour "$PWD/tour"
           python3 tools/check_tour.py tour --traffic
           open -a PcPiper; sleep 6; pgrep -x PcPiper; screencapture -x tour/opened.png || true; open 'pcpiper://signin?code=short'; sleep 2; screencapture -x tour/screen.png || true; pkill -x PcPiper; sleep 2; ! pgrep -x PcPiper
+      - name: The same for Intel, through Rosetta
+        run: |
+          mv tour tour-arm64; rm -rf /Applications/PcPiper.app; hdiutil attach output/*-x64.dmg -mountpoint /tmp/pcpiper; cp -R /tmp/pcpiper/PcPiper.app /Applications/; hdiutil detach /tmp/pcpiper
+          test "$(lipo -archs /Applications/PcPiper.app/Contents/MacOS/PcPiper)" = x86_64; codesign --verify --strict /Applications/PcPiper.app
+          curl -s --limit-rate 300k -o /dev/null 'https://speed.cloudflare.com/__down?bytes=40000000' &
+          arch -x86_64 /Applications/PcPiper.app/Contents/MacOS/PcPiper tour "$PWD/tour"; python3 tools/check_tour.py tour; mv tour tour-x64
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
-        with: {name: "tour-macos-${{ matrix.chip }}", path: tour}
+        with: {name: tour-macos, path: tour*}
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: {subject-path: output/*.dmg}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with: {name: "package-macos-${{ matrix.chip }}", path: output/*.dmg}
-      - if: always() && matrix.chip == 'arm64'
+        with: {name: package-macos-arm64, path: output/*-arm64.dmg}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: {name: package-macos-x64, path: output/*-x64.dmg}
+      - if: always()
         run: cargo test --locked --no-fail-fast -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui -- --test-threads=1 --nocapture
-      - if: always() && matrix.chip == 'arm64'
+      - if: always()
         run: cargo test --locked -p whoisthere-core counts_this_program -- --ignored --nocapture

@@ -1,0 +1,26 @@
+name: Intel Mac
+# A real Mac with an Intel chip. GitHub has few of them, so no package and no release waits for this.
+on:
+  push: {branches: [main], paths-ignore: ['**.mp4', '**.webm', '**.md']}
+  schedule: [{cron: '20 4 * * 2'}]
+  workflow_dispatch:
+permissions: {contents: read}
+concurrency: {group: intel, cancel-in-progress: true}
+jobs:
+  test:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      # One after another, so the name of a test that ends the whole program is the last word.
+      - run: cargo test --locked --no-fail-fast -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui -- --test-threads=1 --nocapture
+      # What goes over the line has to be counted for its app, and soon.
+      - run: cargo test --locked -p whoisthere-core counts_this_program -- --ignored --nocapture
+      - if: failure()
+        run: sleep 8; for f in ~/Library/Logs/DiagnosticReports/*.ips; do echo "== $f"; python3 -c "import json,sys; t=open(sys.argv[1]).read().split(chr(10),1)[1]; r=json.loads(t); print(r.get('exception'), r.get('asi')); [print(i, x.get('symbol'), r['usedImages'][x['imageIndex']].get('name')) for i,x in enumerate(r['threads'][r.get('faultingThread',0)]['frames'][:30])]" "$f"; done
+      - run: bash packaging/macos/build.sh
+      - run: |
+          hdiutil attach output/*.dmg -mountpoint /tmp/pcpiper; cp -R /tmp/pcpiper/PcPiper.app /Applications/; hdiutil detach /tmp/pcpiper
+          curl -s --limit-rate 300k -o /dev/null 'https://speed.cloudflare.com/__down?bytes=40000000' &
+          /Applications/PcPiper.app/Contents/MacOS/PcPiper tour "$PWD/tour"; python3 tools/check_tour.py tour --traffic
