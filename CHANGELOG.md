@@ -1,5 +1,11 @@
 # Changes
 
+## 0.0.5
+
+- After the first installation a short tour points at the real places: the bar, your internet, the map, the apps, the firewall, the disk, More, and where updates come. Go on, go back or skip as you like. "Show me around" under More starts it again.
+- Settings, Theme and Overlay wait under More, so the bar is shorter. A pin beside each brings it back.
+- The Update button keeps its word and its progress at the top of every page until the new version is there, in small windows too. New versions are noticed within five minutes.
+
 ## 0.0.4, 30 December 2026
 
 - Tunnels is a new page beside the VPN: a program of this computer gets an address in the internet with cloudflared, for everybody or only for certain e-mail addresses, or on your own domain. It shows who opened what. All tunnels close with PcPiper.

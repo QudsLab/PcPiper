@@ -8,12 +8,27 @@ use whoisthere_model::*;
 
 /// Id, name, what it is for. The number of a page is its place here.
 pub const ALL: [(&str, &str, &str); 15] = [("traffic", "Traffic", "Who sends and receives, and when"), ("map", "Map", "Where your apps connect to"), ("apps", "Apps", "What each app uses"), ("log", "Log", "Every connection, written down"), ("system", "System", "Processor, memory, cards, drives"), ("firewall", "Firewall", "Block apps, see your own network"), ("vpn", "VPN", "Tor, proxies, WireGuard, OpenVPN"), ("disk", "Disk", "What fills your drives"), ("packets", "Packets", "What goes over the line, to look into"), ("screens", "Screens", "Light and colours of each screen"), ("speed", "Speed test", "How fast your internet is"), ("settings", "Settings", "Updates, AI access, what is kept"), ("theme", "Theme", "Colours, background and graphs"), ("overlay", "Overlay", "A small window with your speeds, there when PcPiper is closed"), ("tunnel", "Tunnels", "Show a program of this PC to the internet")];
+/// Places the tour points at that are no page.
+const MORE: usize = 100; const BAR: usize = 101; const CORNER: usize = 102; const WELCOME: usize = 103;
+/// The tour: where, its sign, and what to say there.
+const TOUR: [(usize, &str, &str, &str); 9] = [(WELCOME, "play", "Welcome to PcPiper", "A short look around, so you know where everything is. It takes less than a minute."),
+    (BAR, "grip", "Here are the pages", "One sign for each. Hold the dots at its beginning to move this bar to any side of the window."),
+    (TRAFFIC, "traffic", "Here is your internet", "What comes in, what goes out, and which app it is. Press a moment in the graph to see what happened then."),
+    (MAP, "map", "Here is who your apps talk to", "Every country, live or over a year. \"Hide me\" takes your own place off the map."),
+    (2, "apps", "Here are your apps", "What each one takes of processor, memory, disk and internet. The right mouse button offers more."),
+    (FIREWALL, "firewall", "Here you stop an app", "Turn its switch off and it has no internet any more. Turn it on again whenever you like."),
+    (DISK, "disk", "Here is what fills your disk", "The largest boxes take the most room. Open one to look inside."),
+    (MORE, "more", "Here is everything else", "Settings, Theme and Overlay wait here. Press the pin beside a page to keep it in the bar. This tour is here too."),
+    (CORNER, "update", "Here updates come", if cfg!(windows) { "When there is something new, a button \"Update\" stands up here, beside your profile, until it is installed. You can press it, or just close the window: then it installs by itself." } else { "When there is something new, a button \"Update\" stands up here, beside your profile, until you have it. Press it to see what is new." })];
 const TRAFFIC: usize = 0; pub const MAP: usize = 1; pub const LOG: usize = 3; pub const SYSTEM: usize = 4; pub const DISK: usize = 7; pub const PACKETS: usize = 8; pub const FIREWALL: usize = 5; pub const SETTINGS: usize = 11; pub const THEME: usize = 12; pub const OVERLAY: usize = 13; pub const TUNNELS: usize = 14;
 /// How long the part with the rights may take to start.
 const PATIENCE: Duration = Duration::from_secs(6);
 /// The order in the bar as long as nobody changed it, and how many of them stand there.
 /// Pages that this system can fill. The others are not shown at all.
 pub const fn there(page: usize) -> bool { cfg!(windows) || !(matches!(page, 5 | 6 | 9) || page == PACKETS && !cfg!(target_os = "linux")) }
+/// Those that few people need every day wait under More, until somebody pins them.
+fn bar_first() -> Vec<usize> { order().into_iter().filter(|p| !SELDOM.contains(p)).collect() }
+const SELDOM: [usize; 3] = [SETTINGS, THEME, OVERLAY];
 fn order() -> Vec<usize> { ORDER.into_iter().filter(|p| there(*p)).collect() }
 const ORDER: [usize; 15] = [0, 1, 2, 3, 8, 4, 5, 6, TUNNELS, 7, 9, 10, 12, 13, 11];
 pub const RANGES: [(i64, &str); 6] = [(300, "5 min"), (10800, "3 hours"), (86400, "24 hours"), (604800, "Week"), (2592000, "Month"), (31536000, "Year")];
@@ -163,7 +178,7 @@ type Ground = (u32, u32, i32, String, String, (i32, i32));
 #[derive(PartialEq, Clone, Copy)]
 enum Over { No, More, Find, Update, Report, Account }
 pub struct Shell { /** The first look around: which step, and since when. */ guide: Option<(usize, f64)>, /** The small window takes over when this one is closed or lies in the taskbar. */ pub overlay: bool, /** What is drawn to another place in it. */ hold: small::Hold, /** The recorder that is ready. */ recorder: Value, /** The pointer is over the profile. */ /** Where the profile ends. */ pill: f32, near: bool,
-    pub cx: Cx, ui: Ui, page: usize, over: Over, side: usize, at: f32, order: Vec<usize>, pinned: Vec<usize>, mini: Vec<String>, mini_graph: Value, find_at: usize, held_row: Option<usize>,
+    pub cx: Cx, ui: Ui, page: usize, over: Over, side: usize, at: f32, order: Vec<usize>, pinned: Vec<usize>, /** Where the signs of the pages stand, what is under More and the corner: the tour points there. */ spots: HashMap<usize, R>, mini: Vec<String>, mini_graph: Value, find_at: usize, held_row: Option<usize>,
     events: Vec<Event>, seen: Option<i64>, wall: WallState, started: bool, /** A picture is chosen just now. */ picking: bool, /** What the ground was made of. */ ground: Ground, /** The next one, which is being made. */ making: Option<(Ground, std::sync::mpsc::Receiver<crate::texture::Made>)>, /** The look that is on the screen: another one waits until its ground is ready. */ shown: Look, /** When all of it has to be drawn again, not only the logo. */ whole_at: f64, /** Which grounds are offered: patterns, pictures or colours. */ offers: Option<usize>, /** Which graph gets colours, and which of the two. */ part: usize, own_side: usize, /** What was typed as a colour. */ hexes: HashMap<&'static str, String>, /** Asked once more until then: to reset the look, to delete a picture. */ sure: (i64, f64), /** The window has had another size since then: a picture of one's own is fitted when it rests. */ resized: Option<((i32, i32), f64)>,
     apps: apps::Apps, log: log::Log, system: system::System, map: map::Map, firewall: wall::Wall, vpn: vpn::Vpn, tunnels: tunnels::Tunnels, disk: disk::Disk, tools: tools::Tools, speed: crate::speed::Speed, /** The page was still changing when the picture behind a sheet was made, so it is made again after this moment. */ murky: Option<f64>, /** Since when the numbers come without the rights. */ lacks: Option<Instant>, sheet: Option<detail::Detail>, why: Option<why::Because>, packets: packs::Packets, ai: pages::Ai, account: pages::Account, general: pages::General, update: pages::Update, report: crate::report::Report, tips: crate::tips::Tips, /** The daily word has a switch of its own already. */ hello_said: bool, /** The page behind the question for administrator rights: page, size, theme, picture. */ behind: Option<((usize, i32, i32, u32), Image)>, /** Goes on without them until the window is closed. */ without: bool, /** Asked for an app that is not open any more. */ late: HashSet<String>, /** What stands at the right end of the top. */ taken: f32, /** How wide the glass in both upper corners is. */ glass: f32, /** What comes is on the screen as it will be, so its picture can be taken. */ bare: bool, /** An answer came since it was drawn. */ news: bool, /** How high the looks were, at the width they had. */ looks_tall: [f32; 7], /** How much of it grows with the window. */ looks_bend: [f32; 7],
 }
@@ -171,7 +186,7 @@ impl Shell {
     pub fn new(w: &BigWindow, zone: i64) -> Shell {
         set_zone(zone);
         let cx = Cx { shot: None, past: Past::default(), look: Look::read(&Value::Null), here: Default::default(), now: 0.0, jobs: vec![], wins: vec![], open: None, why: None, go: None, signup: false, fields: None, menu: None, blocked: HashSet::new(), home: None, zone: None, zone_of: zone, paused: false, saving: "auto".into(), known: vec![], met: vec![], flight: HashSet::new(), answered: HashSet::new(), asked: HashMap::new(), icons: HashMap::new(), toasts: vec![] };
-        Shell { cx, ui: Ui::new(w), page: 0, over: Over::No, guide: None, overlay: true, hold: Default::default(), recorder: Value::Null, pill: 0.0, near: false, side: 0, at: 0.5, order: order(), pinned: order(), mini: ["speed", "line", "cpu", "ram", "gpu", "vram", "heat", "disks"].map(String::from).into(), mini_graph: json!({ "kind": "bars", "pair": "", "span": 60, "tall": 30 }), find_at: 0, held_row: None,
+        Shell { cx, ui: Ui::new(w), page: 0, over: Over::No, guide: None, overlay: true, hold: Default::default(), recorder: Value::Null, pill: 0.0, near: false, side: 0, at: 0.5, order: order(), pinned: bar_first(), spots: HashMap::new(), mini: ["speed", "line", "cpu", "ram", "gpu", "vram", "heat", "disks"].map(String::from).into(), mini_graph: json!({ "kind": "bars", "pair": "", "span": 60, "tall": 30 }), find_at: 0, held_row: None,
             events: vec![], seen: None, wall: WallState::default(), started: false, ground: Default::default(), making: None, shown: Look::read(&Value::Null), whole_at: 0.0, offers: None, part: 0, own_side: 0, hexes: HashMap::new(), sure: (0, 0.0), resized: None, picking: false, apps: Default::default(), log: Default::default(), system: Default::default(), map: Default::default(), firewall: Default::default(), vpn: Default::default(), tunnels: Default::default(), murky: None, disk: crate::disk::Disk::new(), tools: Default::default(), speed: Default::default(), lacks: None, sheet: None, why: None, packets: Default::default(), ai: Default::default(), account: Default::default(), general: Default::default(), update: Default::default(), report: Default::default(), tips: Default::default(), hello_said: false, behind: None, without: false, late: HashSet::new(), taken: 288.0, glass: 202.0, bare: false, news: false, looks_tall: [0.0; 7], looks_bend: [0.0; 7] }
     }
     pub fn start(&mut self) { for k in ["look", "nav5", "bar", "mini", "minigraph", "seen", "kinds", "background", "startup", "mapView", "mapPaint", "home", "zone", "speedAt", "speedUnit", "speedAuto", "reports", "hello", "saving", "keepDays", "sampleSecs", "sampleDays", "wanted", "asks", "overlay", "autoUpdate"] { self.cx.ask("shell", k, Request::Setting { key: k.into() }); } self.cx.job("shell", "here", Job::Here); self.cx.job("shell", "known", Job::Disk(json!("Programs"))); }
@@ -188,7 +203,7 @@ impl Shell {
     /// For pictures: what lies over a page, or its other half.
     /// Everything about the account, below its button.
     pub fn profile(&mut self) { self.over = Over::Account; }
-    pub fn show(&mut self, what: &str) { if let Some(p) = what.strip_prefix("page").and_then(|n| n.parse().ok()) { return self.turn(p); } match what { "device" => { self.turn(5); self.firewall.show_one(); } "past" => { self.turn(5); self.firewall.show_past(); } "sites" => { self.turn(5); self.firewall.show_sites(); } "own" => { self.turn(TUNNELS); self.tunnels.show_own(); } "fields" => { self.turn(2); self.apps.fields(0); } "traffic" => self.turn(TRAFFIC), "settings" => self.turn(SETTINGS), "kept" => { self.turn(PACKETS); self.packets.show(None); } "late" => self.packets.show(Some(600.0)), "servers" => { self.turn(ALL.iter().position(|p| p.0 == "vpn").unwrap_or(0)); self.vpn.each(); } "signup" => { self.account.begin(&mut self.cx); self.over = Over::Account; } "update" => self.over = Over::Update, "looks" | "theme" => self.turn(THEME), "guide" => self.guide = Some((0, 0.0)), "overlay" => self.cx.wins.push(Win::ShowSmall), "report" => self.over = Over::Report, "lines" => { self.map.setting("mapView", "lines"); self.turn(MAP); } "hidden" => { self.map.setting("mapView", "map"); self.turn(MAP); self.cx.set_home(Some(String::new())); } "app" => { self.turn(2); let a = self.cx.shot.as_ref().and_then(|s| s.procs.iter().max_by(|a, b| a.rx.total_cmp(&b.rx)).map(|p| p.app.clone())); self.cx.open = a; } _ => {} } }
+    pub fn show(&mut self, what: &str) { if let Some(p) = what.strip_prefix("page").and_then(|n| n.parse().ok()) { return self.turn(p); } match what { "device" => { self.turn(5); self.firewall.show_one(); } "past" => { self.turn(5); self.firewall.show_past(); } "sites" => { self.turn(5); self.firewall.show_sites(); } "own" => { self.turn(TUNNELS); self.tunnels.show_own(); } "fields" => { self.turn(2); self.apps.fields(0); } "traffic" => self.turn(TRAFFIC), "settings" => self.turn(SETTINGS), "kept" => { self.turn(PACKETS); self.packets.show(None); } "late" => self.packets.show(Some(600.0)), "servers" => { self.turn(ALL.iter().position(|p| p.0 == "vpn").unwrap_or(0)); self.vpn.each(); } "signup" => { self.account.begin(&mut self.cx); self.over = Over::Account; } "update" => self.over = Over::Update, "looks" | "theme" => self.turn(THEME), "guide" => self.guide = Some((0, 0.0)), g if g.starts_with("tour") => self.guide = Some((g[4..].parse().unwrap_or(0), 0.0)), "more" => self.over = Over::More, "overlay" => self.cx.wins.push(Win::ShowSmall), "report" => self.over = Over::Report, "lines" => { self.map.setting("mapView", "lines"); self.turn(MAP); } "hidden" => { self.map.setting("mapView", "map"); self.turn(MAP); self.cx.set_home(Some(String::new())); } "app" => { self.turn(2); let a = self.cx.shot.as_ref().and_then(|s| s.procs.iter().max_by(|a, b| a.rx.total_cmp(&b.rx)).map(|p| p.app.clone())); self.cx.open = a; } _ => {} } }
     pub fn turn(&mut self, page: usize) { if !there(page) { return; } if page != self.page { if self.page == DISK { self.disk.leave(&mut self.cx); } self.page = page; } self.sheet = None; self.why = None; self.over = Over::No; self.cx.menu = None; }
     /// From the graph to the line in the log that tells more.
     pub fn show_event(&mut self, event: i64) { self.turn(LOG); self.log.show(event); self.cx.stale("log", "events"); }
@@ -259,7 +274,9 @@ impl Shell {
                 let once = |l: Vec<usize>| { let mut o: Vec<usize> = vec![]; for p in l { if !o.contains(&p) { o.push(p); } } o };
                 self.order = once(l("order")); self.pinned = once(l("pinned"));
                 // Pages that are newer than what was saved: packets stand beside the log, tunnels beside the VPN, the others at the end.
-                for p in order() { if !self.order.contains(&p) { if p == PACKETS || p == TUNNELS { let by = if p == PACKETS { LOG } else { 6 }; let i = self.order.iter().position(|o| *o == by).map_or(self.order.len(), |i| i + 1); self.order.insert(i, p); self.pinned.push(p); } else if p == THEME || p == OVERLAY { let i = self.order.iter().position(|o| *o == SETTINGS).unwrap_or(self.order.len()); self.order.insert(i, p); self.pinned.push(p); } else { self.order.push(p); } } }
+                for p in order() { if !self.order.contains(&p) { if p == PACKETS || p == TUNNELS { let by = if p == PACKETS { LOG } else { 6 }; let i = self.order.iter().position(|o| *o == by).map_or(self.order.len(), |i| i + 1); self.order.insert(i, p); self.pinned.push(p); } else if p == THEME || p == OVERLAY { let i = self.order.iter().position(|o| *o == SETTINGS).unwrap_or(self.order.len()); self.order.insert(i, p); } else { self.order.push(p); } } }
+                // Who never unpinned anything gets the shorter bar once.
+                if v["short"] != true && order().iter().all(|p| self.pinned.contains(p) || SELDOM.contains(p)) { self.pinned.retain(|p| !SELDOM.contains(p)); }
                 if let Some(p) = self.bar().first() { if !self.started { self.page = *p; } } self.started = true;
             }
             "asks" => if v == true { self.guide = Some((0, 0.0)); }, "overlay" => self.overlay = v != json!(false),
@@ -414,7 +431,7 @@ impl Shell {
         match self.over { Over::More => self.more_panel(nav), Over::Find => self.finder(), Over::Update => self.update_panel(), Over::Report => self.report_panel(nav), Over::Account => self.account_panel(), Over::No => {} }
         if self.cx.menu.is_some() { if let Some(a) = menu::draw(&mut self.ui, &mut self.cx) { self.does(a); } }
         let mut areas = if floats || shut || self.page != TRAFFIC || self.over != Over::No { vec![whole] } else { vec![r(0.0, 0.0, ww, if self.side == 0 { 74.0 } else { 48.0 }), nav] };
-        if self.guide.is_some() && !floats && !page_asks { let c = self.lead(nav); areas.push(c); }
+        if self.guide.is_some() && !floats && !page_asks { let c = self.lead(); areas.push(c); }
         // The small cards wait for each other, and for whatever lies over the page.
         else if !floats && !shut && !page_asks && self.lacks.is_none() { let low = if self.side == 1 { nav.y } else { wh }; let right = if self.side == 3 { 62.0 } else { 0.0 }; if self.tips.opened() { areas.push(whole); if self.ui.cover(id("name out", 0), whole).click || self.ui.esc { self.tips.close(); } } if let Some(c) = self.tips.draw(&mut self.ui, &mut self.cx, right, low) { areas.push(c); } }
         self.bubbles(&mut areas); self.ui.close();
@@ -422,19 +439,28 @@ impl Shell {
         let face = self.lies(page_asks);
         self.ui.part_end(begun, crate::fade::key("window"), whole, face, false, !shut, face != 0); areas
     }
-    /// After the first installation, once: every page is opened for a moment, with one line about it. It goes on by itself. The button stays
-    /// where it is, so who presses it quickly has still seen everything.
-    fn lead(&mut self, nav: R) -> R {
-        const STAY: f64 = 5.0; let (step, since) = self.guide.unwrap_or_default(); let pages = order(); let now = self.cx.now; let last = step + 1 >= pages.len();
-        if since == 0.0 { if step == 0 { self.cx.save("asks", &json!(false)); } if let Some(p) = pages.get(step) { self.turn(*p); } self.guide = Some((step, now)); }
-        // Somebody looks around on their own: then nobody is led.
-        else if pages.get(step).is_some_and(|p| *p != self.page) { self.guide = None; self.ui.again(0.01); return R::default(); }
-        let since = if since == 0.0 { now } else { since }; let part = ((now - since) / STAY).clamp(0.0, 1.0); let ui = &mut self.ui; let t = ui.t; let (ww, wh) = ui.size; let low = if self.side == 1 { nav.y } else { wh }; let w = 460f32.min(ww - 40.0); let at = r(((ww - w) / 2.0).round(), low - 206.0, w, 188.0);
-        ui.layer(at); ui.rect(at, t.panel, t.hair2, 12.0); ui.cover(id("guide", 0), at); let mut p = at.inset(20.0, 16.0); let (sign, name, about) = pages.get(step).map_or(ALL[0], |p| ALL[*p]);
-        let c = p.cut_top(30.0); ui.sign(sign, c.x, c.y + 4.0, 20.0, t.rx); ui.text(r(c.x + 32.0, c.y, c.w - 90.0, 28.0), name, 18.0, t.ink, B, AL); ui.num(r(c.right() - 60.0, c.y, 60.0, 28.0), &format!("{} / {}", step + 1, pages.len()), 12.0, t.faint); p.cut_top(4.0); ui.para(r(p.x, p.y, p.w, 44.0), about, 14.0, t.soft);
-        let n = pages.len(); let c = r(at.x + 20.0, at.low() - 72.0, at.w - 40.0, 3.0); for i in 0..n { let b = c.col(i, n, 4.0); ui.rect(b, if i < step { t.rx } else { t.grid }, 0, 1.5); if i == step { ui.rect(r(b.x, b.y, b.w * part as f32, b.h), t.rx, 0, 1.5); } }
-        let b = r(at.x + 20.0, at.low() - 54.0, at.w - 40.0, 38.0); let go = ui.press(id("guide next", 0), b, if last { "Start" } else { "Skip" }, "", How::Main); let end = ui.esc; ui.again(0.05); ui.close();
-        if end || go && last { self.guide = None; self.turn(self.order.first().copied().unwrap_or(TRAFFIC)); } else if go || part >= 1.0 && !last { self.guide = Some((step + 1, 0.0)); self.ui.again(0.008); } at
+    /// After the first installation, once, and again from More: it points at the places themselves, one after another. Nothing goes on by itself,
+    /// so everybody reads as fast as they like.
+    fn lead(&mut self) -> R {
+        let (step, since) = self.guide.unwrap_or_default(); let steps: Vec<_> = TOUR.iter().filter(|s| s.0 >= MORE || there(s.0)).collect(); let last = step + 1 >= steps.len(); let Some((place, sign, title, about)) = steps.get(step).map(|s| **s) else { self.guide = None; return R::default() };
+        let (ww, wh) = self.ui.size; let whole = r(0.0, 0.0, ww, wh);
+        if since == 0.0 { if step == 0 { self.cx.save("asks", &json!(false)); } self.guide = Some((step, self.cx.now)); let page = if place < MORE { place } else { TRAFFIC }; if page != self.page { self.turn(page); self.ui.again(0.008); return whole; } }
+        let spot = match place { WELCOME => None, CORNER => Some(r(ww - self.taken + 2.0, 1.0, self.taken - 3.0, 43.0)), p => self.spots.get(&p).or(self.spots.get(&BAR)).copied() }; let name = self.tips.name.trim().to_string();
+        let ui = &mut self.ui; let t = ui.t; let side = if place == CORNER { 0 } else { self.side }; ui.still_fields(0); ui.layer(whole);
+        // The buttons of the window itself always work.
+        ui.cover(id("tour", 0), r(0.0, 0.0, ww - 290.0, 48.0)); ui.cover(id("tour", 1), r(0.0, 48.0, ww, wh - 48.0));
+        let to = spot.unwrap_or(whole.centre(0.0, 0.0)); let mut go = |k: usize, v: f32| (ui.eased(id("tour at", k), v / 100.0) * 100.0).round(); let h = r(go(0, to.x), go(1, to.y), go(2, to.w), go(3, to.h));
+        let dark = thin(0xff000000, if place < MORE { 0.3 } else { 0.55 }); for b in [r(0.0, 0.0, ww, h.y), r(0.0, h.low(), ww, wh - h.low()), r(0.0, h.y, h.x, h.h), r(h.right(), h.y, ww - h.right(), h.h)] { if b.w > 0.0 && b.h > 0.0 { ui.rect(b, dark, 0, 0.0); } }
+        let w = 400f32.min(ww - 32.0); let key = id("tour high", step); let high = ui.tall(key, 190.0); let mid = (h.x + h.w / 2.0, h.y + h.h / 2.0); let far = 16.0;
+        let at = if spot.is_none() { whole.centre(w, high) } else { match side { 0 => r(mid.0 - w / 2.0, h.low() + far, w, high), 1 => r(mid.0 - w / 2.0, h.y - far - high, w, high), 2 => r(h.right() + far, mid.1 - high / 2.0, w, high), _ => r(h.x - far - w, mid.1 - high / 2.0, w, high) } };
+        let at = r(at.x.clamp(14.0, (ww - w - 14.0).max(14.0)).round(), at.y.clamp(14.0, (wh - high - 14.0).max(14.0)).round(), w, high);
+        if spot.is_some() { ui.rect(h, 0, t.rx, 9.0); ui.rect(match side { 0 => r(mid.0.round(), h.low(), 1.0, far), 1 => r(mid.0.round(), h.y - far, 1.0, far), 2 => r(h.right(), mid.1.round(), far, 1.0), _ => r(h.x - far, mid.1.round(), far, 1.0) }, t.rx, 0, 0.0); }
+        ui.rect(at, t.panel | 0xff000000, t.hair2, 12.0); let mut p = at.inset(22.0, 18.0); p.h = 1e6;
+        let c = p.cut_top(30.0); ui.sign(sign, c.x, c.y + 4.0, 20.0, t.rx); let title = if place == WELCOME && !name.is_empty() { format!("Welcome, {name}") } else { title.to_string() }; ui.text(r(c.x + 32.0, c.y, c.w - 80.0, 28.0), &title, 18.0, t.ink, B, AL); ui.num(r(c.right() - 50.0, c.y, 50.0, 28.0), &format!("{} / {}", step + 1, steps.len()), 12.0, t.faint);
+        p.cut_top(6.0); let used = ui.para(p, about, 14.0, t.soft); p.cut_top(used + 18.0);
+        let mut c = p.cut_top(36.0); let next = ui.press_r(id("tour next", 0), &mut c, if place == WELCOME { "Show me" } else if last { "Done" } else { "Next" }, "", How::Main); let back = step > 0 && ui.press_r(id("tour back", 0), &mut c, "Back", "", How::Plain); let skip = !last && ui.press(id("tour skip", 0), r(c.x, c.y, Ui::press_width("Skip", ""), 32.0), "Skip", "", How::Plain);
+        ui.set_tall(key, (p.y - at.y + 14.0).ceil()); let (end, enter) = (ui.esc, ui.enter); ui.close();
+        if end || skip || last && (next || enter) { self.guide = None; self.turn(self.order.first().copied().unwrap_or(TRAFFIC)); self.ui.again(0.008); } else if next || enter { self.guide = Some((step + 1, 0.0)); self.ui.again(0.008); } else if back { self.guide = Some((step - 1, 0.0)); self.ui.again(0.008); } whole
     }
     fn top(&mut self, whole: R) {
         let t = self.ui.t; let (ui, cx) = (&mut self.ui, &mut self.cx);
@@ -448,9 +474,9 @@ impl Shell {
         self.pill = x; if self.account.button(cx, &self.tips.name).is_some() { x -= 38.0; }
         self.glass = (whole.w - x + 8.0).max(words + 18.0); if glass { x = whole.w - self.glass - 4.0; }
         // Nobody can switch this one off: old versions have old mistakes.
-        self.update.every(ui, cx); let bare = whole.w < 1200.0;
+        self.update.every(ui, cx); let bare = whole.w < 620.0;
         if let Some(new) = self.update.there() {
-            let phase = self.update.phase().to_string(); let bad = self.update.v["security"] == true; let say = if phase.is_empty() { if bad { "Security update".to_string() } else { "Update".into() } } else { percent(self.update.v["part"].as_f64().unwrap_or(0.0) * 100.0) }; let w = if bare { 36.0 } else { wide(&say, 13.0, B).ceil() + 42.0 }; x -= w + 6.0; let at = r(x, 7.0, w, 30.0);
+            let phase = self.update.phase().to_string(); let bad = self.update.v["security"] == true; let say = if phase.is_empty() { if bad { "Security update".to_string() } else { "Update".into() } } else if phase == "swap" || self.update.v["part"].as_f64().unwrap_or(0.0) >= 0.98 { "Installing".into() } else { format!("Update {}", percent(self.update.v["part"].as_f64().unwrap_or(0.0) * 100.0)) }; let w = if bare { 36.0 } else { wide(&say, 13.0, B).ceil() + 42.0 }; x -= w + 6.0; let at = r(x, 7.0, w, 30.0);
             let beat = (cx.now * 2.2).sin() as f32 * 0.5 + 0.5; ui.again(0.05); let hit = ui.spot(id("update", 1), at, &format!("Update to PcPiper {new}"), 15.0, if bad { t.bad } else { t.fill() }, if bad { t.bad } else { t.fill_over() }); ui.rect(at.inset(-1.5 - 2.0 * beat, -1.5 - 2.0 * beat), 0, thin(if bad { t.bad } else { t.rx }, 0.7 * (1.0 - beat)), 18.0); ui.sign("update", at.x + if bare { 10.0 } else { 12.0 }, 14.0, 16.0, if bad { 0xffffffff } else { t.on_fill() }); if !bare { ui.text(r(at.x + 33.0, at.y, w, at.h), &say, 13.0, if bad { 0xffffffff } else { t.on_fill() }, B, AL); }
             if hit.over && self.over == Over::No { ui.tip(&[(format!("PcPiper {new} is here. Your history stays."), 0, false)]); }
             if hit.click { self.over = if self.over == Over::Update { Over::No } else { Over::Update }; }
@@ -506,21 +532,21 @@ impl Shell {
         ui.panel(at); if ui.holds(grip) { ui.rect(at, 0, t.soft, 12.0); } ui.cover(id("nav", 0), at);
         let mut p = if up { at.inset(5.0, 6.0) } else { at.inset(6.0, 6.0) };
         let g = if up { p.cut_top(22.0) } else { p.cut_left(22.0) }; let hit = ui.hit_as(grip, g, 2); let c = g.centre(16.0, 16.0); ui.sign("grip", c.x, c.y, 16.0, if hit.over { t.ink } else { t.faint }); if hit.twice { (self.side, self.at) = (0, 0.5); self.held_row = Some(99); }
-        let mut go = None; let mut tip = None; let mut lit = p; for i in bar.iter().copied() { if up { let c = lit.cut_top(37.0); lit.cut_top(2.0); if i == self.page { lit = c; break; } } else { let c = lit.cut_left(width(i)); lit.cut_left(2.0); if i == self.page { lit = c; break; } } }
+        self.spots.clear(); let mut go = None; let mut tip = None; let mut lit = p; for i in bar.iter().copied() { if up { let c = lit.cut_top(37.0); lit.cut_top(2.0); if i == self.page { lit = c; break; } } else { let c = lit.cut_left(width(i)); lit.cut_left(2.0); if i == self.page { lit = c; break; } } }
         let along = ui.eased(id("tab lit", self.side), if up { lit.y } else { lit.x } / 100.0) * 100.0; if bar.contains(&self.page) { ui.rect(if up { r(lit.x, along, lit.w, lit.h) } else { r(along, lit.y, lit.w, lit.h) }, t.lit(), 0, 8.0); }
         for i in bar.iter().copied() {
             let on = i == self.page; let c = if up { let c = p.cut_top(37.0); p.cut_top(2.0); c } else { let c = p.cut_left(width(i)); p.cut_left(2.0); c };
-            let hit = ui.spot_on(id("tab", i), c, ALL[i].1, 8.0, 0, if on { 0 } else { t.chosen }, on); let ink = if on || hit.over { t.ink } else { t.soft }; let words = !up && open[&i] > 0.4;
+            self.spots.insert(i, c); let hit = ui.spot_on(id("tab", i), c, ALL[i].1, 8.0, 0, if on { 0 } else { t.chosen }, on); let ink = if on || hit.over { t.ink } else { t.soft }; let words = !up && open[&i] > 0.4;
             ui.sign(ALL[i].0, c.x + 10.0 + if up { 0.0 } else { open[&i] }, (c.mid() - 8.0).round(), 16.0, if on { t.rx } else { ink }); if words { ui.text(r(c.x + 33.0, c.y, word(i) + 9.0, c.h), ALL[i].1, 14.0, thin(ink, (open[&i] - 0.4) / 0.6), if on { B } else { W }, AL); } else if hit.over { tip = Some(ALL[i].1); }
             if i == LOG && fresh > 0 && !on { let s = if fresh > 99 { "99+".into() } else { fresh.to_string() }; let w = wide(&s, 10.0, N) + 9.0; let b = r(c.right() - w + 2.0, c.y - 3.0, w, 15.0); ui.rect(b, t.fresh, 0, 7.5); ui.text(b, &s, 10.0, t.page, N, AC); }
             if hit.click { go = Some(i); }
         }
-        self.report.every(&mut self.cx);
+        self.spots.insert(BAR, at); self.report.every(&mut self.cx);
         let c = if up { let c = p.cut_top(37.0); p.cut_top(2.0); c } else { let c = p.cut_left(37.0); p.cut_left(2.0); c }; let hit = ui.spot(id("tab report", 0), c, "Report a problem", 8.0, if self.over == Over::Report { t.chosen } else { 0 }, t.chosen); ui.sign("report", c.x + (c.w - 16.0) / 2.0, (c.mid() - 8.0).round(), 16.0, if hit.over { t.ink } else { t.soft });
         // Calm: there is something to send, and nobody has to.
         if self.report.new > 0 { ui.dot(c.right() - 8.0, c.y + 8.0, 7.0, t.good); } if hit.over { tip = Some("Report a problem"); }
         if hit.click { self.over = if self.over == Over::Report { Over::No } else { self.report.open(); Over::Report }; }
-        let c = if up { p.cut_top(37.0) } else { p.cut_left(37.0) }; let hit = ui.spot(id("tab more", 0), c, "More", 8.0, if self.over == Over::More { t.chosen } else { 0 }, t.chosen); ui.sign("more", c.x + (c.w - 16.0) / 2.0, (c.mid() - 8.0).round(), 16.0, if hit.over { t.ink } else { t.soft });
+        let c = if up { p.cut_top(37.0) } else { p.cut_left(37.0) }; self.spots.insert(MORE, c); let hit = ui.spot(id("tab more", 0), c, "More", 8.0, if self.over == Over::More { t.chosen } else { 0 }, t.chosen); ui.sign("more", c.x + (c.w - 16.0) / 2.0, (c.mid() - 8.0).round(), 16.0, if hit.over { t.ink } else { t.soft });
         if hit.over && self.over == Over::No { tip = Some("Order, search and more"); } if let Some(s) = tip { ui.tip(&[(s.into(), 0, false)]); }
         if hit.click { self.over = if self.over == Over::More { Over::No } else { Over::More }; } if let Some(i) = go { self.turn(i); } at
     }
@@ -531,7 +557,7 @@ impl Shell {
         ui.layer(at); ui.sheet(at); ui.cover(id("report", 0), at); let (h, end) = self.report.sheet(ui, &mut self.cx, at); ui.set_tall(key, h.ceil()); ui.close(); if end { self.over = Over::No; }
     }
     fn more_panel(&mut self, nav: R) {
-        let (ui, cx) = (&mut self.ui, &mut self.cx); let t = ui.t; let (ww, wh) = ui.size; let n = self.order.len() as f32; let each = ((wh - nav.low().min(80.0) - 128.0) / n).min(38.0).floor(); let h = n * each + 112.0;
+        let (ui, cx) = (&mut self.ui, &mut self.cx); let t = ui.t; let (ww, wh) = ui.size; let n = self.order.len() as f32; let each = ((wh - nav.low().min(80.0) - 166.0) / n).min(38.0).floor(); let h = n * each + 150.0;
         let at = match self.side { 0 => r(nav.right() - 350.0, nav.low() + 8.0, 350.0, h), 1 => r(nav.right() - 350.0, nav.y - h - 8.0, 350.0, h), 2 => r(nav.right() + 8.0, nav.low() - h, 350.0, h), _ => r(nav.x - 358.0, nav.low() - h, 350.0, h) };
         let at = r(at.x.clamp(8.0, ww - 358.0), at.y.clamp(8.0, (wh - h - 8.0).max(8.0)), at.w, at.h.min(wh - 16.0));
         ui.layer(at); ui.sheet(at); ui.cover(id("more", 0), at); let first = self.order.iter().find(|p| self.pinned.contains(p)).copied();
@@ -545,9 +571,10 @@ impl Shell {
             let b = r(c.right() - 40.0, c.mid() - 15.0, 34.0, 30.0); if ui.spot_on(id("pin", i), b, "Keep it in the bar", 7.0, if is { t.lit() } else { 0 }, t.chosen, is).click { if is { if self.pinned.len() > 1 { self.pinned.retain(|p| *p != i); } } else { self.pinned.push(i); } keep = true; } ui.sign("pin", b.x + 9.0, b.y + 7.0, 16.0, if is { t.ink } else { t.faint });
         }
         let c = p.cut_top(46.0); ui.line(c.x + 8.0, c.y + 3.0, c.w - 16.0); let b = r(c.x, c.y + 8.0, c.w, 38.0); let find = ui.spot(id("search", 0), b, "Search everything", 8.0, 0, t.raise).click; ui.sign("find", b.x + 12.0, b.mid() - 8.0, 16.0, t.soft); ui.word(r(b.x + 42.0, b.y, 200.0, b.h), "Search everything", 14.0, t.ink); ui.num(r(b.right() - 80.0, b.y, 68.0, b.h), "Ctrl K", 12.0, t.soft);
+        let b = p.cut_top(38.0); let tour = ui.spot(id("tour again", 0), b, "Show me around", 8.0, 0, t.raise).click; ui.sign("play", b.x + 12.0, b.mid() - 8.0, 16.0, t.soft); ui.word(r(b.x + 42.0, b.y, 200.0, b.h), "Show me around", 14.0, t.ink);
         let c = p.cut_top(42.0); ui.word(r(c.x + 12.0, c.y + 4.0, c.w - 20.0, 18.0), "Your history never leaves this computer.", 12.0, t.faint); ui.word(r(c.x + 12.0, c.y + 21.0, c.w - 20.0, 18.0), "It lies in a folder of its own.", 12.0, t.faint);
-        ui.close(); if keep { let l = |v: &[usize]| v.iter().map(|p| ALL[*p].0).collect::<Vec<_>>(); cx.save("bar", &json!({ "order": l(&self.order), "pinned": l(&self.pinned) })); }
-        if let Some(i) = go { self.turn(i); } if find { self.key("k", true, false); }
+        ui.close(); if keep { let l = |v: &[usize]| v.iter().map(|p| ALL[*p].0).collect::<Vec<_>>(); cx.save("bar", &json!({ "order": l(&self.order), "pinned": l(&self.pinned), "short": true })); }
+        if let Some(i) = go { self.turn(i); } if tour { self.over = Over::No; self.guide = Some((0, 0.0)); } if find { self.key("k", true, false); }
     }
     /// Pages that say little without administrator rights. The part that has them may still be starting, so the question comes only when it stays away:
     /// one that goes by itself before it can be read helps nobody.
@@ -824,6 +851,11 @@ fn soften(b: &SharedPixelBuffer<Rgba8Pixel>, [x, y, w, h]: [f32; 4], tint: u32) 
 fn missing(was: Option<Instant>, on: bool) -> Option<Instant> { if on { None } else { was.or(Some(Instant::now())) } }
 fn away(since: Option<Instant>) -> bool { since.is_some_and(|t| t.elapsed() >= PATIENCE) }
 
+#[test]
+fn seldom_pages_wait_under_more_and_the_tour_leads_there() {
+    let bar = bar_first(); assert!(bar.contains(&TRAFFIC) && SELDOM.iter().all(|p| !bar.contains(p) && order().contains(p)));
+    assert!(TOUR.iter().all(|s| s.0 >= MORE || s.0 < ALL.len())); assert_eq!(TOUR[0].0, WELCOME); assert!(TOUR.iter().any(|s| s.0 == MORE) && TOUR.iter().any(|s| s.0 == CORNER));
+}
 #[test]
 fn asks_for_rights_only_when_they_stay_away() {
     let a = missing(None, false); assert!(!away(a)); // it may still be starting

@@ -13,7 +13,8 @@ use whoisthere_core::win::fetch;
 
 const MINE: &str = env!("CARGO_PKG_VERSION");
 const PAGES: &str = "https://github.com/QudsLab/PcPiper/releases";
-const OFTEN: Duration = Duration::from_secs(900);
+/// So the button is there within minutes of a new version.
+const OFTEN: Duration = Duration::from_secs(300);
 fn list() -> String { #[cfg(debug_assertions)] if let Ok(s) = std::env::var("PCPIPER_RELEASES") { return s; } "https://api.github.com/repos/QudsLab/PcPiper/releases?per_page=30".into() }
 fn home() -> String { #[cfg(debug_assertions)] if let Ok(s) = std::env::var("PCPIPER_RELEASES") { return s.rsplit_once('/').map_or(s.clone(), |s| format!("{}/", s.0)); } "https://github.com/QudsLab/PcPiper/releases/download/".into() }
 
