@@ -4050,7 +4050,7 @@ dependencies = [
  "image",
  "libc",
  "pcpiper-ui",
- "png 0.17.16",
+ "png 0.18.1",
  "resvg",
  "serde",
  "serde_json",
@@ -6782,7 +6782,7 @@ dependencies = [
 name = "whoisthere-app"
 version = "0.0.3"
 dependencies = [
- "png 0.17.16",
+ "png 0.18.1",
  "serde",
  "serde_json",
  "tao",

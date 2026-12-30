@@ -12,7 +12,7 @@ pcpiper-ui = { path = "../crates/ui" }
 serde.workspace = true
 serde_json.workspace = true
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "unstable-winit-030"] }
-png = "0.17" # the pictures of programs
+png = "0.18" # the pictures of programs
 
 [target.'cfg(windows)'.dependencies]
 windows-service = "0.8"
