@@ -69,12 +69,14 @@ pub fn system() -> String { format!("macOS {}", super::perf::sys_text(c"kern.osp
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Microseconds this program really worked, as the system counts them. A busy Mac gives it far less than the clock says.
+    fn spent() -> i64 { let mut u: libc::rusage = unsafe { std::mem::zeroed() }; assert_eq!(unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut u) }, 0); [u.ru_utime, u.ru_stime].iter().map(|t| t.tv_sec * 1_000_000 + t.tv_usec as i64).sum() }
     #[test]
     fn finds_itself() {
         let all = list(); assert!(all.len() > 20); let me = all.into_iter().find(|p| p.pid == std::process::id()).expect("this test is a process"); assert!(me.ram > 100_000 && me.threads > 0 && me.created > SINCE_1601, "{me:?}"); assert_eq!(std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap().to_string_lossy(), path(me.pid));
         let c = closer(me.pid, me.created as f64 as i64).unwrap(); assert!(c.command.contains("whoisthere") && !c.user.is_empty() && c.peak_ram > 1 << 20, "{c:?}"); assert_eq!(c.priority, level(unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) })); assert_eq!([0, 5, 15, -5].map(level), ["Normal", "Below normal", "Lowest", "Above normal"]); assert!(closer(me.pid, me.created + 1000).is_err());
         assert_eq!((time("1-02:03:04.50"), time("3:04.50")), (937_845_000_000, 1_845_000_000)); println!("{:?} {} {:?}", front(), idle_secs(), system());
-        let before = list().into_iter().find(|p| p.pid == me.pid).unwrap().cpu; let from = Instant::now(); while from.elapsed().as_millis() < 500 { std::hint::black_box(1); } let took = list().into_iter().find(|p| p.pid == me.pid).unwrap().cpu - before; assert!(took > 3_000_000, "{took}");
+        let before = list().into_iter().find(|p| p.pid == me.pid).unwrap().cpu; let (from, worked) = (Instant::now(), spent()); while spent() - worked < 400_000 && from.elapsed().as_secs() < 60 { std::hint::black_box(1); } let took = list().into_iter().find(|p| p.pid == me.pid).unwrap().cpu - before; assert!(took > 3_000_000, "{took}");
     }
     #[test]
     fn ends_only_what_was_meant() {
