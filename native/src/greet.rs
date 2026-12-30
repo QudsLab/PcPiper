@@ -9,6 +9,8 @@ use whoisthere_core::win::fetch;
 const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
+/// While the server is ready, it hears the first word again so often.
+const OFTEN: u64 = 15 * MINUTE;
 /// What the server said the last time. No time: it is not ready, or was not asked yet.
 #[derive(Default)]
 struct Known { since: Option<Instant>, ip: bool, pass: String }
@@ -36,7 +38,12 @@ fn away() -> bool { !matches!(fetch::ask("GET", &format!("{}/api/v1/ready", acco
 /// Who gave no name says only the version and the system.
 fn first() -> bool {
     let mut v = report::alive(0); if let Some(o) = v.as_object_mut() { o.remove("errors"); }
-    let Ok(a) = sealed::post("/api/v1/init", "", &v, v["id"].is_object()) else { return false }; if a["ready"] != true { return false; }
+    let a = match sealed::post("/api/v1/init", "", &v, v["id"].is_object()) {
+        Ok(a) => a,
+        // Too many ask it at once. It is there, and the pass it gave is good for days: the next time will do.
+        Err(e) if e.contains("answered 429") => return known(|k| { if k.since.is_some() { k.since = Some(Instant::now()); } k.since.is_some() }),
+        Err(_) => return false
+    }; if a["ready"] != true { return false; }
     let pass = a["pass"].as_str().filter(|p| !p.is_empty() && p.len() <= 256 && p.bytes().all(|b| b.is_ascii_graphic())).unwrap_or("");
     known(|k| *k = Known { since: Some(Instant::now()), ip: a["ip"] == true && !pass.is_empty(), pass: pass.into() }); guest::heard(&a); true
 }
@@ -52,8 +59,8 @@ impl Wait {
         if !may() { lost(); *self = Wait { last: self.last, ..Wait::default() }; return; }
         // Asked for once more: not at once again and again, whatever the server says.
         if AGAIN.load(Relaxed) && past(self.last, MINUTE) { AGAIN.store(false, Relaxed); lost(); self.next = None; }
-        // It says each day that it is still here. A server without anything about addresses is asked for them sooner.
-        if known(|k| k.since.is_some_and(|t| now.duration_since(t).as_secs() < if k.ip { DAY } else { HOUR })) || self.next.is_some_and(|t| now < t) { return; }
+        // Every 15 minutes it says that it is still here, and hears whether the server is ready for addresses.
+        if known(|k| k.since.is_some_and(|t| now.duration_since(t).as_secs() < OFTEN)) || self.next.is_some_and(|t| now < t) { return; }
         if self.away.is_none() || !away() { self.last = Some(now); if first() { if self.away.take().is_some() { report::note("info", "The server is ready again"); report::SOON.store(true, Relaxed); } self.next = None; return; } }
         lost(); let since = *self.away.get_or_insert_with(|| { report::note("info", "The server is not ready"); now }); self.next = Some(Instant::now() + apart(pause(since.elapsed().as_secs())));
     }
@@ -100,6 +107,9 @@ mod tests {
         assert_eq!(whose::one("8.8.8.8", true).unwrap()["data"]["owner"], "Example Cloud"); let l = take(); assert_eq!((l.len(), &l[0].1), (1, &json!({ "v": 2, "ips": ["8.8.8.8"], "count": true, "pass": "pass-1" })));
         // The pass ended: a new first word, but not twice in a minute. A broken server: back to waiting.
         up.lock().unwrap().1 = 401; assert!(whose::one("1.1.1.1", true).is_err()); take(); w.turn(); assert!(take().is_empty()); w.last = None; w.turn(); assert_eq!(paths(), ["/api/v1/init"]); up.lock().unwrap().1 = 500; assert!(whose::one("1.1.1.1", true).is_err() && !ready());
+        // Too many ask at once: the pass stays, and it is not taken for away.
+        *up.lock().unwrap() = (200, 200, true); soon(&mut w); w.turn(); take(); assert!(ready()); up.lock().unwrap().0 = 429; known(|k| k.since = Instant::now().checked_sub(Duration::from_secs(OFTEN + 1))); w.turn(); assert_eq!(paths(), ["/api/v1/init"]); assert!(ready() && w.away.is_none() && pass().unwrap().as_deref() == Some("pass-1")); w.turn(); assert!(take().is_empty());
+        *up.lock().unwrap() = (200, 500, true); lost();
         // Ready, but nothing about addresses: known, and none is sent.
         up.lock().unwrap().2 = false; soon(&mut w); w.turn(); take(); assert!(ready() && whose::one("1.1.1.1", true).is_err() && take().is_empty());
         // All of it is turned off: silence.

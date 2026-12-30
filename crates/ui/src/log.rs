@@ -66,24 +66,30 @@ impl Diary {
     }
 }
 
-pub struct Log { range: usize, part: usize, all: Vec<Event>, table: Diary, seek: Option<i64>, clear: bool }
-impl Default for Log { fn default() -> Log { Log { range: 2, part: 0, all: vec![], table: Diary::default(), seek: None, clear: false } } }
+pub struct Log { range: usize, part: usize, all: Vec<Event>, table: Diary, seek: Option<i64>, clear: bool, addresses: crate::addresses::Addresses, /** How far back the addresses go: at first as far as there is anything. */ far: usize }
+impl Default for Log { fn default() -> Log { Log { addresses: Default::default(), far: RANGES.len() - 1, range: 2, part: 0, all: vec![], table: Diary::default(), seek: None, clear: false } } }
 impl Log {
     pub fn got(&mut self, what: &str, a: Answer) {
         match (what, a) {
             ("talks", Answer::Reply(Reply::Talks(l))) => self.table.talks = l,
             ("events", Answer::Reply(Reply::Events(l))) => { self.all = l; self.find(); }
-            ("waves", a) => self.table.got_waves(a), _ => {}
+            ("waves", a) => self.table.got_waves(a), (w, a) => self.addresses.got(w, a),
         }
     }
     /// Leads to one event, however old it is, and marks it.
     pub fn show(&mut self, event: i64) { self.seek = Some(event); self.clear = true; self.part = 0; self.find(); }
+    /// All addresses, each once.
+    pub fn show_addresses(&mut self) { self.part = 2; }
     fn find(&mut self) { if let Some(e) = self.seek.and_then(|s| self.all.iter().find(|e| e.id == s)) { let old = age(e.ts); if old > RANGES[self.range].0 { self.range = (0..RANGES.len()).find(|i| RANGES[*i].0 >= old).unwrap_or(RANGES.len() - 1); } self.table.seek = self.seek.take(); self.table.opened = Some(format!("e{}", e.id)); } }
+    fn draw_addresses(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
+        let secs = crate::shell::kept(RANGES[self.far].0, cx.now); let mut bar = r(at.x + 18.0, at.y + 10.0, at.w - 36.0, 44.0); if let Some(i) = ui.pick_l("log what", &mut bar, &["Everything", "Events only", "Addresses"], self.part) { self.part = i; }
+        if let Some(i) = ui.pick_r("address range", &mut bar, &ranges(), self.far) { self.far = i; self.addresses.clear(); cx.stale("log", "addresses"); } let q = ui.find_r(id("address find", 0), &mut bar, "Address, name, country, owner or app", 300.0); self.addresses.draw(ui, cx, r(at.x + 1.0, at.y + 62.0, at.w - 2.0, at.h - 63.0), secs, &q);
+    }
     pub fn draw(&mut self, ui: &mut Ui, cx: &mut Cx, at: R) {
-        ui.panel(at); let secs = crate::shell::kept(RANGES[self.range].0, cx.now); let to = cx.now.ceil() as i64; let pace = if secs == 300 { 2.0 } else { often(secs) };
+        ui.panel(at); if self.part == 2 { return self.draw_addresses(ui, cx, at); } let secs = crate::shell::kept(RANGES[self.range].0, cx.now); let to = cx.now.ceil() as i64; let pace = if secs == 300 { 2.0 } else { often(secs) };
         cx.every("log", "talks", pace, || Job::Ask(Request::Talks { from: to - secs, to, app: None })); cx.every("log", "events", 3.0, || Job::Ask(Request::Events { limit: 500 }));
         let find = id("log find", 0); if std::mem::take(&mut self.clear) { ui.put(find, ""); }
-        let mut bar = r(at.x + 18.0, at.y + 10.0, at.w - 36.0, 44.0); if let Some(i) = ui.pick_l("log what", &mut bar, &["Everything", "Events only"], self.part) { self.part = i; }
+        let mut bar = r(at.x + 18.0, at.y + 10.0, at.w - 36.0, 44.0); if let Some(i) = ui.pick_l("log what", &mut bar, &["Everything", "Events only", "Addresses"], self.part) { self.part = i; }
         if let Some(i) = ui.pick_r("log range", &mut bar, &ranges(), self.range) { self.range = i; self.table.talks.clear(); cx.stale("log", "talks"); } let q = ui.find_r(find, &mut bar, "App, server, address or country", 280.0);
         self.table.span = secs; self.table.events = self.all.iter().filter(|e| e.ts >= to - secs).cloned().collect();
         let list = r(at.x + 1.0, at.y + 62.0, at.w - 2.0, at.h - 63.0); let t = ui.t; ui.rect(r(list.x, list.y - 1.0, list.w, 1.0), t.hair2, 0, 0.0); let key = id("log list", 0); let (only, table) = (self.part == 1, &mut self.table);

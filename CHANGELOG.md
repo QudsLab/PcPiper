@@ -1,5 +1,14 @@
 # Changes
 
+## 0.0.6
+
+- A new version opens a notice by itself, seconds after PcPiper starts or as soon as it is there. Before it was only a button, and that could come much later.
+- PcPiper takes the word of its own server about a new version. GitHub answers one internet line only sixty times an hour, and when that was used up nothing was shown at all. The file still comes only from GitHub and is checked against the published sums.
+- PcPiper asks its server at once when it starts, and then every 15 minutes: whether there is a new version, and to say that it is still here.
+- **All addresses:** the Log has a list of every address this computer talked to, each once: name, country and city, owner, network, kind, the apps that used it and how much. The Servers list on the page Traffic leads there. Search it, sort it by a click on a heading, and click a line for all of it.
+- The server is asked about one address at a time, only when it is on your screen. An answer with nothing but the country is not kept for a month any more, it is asked for again.
+- As long as a new version waits, the upper corner shows only the Update button. The profile and the switch for light and dark are in the settings until it is done.
+
 ## 0.0.5, 30 December 2026
 
 - After the first installation a short tour points at the real places: the bar, your internet, the map, the apps, the firewall, the disk, More, and where updates come. Go on, go back or skip as you like. "Show me around" under More starts it again.

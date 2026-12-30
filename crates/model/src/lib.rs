@@ -248,6 +248,18 @@ pub struct AppUse {
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Whose { pub ip: String, pub at: i64, pub owner: String, pub data: String }
 
+/// One address in all of a time, with everything that is known about it.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Address {
+    /// The app that used it most. The times and the amounts are those of all apps.
+    pub top: Talk,
+    /// Name and program of each app, the busiest first.
+    pub apps: Vec<(String, String)>,
+    /// When it was looked up, and what the server told (JSON). Empty: not yet.
+    pub at: i64,
+    pub data: String,
+}
+
 /// One line of the network log: an app and a server it talked to, with the bytes of the period.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Talk {
@@ -506,6 +518,8 @@ pub enum Request {
     Parts { from: i64, to: i64 },
     /// Everything known about one address that an app talks to.
     Why { app: String, ip: String },
+    /// Every address of a time, each once.
+    Addresses { from: i64, to: i64 },
     /// What is kept about these addresses. Nobody is asked.
     Whose { ips: Vec<String> },
     KeepWhose { list: Vec<Whose> },
@@ -546,6 +560,7 @@ pub enum Reply {
     Parts(Vec<PartsAt>),
     Why(Why),
     Whose(Vec<Whose>),
+    Addresses(Vec<Address>),
     Packets(Packets),
     Record(Recording),
     Health(Vec<Health>),

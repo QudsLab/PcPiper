@@ -14,7 +14,7 @@ use whoisthere_core::win::fetch;
 const MINE: &str = env!("CARGO_PKG_VERSION");
 const PAGES: &str = "https://github.com/QudsLab/PcPiper/releases";
 /// So the button is there within minutes of a new version.
-const OFTEN: Duration = Duration::from_secs(300);
+const OFTEN: Duration = Duration::from_secs(900);
 fn list() -> String { #[cfg(debug_assertions)] if let Ok(s) = std::env::var("PCPIPER_RELEASES") { return s; } "https://api.github.com/repos/QudsLab/PcPiper/releases?per_page=30".into() }
 fn home() -> String { #[cfg(debug_assertions)] if let Ok(s) = std::env::var("PCPIPER_RELEASES") { return s.rsplit_once('/').map_or(s.clone(), |s| format!("{}/", s.0)); } "https://github.com/QudsLab/PcPiper/releases/download/".into() }
 
@@ -27,9 +27,16 @@ fn word(v: &Value) -> Option<Word> {
     let c = &v["check"]; let newer = c["newer_available"].as_bool()?; let is = |k: &str| newer && c[k] == true; let security = is("security");
     Some(Word { newer, target: c["target"].as_str().unwrap_or("").into(), must: security || is("must_update"), security, all: is("all_before"), reason: c["reason"].as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect() })
 }
-fn said() -> Option<Word> {
+/// The new version as our server tells it. GitHub gives its list to one internet line only sixty times an hour, and a line shared by many has used that up
+/// long ago; then this is enough. The file still comes from GitHub, and from nowhere else.
+fn told(v: &Value, word: &Word, home: &str) -> Option<New> {
+    let c = &v["check"]; let n = numbers(&word.target).filter(|n| word.newer && Some(*n) > numbers(MINE))?; let version = n.map(|n| n.to_string()).join("."); let f = &c["file"]; let name = asset(&version); let file = f["url"].as_str().filter(|u| u.starts_with(home) && u.ends_with(&format!("/{name}")) && !u.contains(".."))?.to_string();
+    let digest = f["sha256"].as_str().unwrap_or("").to_lowercase(); if digest.len() != 64 || f["name"] != name.as_str() { return None; } let body = c["notes"].as_str().unwrap_or("");
+    Some(New { sums: format!("{}/SHA256SUMS.txt", file.rsplit_once('/')?.0), page: format!("{PAGES}/tag/v{version}"), notes: notes(body), must: word.must || too_old(body, numbers(MINE)?), word: word.clone(), name, file, digest, version })
+}
+fn said() -> Option<(Word, Option<New>)> {
     if cfg!(debug_assertions) && std::env::var_os("PCPIPER_SITE").is_none() { return None; }
-    let u = format!("{}/api/version?version={MINE}&os={}&arch={}", crate::account::site(), if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" }, if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" }); word(&serde_json::from_slice(&load(&u, 1 << 20, |_| ()).ok()?).ok()?)
+    let u = format!("{}/api/version?version={MINE}&os={}&arch={}", crate::account::site(), if cfg!(windows) { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" }, if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" }); let v: Value = serde_json::from_slice(&load(&u, 1 << 20, |_| ()).ok()?).ok()?; let w = word(&v)?; let n = told(&v, &w, &home()); Some((w, n))
 }
 /// The file for this computer.
 fn asset(v: &str) -> String {
@@ -72,18 +79,20 @@ fn load(url: &str, most: usize, mut each: impl FnMut(f64)) -> Result<Vec<u8>, St
 }
 /// `hand`: the person asked for it. GitHub answers only so often, so it is left alone when our server has nothing new to tell.
 fn look(hand: bool) -> Result<(), String> {
-    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None); let w = said(); let newer = w.as_ref().map(|w| w.newer);
+    static LAST: Mutex<Option<std::time::Instant>> = Mutex::new(None); let (w, mut new) = said().map_or((None, None), |(w, n)| (Some(w), n)); let newer = w.as_ref().map(|w| w.newer);
     if newer == Some(false) { state(|s| { s.asked = true; if s.phase.is_empty() { s.new = None; } }); return Ok(()); }
     { let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner()); let have = state(|s| s.new.as_ref().is_some_and(|n| w.as_ref().is_none_or(|w| n.word == *w))); if !hand && l.is_some_and(|t| t.elapsed().as_secs() < 3300) && (newer.is_none() || have) { return Ok(()); } *l = Some(std::time::Instant::now()); }
-    let v: Value = serde_json::from_slice(&load(&list(), 4 << 20, |_| ())?).map_err(|_| "GitHub gave no usable answer.".to_string())?;
-    let n = newest(&v, MINE, &home(), w.as_ref()); state(|s| { s.asked = true; if s.phase.is_empty() { s.new = n; } }); Ok(())
+    // What our server says is shown at once. The list of GitHub may add to it that this version may not stay.
+    if new.is_some() { state(|s| if s.phase.is_empty() { s.asked = true; s.new = new.clone(); }); }
+    let list = load(&list(), 4 << 20, |_| ()).and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|_| "GitHub gave no usable answer.".to_string()));
+    match list { Ok(v) => new = newest(&v, MINE, &home(), w.as_ref()).or(new), Err(e) if new.is_none() => return Err(e), Err(_) => {} } state(|s| { s.asked = true; if s.phase.is_empty() { s.new = new; } }); Ok(())
 }
 /// Along with the daily word, once each day also when the server did not take it.
 pub fn today(day: i64) { static LAST: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0); if LAST.swap(day, std::sync::atomic::Ordering::Relaxed) != day { let _ = look(false); } }
 /// Now and then, as long as the program is open.
 pub fn resume() {
     #[cfg(windows)] std::thread::spawn(|| loop { use setup::{show, Sign}; let big = SEEN.big.load(Relaxed); show(Sign::Busy, tunnels::busy()); show(Sign::Seen, big); show(Sign::Small, !big && SEEN.small.load(Relaxed)); std::thread::sleep(Duration::from_secs(2)); });
-    std::thread::sleep(Duration::from_secs(4)); loop { let _ = look(false); std::thread::sleep(OFTEN); }
+    std::thread::sleep(Duration::from_millis(700)); loop { let _ = look(false); std::thread::sleep(OFTEN); }
 }
 /// New versions come by themselves, unless the person turned that off.
 #[cfg(windows)]
@@ -102,7 +111,7 @@ pub fn guard(who: &str) {
     let (mut looked, mut opened, mut left, mut told) = (None::<Instant>, false, Instant::now(), None::<Instant>);
     loop {
         let (open, now) = (shows(Sign::Seen), shows(Sign::Now)); if open { left = Instant::now(); } let past = |t: Option<Instant>, s: u64| t.is_none_or(|t| t.elapsed() > secs(s));
-        if past(looked, 900) || open && !opened && past(looked, 300) || now && state(|s| s.new.is_none()) && past(looked, 10) { looked = Some(Instant::now()); let _ = look(now); } opened = open;
+        if past(looked, OFTEN.as_secs()) || open && !opened && past(looked, 60) || now && state(|s| s.new.is_none()) && past(looked, 10) { looked = Some(Instant::now()); let _ = look(now); } opened = open;
         if let Some(new) = state(|s| s.new.clone()).filter(|_| now || by_itself()) {
             let mut e = None; let have = READY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|r| r.0.ends_with(&new.name));
             if !have { e = ready(&new, who).err(); }
@@ -223,6 +232,14 @@ mod tests {
         let n = newest(&l, "0.0.3", "https://h/", w(json!({ "newer_available": true, "target": "v0.0.4", "security": true, "all_before": true, "reason": "Bad\u{7} thing" })).as_ref()).unwrap(); assert!(n.version == "0.0.4" && n.must && n.word.security && n.word.all && n.word.reason == "Bad thing");
         assert_eq!(newest(&l, "0.0.3", "https://h/", w(json!({ "newer_available": true, "target": "v0.0.9" })).as_ref()).unwrap().version, "0.0.5");
         assert_eq!(notes("**New**\n- One\n\n## Download\n\n| a | b |\n\nWords\n## Fixed\n* `Two`"), ["# New", "One", "# Fixed", "Two"]);
+    }
+    /// GitHub gives no list to a line that asked too often: what our server says is enough, but only for a file at GitHub.
+    #[test]
+    fn our_server_alone_is_enough() {
+        let name = asset("9.1.0"); let v = |url: &str, sha: &str| json!({ "check": { "newer_available": true, "target": "v9.1.0", "notes": "**New**\n- One", "file": { "name": asset("9.1.0"), "sha256": sha, "url": url } } }); let sum = "AB".repeat(32); let ask = |v: Value| told(&v, &word(&v).unwrap(), "https://h/dl/");
+        let n = ask(v(&format!("https://h/dl/v9.1.0/{name}"), &sum)).unwrap(); assert!(n.version == "9.1.0" && n.sums == "https://h/dl/v9.1.0/SHA256SUMS.txt" && n.digest == "ab".repeat(32) && n.notes == ["# New", "One"] && !n.must);
+        assert!(ask(v(&format!("https://other/dl/v9.1.0/{name}"), &sum)).is_none() && ask(v("https://h/dl/v9.1.0/other.exe", &sum)).is_none() && ask(v(&format!("https://h/dl/../{name}"), &sum)).is_none() && ask(v(&format!("https://h/dl/v9.1.0/{name}"), "ab")).is_none());
+        let old = json!({ "check": { "newer_available": true, "target": "v0.0.1", "file": { "name": asset("0.0.1"), "sha256": sum, "url": format!("https://h/dl/v0.0.1/{}", asset("0.0.1")) } } }); assert!(ask(old).is_none());
     }
     /// A small GitHub on this computer: the right file is taken, a wrong one is not.
     #[test]

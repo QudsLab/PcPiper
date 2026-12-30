@@ -30,12 +30,14 @@ component Line inherits Rectangle {
 }
 
 component Column inherits Panel {
-    in property <string> title; in property <string> count; in property <[Row]> rows; in property <bool> counted; in property <bool> offer; callback clicked(string); callback other(string, length, length); callback allow;
+    in property <string> title; in property <string> count; in property <[Row]> rows; in property <bool> counted; in property <bool> offer; in property <bool> every; callback clicked(string); callback all; callback other(string, length, length); callback allow;
     property <length> each: counted ? 38px : 33px;
     Word { x: 16px; y: 14px; height: 20px; text: root.title; font-size: 14px; font-weight: 540; color: Look.ink; }
     Num { x: 16px + title-width.preferred-width + 9px; y: 14px; height: 20px; text: root.count; font-size: 13px; color: Look.soft; }
     title-width := Word { visible: false; text: root.title; font-size: 14px; font-weight: 540; }
     if root.offer: Word { x: parent.width - self.width - 16px; y: 14px; height: 20px; text: "Show bytes"; font-size: 13px; color: ask.has-hover ? Look.ink : Look.soft; ask := TouchArea { mouse-cursor: pointer; clicked => { root.allow(); } }
+        Rectangle { y: parent.height - 1px; height: 1px; background: Look.hair2; } }
+    if root.every: Word { x: parent.width - self.width - 16px; y: 14px; height: 20px; text: "All addresses"; font-size: 13px; color: go.has-hover ? Look.ink : Look.soft; go := TouchArea { mouse-cursor: pointer; clicked => { root.all(); } }
         Rectangle { y: parent.height - 1px; height: 1px; background: Look.hair2; } }
     Scroll { x: 8px; y: 42px; width: parent.width - 16px; height: parent.height - 43px; inside: root.rows.length * root.each + 10px;
         for r[i] in root.rows: Line { x: 0px; y: i * root.each; width: parent.width; it: r; counted: root.counted; clicked => { root.clicked(r.key); } other(x, y) => { root.other(r.key, x, y); } }
@@ -52,7 +54,7 @@ export component TrafficPage inherits Rectangle {
     in property <[Row]> apps; in property <[Row]> servers; in property <[Row]> kinds; in property <[Row]> lands; in property <string> n-apps; in property <string> n-servers; in property <string> n-kinds; in property <string> n-lands; in property <bool> counted;
     out property <length> graph-width: Look.whole(card.width - 54px); out property <length> graph-height: Look.whole(max(40px, stage.height - 70px));
     out property <length> strip-width: Look.whole(card.width - 42px); out property <length> strip-height: 42px;
-    callback choose-range(int); callback resume; callback allow; callback narrow(int, string); callback other(int, string, length, length);
+    callback choose-range(int); callback resume; callback allow; callback addresses; callback narrow(int, string); callback other(int, string, length, length);
     // How the graph is pointed at: 0 down, 1 moved, 2 up, 3 left it; the strip the same.
     callback point(int, length); callback zoom(length, float); callback slide(int, length); callback whole; callback tagged(int);
     property <length> gap: 14px; property <length> lists: Look.whole(min(36% * (self.height + 88px), 310px)); property <length> each: Look.whole((self.width - 3 * gap) / 4);
@@ -107,7 +109,7 @@ export component TrafficPage inherits Rectangle {
         }
     }
     Column { x: 0px; y: parent.height - root.lists; width: root.each; height: root.lists; title: "Apps"; count: root.n-apps; rows: root.apps; counted: root.counted; offer: !root.counted; allow => { root.allow(); } clicked(k) => { root.narrow(0, k); } other(k, x, y) => { root.other(0, k, x, y); } }
-    Column { x: root.each + root.gap; y: parent.height - root.lists; width: root.each; height: root.lists; title: "Servers"; count: root.n-servers; rows: root.servers; counted: root.counted; clicked(k) => { root.narrow(1, k); } other(k, x, y) => { root.other(1, k, x, y); } }
+    Column { x: root.each + root.gap; y: parent.height - root.lists; width: root.each; height: root.lists; title: "Servers"; every: true; all => { root.addresses(); } count: root.n-servers; rows: root.servers; counted: root.counted; clicked(k) => { root.narrow(1, k); } other(k, x, y) => { root.other(1, k, x, y); } }
     Column { x: 2 * (root.each + root.gap); y: parent.height - root.lists; width: root.each; height: root.lists; title: "Traffic type"; count: root.n-kinds; rows: root.kinds; counted: root.counted; clicked(k) => { root.narrow(2, k); } other(k, x, y) => { root.other(2, k, x, y); } }
     Column { x: 3 * (root.each + root.gap); y: parent.height - root.lists; width: parent.width - self.x; height: root.lists; title: "Countries"; count: root.n-lands; rows: root.lands; counted: root.counted; clicked(k) => { root.narrow(3, k); } other(k, x, y) => { root.other(3, k, x, y); } }
 }

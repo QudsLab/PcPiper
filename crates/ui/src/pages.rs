@@ -66,9 +66,15 @@ impl Account {
     }
 }
 
+/// The profile and the light, which stand in the corner of the window at other times. True: the profile is wanted.
+pub fn own(ui: &mut Ui, cx: &mut Cx, p: &mut R, account: &mut Account, name: &str) -> bool {
+    head(ui, p, "account", "You"); let linked = account.linked(); let mut c = row(ui, p, if name.is_empty() { "Your profile" } else { name }, if linked { "You are signed in." } else { "An account is free, and takes a minute." }, true, 90.0); let go = ui.press_r(id("own profile", 0), &mut c, if linked { "Open" } else { "Sign up" }, "", How::Plain); if go && !linked { account.begin(cx); }
+    let on = cx.look.is_dark; let c = row(ui, p, "Dark", "More colours are on the page Theme.", true, 50.0); if ui.toggle(id("own dark", 0), c.right(), c.mid(), on, true, "Dark") { cx.look.is_dark = !on; cx.save("look", &cx.look.json()); cx.wins.push(crate::shell::Win::Look); } go
+}
+
 /// New versions of the program itself.
 #[derive(Default)]
-pub struct Update { pub v: Value, /** Asked just now, and says what came of it. */ asks: bool, /** The button was pressed. */ goes: bool, /** It was said that this version has a problem. */ told: bool, /** New versions wait for a button. */ pub off: bool }
+pub struct Update { pub v: Value, /** Asked just now, and says what came of it. */ asks: bool, /** The button was pressed. */ goes: bool, /** The new version that was already said. */ told: Option<String>, /** New versions wait for a button. */ pub off: bool }
 impl Update {
     pub fn got(&mut self, cx: &mut Cx, what: &str, a: Answer) {
         match a { Answer::Json(v) => self.v = v, Answer::Bad(e) => { cx.say(e); } _ => {} }
@@ -78,14 +84,11 @@ impl Update {
     /// The version that waits.
     pub fn there(&self) -> Option<String> { self.v["new"].as_str().map(String::from) }
     pub fn phase(&self) -> &str { self.v["phase"].as_str().unwrap_or("") }
-    pub fn every(&self, ui: &mut Ui, cx: &mut Cx) { let busy = !self.phase().is_empty(); cx.every("update", "state", if busy { 0.3 } else { 20.0 }, || Job::Tool(json!({ "update": null }))); if busy { ui.again(0.1); } }
+    pub fn every(&self, ui: &mut Ui, cx: &mut Cx) { let busy = !self.phase().is_empty(); cx.every("update", "state", if busy { 0.3 } else if self.there().is_none() { 2.0 } else { 10.0 }, || Job::Tool(json!({ "update": null }))); if busy { ui.again(0.1); } }
     pub fn check(&mut self, cx: &mut Cx) { if !std::mem::replace(&mut self.asks, true) { cx.job("update", "check", Job::Tool(json!({ "update": "check" }))); } }
     pub fn go(&mut self, cx: &mut Cx) { self.goes = true; self.v["phase"] = json!("get"); cx.job("update", "go", Job::Tool(json!({ "update": "go" }))); }
-    /// This version has a known problem. Said once; true when only the person can put the new one in its place.
-    pub fn bad(&mut self, cx: &mut Cx) -> bool {
-        if self.v["must"] != true && self.v["soon"] != true || self.told { return false; } let alone = self.v["alone"] == true && !self.off && self.v["security"] != true; self.told = true;
-        if alone { cx.say("An important update installs itself in a few minutes. Your data stays."); } !alone
-    }
+    /// A new version is said once by itself, as soon as it is known; after that the button stays.
+    pub fn news(&mut self) -> bool { let new = self.there(); if new.is_none() || new == self.told || !self.phase().is_empty() { return false; } self.told = new; true }
     pub fn card(&mut self, ui: &mut Ui, cx: &mut Cx, p: &mut R) -> bool {
         let t = ui.t; let mut out = false; let new = self.there(); let mut c = head(ui, p, "update", &format!("PcPiper {}", self.mine()));
         if new.is_some() { if ui.press_r(id("set update", 0), &mut c, "See what is new", "", How::Main) { out = true; } } else if ui.press_r(id("set check", 0), &mut c, if self.asks { "Looking…" } else { "Look now" }, "", if self.asks { How::Off } else { How::Plain }) { self.check(cx); }

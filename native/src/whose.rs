@@ -1,7 +1,7 @@
 // PcPiper, Copyright (C) 2026 QudsLab. GPL-3.0-only with the added terms in NOTICE.md.
 //! Whose addresses the apps talk to: owner, network, place and kind. Our server looks them up, because it has the lists.
-//! Only addresses of the open net go there, never which app or which name, and each message has a key of its own. What
-//! came back is kept here, so an address is asked about once a month at most. Off until the person ticks it, and only while
+//! One address at a time, and only when somebody looks at it. Only addresses of the open net go there, never which app or
+//! which name, and each message has a key of its own. What came back is kept here, so an address is asked about once a month at most. Off until the person ticks it, and only while
 //! the server said that it is ready and gave a pass.
 use crate::*;
 use std::{collections::HashMap, net::IpAddr};
@@ -9,8 +9,6 @@ use whoisthere_core::{geo, now};
 
 const DAY: i64 = 86400;
 const FRESH: i64 = 30 * DAY;
-/// So many addresses in one message.
-const MOST: usize = 50;
 /// The website may not know this yet. That is no mistake of anybody.
 const NOT_YET: &str = "The website can not look up addresses yet.";
 const AWAY: &str = "The server is not ready now. PcPiper asks it again by itself.";
@@ -29,6 +27,8 @@ fn neat(v: &Value) -> Value {
     if let Some(n) = v["asn"].as_u64().filter(|n| *n > 0) { o["asn"] = json!(n); }
     for k in ["flags", "sources"] { let l: Vec<String> = v[k].as_array().into_iter().flatten().filter_map(|s| s.as_str()).map(|s| word(s, 40)).filter(|s| !s.is_empty()).take(6).collect(); if !l.is_empty() { o[k] = json!(l); } } o
 }
+/// Only the country is no answer yet: the program knows that by itself.
+fn enough(w: &Whose) -> bool { serde_json::from_str::<Value>(&w.data).is_ok_and(|v| ["owner", "network", "asn"].iter().any(|k| !v[*k].is_null())) }
 /// What an answer holds about the addresses that were asked for. The second: those the server is not done with.
 fn read(a: &Value, asked: &[String], t: i64) -> (Vec<Whose>, Vec<String>) {
     let is = |s: &str| asked.iter().find(|x| x.as_str() == s || x.parse::<IpAddr>().ok() == s.parse().ok()).cloned();
@@ -42,27 +42,24 @@ fn learn(ips: &[String], count: bool) -> Result<(), String> {
         match e.strip_prefix("The server answered ").and_then(|c| c.trim_end_matches('.').parse::<u32>().ok()) { Some(404 | 405 | 501) => NOT_YET.into(), Some(401) => { greet::again(); AWAY.into() } Some(c) if c < 500 => e, _ => { greet::lost(); AWAY.to_string() } }
     })?; let t = now(); let (l, later) = read(&a, ips, t);
     // What is only half known is shown already, and asked for again soon.
-    { let mut n = NEXT.lock().unwrap_or_else(|e| e.into_inner()); let n = n.get_or_insert_default(); n.retain(|_, x| *x > t); for ip in ips { if later.contains(ip) { n.insert(ip.clone(), t + 600); } else if !l.iter().any(|w| w.ip == *ip) { n.insert(ip.clone(), t + 6 * 3600); } } }
+    { let mut n = NEXT.lock().unwrap_or_else(|e| e.into_inner()); let n = n.get_or_insert_default(); n.retain(|_, x| *x > t); for ip in ips { if later.contains(ip) { n.insert(ip.clone(), t + 600); } else { match l.iter().find(|w| w.ip == *ip) { None => { n.insert(ip.clone(), t + 6 * 3600); } Some(w) if !enough(w) => { n.insert(ip.clone(), t + 900); } _ => {} } } } }
     let l: Vec<Whose> = l.into_iter().map(|mut w| { if later.contains(&w.ip) { w.at -= FRESH; } w }).collect(); if !l.is_empty() { ask(&Request::KeepWhose { list: l }).map_err(|e| e.to_string())?; }
     guest::wanted(&a); Ok(())
 }
 /// One address for the window. Without the tick nobody is asked. `press`: the person does not want to wait for the next time.
 pub fn one(ip: &str, press: bool) -> Result<Value, String> {
-    if !open(ip) { return Err("This address is not on the open net.".into()); } let on = on(); if !on { return Ok(json!({ "on": false, "at": null, "data": null })); } let had = kept(vec![ip.into()]).pop(); let old = had.as_ref().is_none_or(|w| w.at < now() - FRESH);
+    if !open(ip) { return Err("This address is not on the open net.".into()); } let on = on(); if !on { return Ok(json!({ "on": false, "at": null, "data": null })); } let had = kept(vec![ip.into()]).pop(); let old = had.as_ref().is_none_or(|w| w.at < now() - FRESH || !enough(w));
     let waits = !press && NEXT.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|n| n.get(ip)).is_some_and(|t| *t > now()); let mut bad = String::new();
     if old && !waits { if let Err(e) = learn(&[ip.into()], counted()) { bad = e; } } let w = kept(vec![ip.into()]).pop().or(had);
     if w.is_none() && !bad.is_empty() { return Err(bad); }
     Ok(json!({ "on": true, "at": w.as_ref().map(|w| w.at), "data": w.and_then(|w| serde_json::from_str::<Value>(&w.data).ok()) }))
 }
-/// New addresses since the last time. When there is none, the server still hears once a day that a computer is there, if that is ticked.
+/// Once a day the server hears that a computer is there, if that is ticked. No address goes along.
 pub fn round() -> Result<(), String> {
-    if !on() { return Ok(()); } let t = now(); let mut l: Vec<String> = match ask(&Request::Talks { from: t - 600, to: t, app: None }) { Ok(Reply::Talks(l)) => l.into_iter().map(|t| t.ip).filter(|ip| open(ip)).collect(), _ => vec![] }; l.sort(); l.dedup();
-    { let n = NEXT.lock().unwrap_or_else(|e| e.into_inner()); if let Some(n) = n.as_ref() { l.retain(|ip| n.get(ip).is_none_or(|x| *x <= t)); } } let had = kept(l.clone()); l.retain(|ip| !had.iter().any(|w| w.ip == *ip && w.at > t - FRESH)); l.truncate(MOST);
-    let count = counted(); let day = json!(t / DAY); if l.is_empty() && (!count || setting("countedAt") == day) { return Ok(()); }
-    learn(&l, count)?; if count && setting("countedAt") != day { keep("countedAt", &day); } Ok(())
+    let day = json!(now() / DAY); if !counted() || setting("countedAt") == day { return Ok(()); } learn(&[], true)?; keep("countedAt", &day); Ok(())
 }
-/// As long as the program is open. A server that does not answer is left alone for a while.
-pub fn resume() { std::thread::sleep(Duration::from_secs(25)); loop { if on() && !greet::ready() { std::thread::sleep(Duration::from_secs(5)); continue; } let rest = match report::safely(round) { Some(Ok(())) => 60, Some(Err(_)) if !greet::ready() => 5, _ => 900 }; std::thread::sleep(Duration::from_secs(rest)); } }
+/// As long as the program is open.
+pub fn resume() { std::thread::sleep(Duration::from_secs(25)); loop { if counted() && greet::ready() { let _ = report::safely(round); } std::thread::sleep(Duration::from_secs(900)); } }
 
 #[cfg(test)]
 mod tests {

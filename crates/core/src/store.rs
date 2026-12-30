@@ -26,6 +26,7 @@ pub const WAVE: i64 = 40;
 const SERVERS_PER_APP: usize = 200;
 /// Lines of the log that are told one by one.
 const MOST_TALKS: usize = 2000;
+const MOST_ADDRESSES: usize = 20_000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sum { pub cpu: f64, pub ram: f64, pub gpu: f64, pub read: f64, pub write: f64, pub rx: f64, pub tx: f64 }
@@ -295,6 +296,22 @@ impl Store {
         use rusqlite::OptionalExtension; let mut q = self.db.prepare_cached("SELECT ip, at, owner, data FROM address WHERE ip = ?1")?; let mut o = vec![];
         for ip in ips { if let Some(w) = q.query_row([ip], |r| Ok(Whose { ip: r.get(0)?, at: r.get(1)?, owner: r.get(2)?, data: r.get(3)? })).optional()? { o.push(w); } } Ok(o)
     }
+    /// Every address of a time, each once, the busiest first.
+    pub fn addresses(&self, now: i64, from: i64, to: i64) -> Res<Vec<Address>> {
+        let step = if to - from <= 6 * HOUR && from >= now - KEEP_TALK_FINE { FINE } else { HOUR }; let mut at: HashMap<String, usize> = HashMap::new(); let mut o: Vec<Address> = vec![];
+        let mut q = self.db.prepare_cached("SELECT p.key, p.title, p.path, remote, ip, port, udp, MIN(first), MAX(last), SUM(rx), SUM(tx) FROM talk t JOIN app p ON p.id = t.app WHERE step = ?1 AND ts >= ?2 AND ts <= ?3 GROUP BY t.app, remote, ip, port, udp ORDER BY SUM(rx) + SUM(tx) DESC, MAX(last) DESC")?;
+        for t in q.query_map(params![step, from / step * step, to], |r| Ok(Talk { app: r.get(0)?, title: r.get(1)?, path: r.get(2)?, remote: r.get(3)?, ip: r.get(4)?, port: r.get(5)?, udp: r.get(6)?, first: r.get(7)?, last: r.get(8)?, rx: r.get(9)?, tx: r.get(10)?, ..Default::default() }))? {
+            // Many small ones may have been put together for one country: that is no address.
+            let t = t?; if t.ip.is_empty() || crate::geo::is_land(&t.ip) { continue; } let app = (t.title.clone(), t.path.clone());
+            match at.get(&t.ip) {
+                Some(i) => { let a = &mut o[*i]; let k = &mut a.top; (k.first, k.last, k.rx, k.tx) = (k.first.min(t.first), k.last.max(t.last), k.rx + t.rx, k.tx + t.tx); if k.remote == k.ip { k.remote = t.remote; } if !a.apps.contains(&app) { a.apps.push(app); } }
+                None => { if o.len() >= MOST_ADDRESSES { continue; } at.insert(t.ip.clone(), o.len()); o.push(Address { top: t, apps: vec![app], ..Default::default() }); }
+            }
+        }
+        let mut q = self.db.prepare_cached("SELECT ip, at, owner, data FROM address")?; let mut l = q.query([])?;
+        while let Some(r) = l.next()? { if let Some(i) = at.get(r.get_ref(0)?.as_str().unwrap_or("")) { let a = &mut o[*i]; (a.at, a.top.owner, a.data) = (r.get(1)?, r.get(2)?, r.get(3)?); } }
+        o.sort_by(|a, b| (b.top.rx + b.top.tx).total_cmp(&(a.top.rx + a.top.tx))); Ok(o)
+    }
     /// Writes the owner beside each address of the log.
     pub fn owners(&self, l: &mut [Talk]) -> Res<()> {
         use rusqlite::OptionalExtension; let mut q = self.db.prepare_cached("SELECT owner FROM address WHERE ip = ?1")?;
@@ -425,6 +442,14 @@ mod tests {
         s.keep_whose(&[one("8.8.8.8", 10), one("not one", 10), one("1.1.1.1", KEEP_WHOSE)]).unwrap(); s.keep_whose(&[one("8.8.8.8", 20)]).unwrap();
         let ask = |s: &Store| s.whose(&["8.8.8.8".into(), "1.1.1.1".into(), "not one".into()]).unwrap().iter().map(|w| w.at).collect::<Vec<_>>(); assert_eq!(ask(&s), [20, KEEP_WHOSE]);
         let mut l = [Talk { ip: "8.8.8.8".into(), ..Default::default() }, Talk::default()]; s.owners(&mut l).unwrap(); assert_eq!((l[0].owner.as_str(), l[1].owner.as_str()), ("Example", "")); s.forget_old(KEEP_WHOSE + 30).unwrap(); assert_eq!(ask(&s), [KEEP_WHOSE]);
+    }
+    /// One line for one address, whatever apps and ports it was used with, and what the server told beside it.
+    #[test]
+    fn every_address_stands_there_once() {
+        let mut s = store(); for (i, k) in ["a", "b"].iter().enumerate() { s.db.execute("INSERT INTO app(id, key, title, path) VALUES(?1, ?2, ?2, ?2)", params![i as i64 + 90, k]).unwrap(); }
+        for (app, name, ip, port, rx) in [(90, "8.8.8.8", "8.8.8.8", 443, 5.0), (91, "dns.example", "8.8.8.8", 53, 3.0), (90, "x", "9.9.9.9", 443, 90.0), (90, "others", "US", 0, 900.0)] { s.db.execute("INSERT INTO talk VALUES(3600, 7200, ?1, ?2, ?3, ?4, 0, 7300, 7400, ?5, 1)", params![app, name, ip, port, rx]).unwrap(); }
+        s.keep_whose(&[Whose { ip: "8.8.8.8".into(), at: 10, owner: "Example".into(), data: "{}".into() }]).unwrap(); let l = s.addresses(9000, 0, 9000).unwrap_or_default(); let l = if l.is_empty() { s.addresses(9000 + 10 * 86400, 0, 9000).unwrap() } else { l };
+        assert_eq!(l.iter().map(|a| a.top.ip.as_str()).collect::<Vec<_>>(), ["9.9.9.9", "8.8.8.8"]); let a = &l[1]; assert_eq!((a.top.rx, a.top.tx, a.top.remote.as_str(), a.top.app.as_str(), a.apps.len(), a.top.owner.as_str(), a.at), (8.0, 2.0, "dns.example", "a", 2, "Example", 10)); assert!(l[0].data.is_empty());
     }
     #[test]
     fn halves_of_a_minute_add_up() {

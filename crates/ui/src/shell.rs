@@ -19,7 +19,7 @@ const TOUR: [(usize, &str, &str, &str); 9] = [(WELCOME, "play", "Welcome to PcPi
     (FIREWALL, "firewall", "Here you stop an app", "Turn its switch off and it has no internet any more. Turn it on again whenever you like."),
     (DISK, "disk", "Here is what fills your disk", "The largest boxes take the most room. Open one to look inside."),
     (MORE, "more", "Here is everything else", "Settings, Theme and Overlay wait here. Press the pin beside a page to keep it in the bar. This tour is here too."),
-    (CORNER, "update", "Here updates come", if cfg!(windows) { "When there is something new, a button \"Update\" stands up here, beside your profile, until it is installed. You can press it, or just close the window: then it installs by itself." } else { "When there is something new, a button \"Update\" stands up here, beside your profile, until you have it. Press it to see what is new." })];
+    (CORNER, "update", "Here updates come", if cfg!(windows) { "When there is something new, a button \"Update\" stands up here until it is installed. You can press it, or just close the window: then it installs by itself." } else { "When there is something new, a button \"Update\" stands up here until you have it. Press it to see what is new." })];
 const TRAFFIC: usize = 0; pub const MAP: usize = 1; pub const LOG: usize = 3; pub const SYSTEM: usize = 4; pub const DISK: usize = 7; pub const PACKETS: usize = 8; pub const FIREWALL: usize = 5; pub const SETTINGS: usize = 11; pub const THEME: usize = 12; pub const OVERLAY: usize = 13; pub const TUNNELS: usize = 14;
 /// How long the part with the rights may take to start.
 const PATIENCE: Duration = Duration::from_secs(6);
@@ -69,7 +69,7 @@ impl Look {
     pub fn theme(&self) -> &str { if self.is_dark { &self.dark } else { &self.light } }
     /// The same for a computer with little to spare: no pattern behind the glass, and nothing moves on its own.
     pub fn light(&self) -> Look { let mut l = Look { moves: false, ..self.clone() }; if !l.ground().starts_with(crate::texture::PLAIN) { l.set_ground(crate::texture::PLAIN.into()); } l }
-    fn json(&self) -> Value { json!({ "dark": self.dark, "light": self.light, "isDark": self.is_dark, "pair": self.pair, "line": self.line, "thick": self.thick, "ground": self.grounds[0], "groundLight": self.grounds[1], "glass": self.glass, "own": self.own, "small": kind_name(self.small), "graph": kind_name(self.graph), "moves": self.moves }) }
+    pub fn json(&self) -> Value { json!({ "dark": self.dark, "light": self.light, "isDark": self.is_dark, "pair": self.pair, "line": self.line, "thick": self.thick, "ground": self.grounds[0], "groundLight": self.grounds[1], "glass": self.glass, "own": self.own, "small": kind_name(self.small), "graph": kind_name(self.graph), "moves": self.moves }) }
 }
 fn kind_name(k: Kind) -> &'static str { match k { Kind::Bars => "bars", Kind::Dots => "dots", Kind::Line => "line" } }
 const KINDS: [Kind; 3] = [Kind::Line, Kind::Bars, Kind::Dots];
@@ -203,7 +203,7 @@ impl Shell {
     /// For pictures: what lies over a page, or its other half.
     /// Everything about the account, below its button.
     pub fn profile(&mut self) { self.over = Over::Account; }
-    pub fn show(&mut self, what: &str) { if let Some(p) = what.strip_prefix("page").and_then(|n| n.parse().ok()) { return self.turn(p); } match what { "device" => { self.turn(5); self.firewall.show_one(); } "past" => { self.turn(5); self.firewall.show_past(); } "sites" => { self.turn(5); self.firewall.show_sites(); } "own" => { self.turn(TUNNELS); self.tunnels.show_own(); } "fields" => { self.turn(2); self.apps.fields(0); } "traffic" => self.turn(TRAFFIC), "settings" => self.turn(SETTINGS), "kept" => { self.turn(PACKETS); self.packets.show(None); } "late" => self.packets.show(Some(600.0)), "servers" => { self.turn(ALL.iter().position(|p| p.0 == "vpn").unwrap_or(0)); self.vpn.each(); } "signup" => { self.account.begin(&mut self.cx); self.over = Over::Account; } "update" => self.over = Over::Update, "looks" | "theme" => self.turn(THEME), "guide" => self.guide = Some((0, 0.0)), g if g.starts_with("tour") => self.guide = Some((g[4..].parse().unwrap_or(0), 0.0)), "more" => self.over = Over::More, "overlay" => self.cx.wins.push(Win::ShowSmall), "report" => self.over = Over::Report, "lines" => { self.map.setting("mapView", "lines"); self.turn(MAP); } "hidden" => { self.map.setting("mapView", "map"); self.turn(MAP); self.cx.set_home(Some(String::new())); } "app" => { self.turn(2); let a = self.cx.shot.as_ref().and_then(|s| s.procs.iter().max_by(|a, b| a.rx.total_cmp(&b.rx)).map(|p| p.app.clone())); self.cx.open = a; } _ => {} } }
+    pub fn show(&mut self, what: &str) { if let Some(p) = what.strip_prefix("page").and_then(|n| n.parse().ok()) { return self.turn(p); } match what { "addresses" => { self.turn(LOG); self.log.show_addresses(); } "device" => { self.turn(5); self.firewall.show_one(); } "past" => { self.turn(5); self.firewall.show_past(); } "sites" => { self.turn(5); self.firewall.show_sites(); } "own" => { self.turn(TUNNELS); self.tunnels.show_own(); } "fields" => { self.turn(2); self.apps.fields(0); } "traffic" => self.turn(TRAFFIC), "settings" => self.turn(SETTINGS), "kept" => { self.turn(PACKETS); self.packets.show(None); } "late" => self.packets.show(Some(600.0)), "servers" => { self.turn(ALL.iter().position(|p| p.0 == "vpn").unwrap_or(0)); self.vpn.each(); } "signup" => { self.account.begin(&mut self.cx); self.over = Over::Account; } "update" => self.over = Over::Update, "looks" | "theme" => self.turn(THEME), "guide" => self.guide = Some((0, 0.0)), g if g.starts_with("tour") => self.guide = Some((g[4..].parse().unwrap_or(0), 0.0)), "more" => self.over = Over::More, "overlay" => self.cx.wins.push(Win::ShowSmall), "report" => self.over = Over::Report, "lines" => { self.map.setting("mapView", "lines"); self.turn(MAP); } "hidden" => { self.map.setting("mapView", "map"); self.turn(MAP); self.cx.set_home(Some(String::new())); } "app" => { self.turn(2); let a = self.cx.shot.as_ref().and_then(|s| s.procs.iter().max_by(|a, b| a.rx.total_cmp(&b.rx)).map(|p| p.app.clone())); self.cx.open = a; } _ => {} } }
     pub fn turn(&mut self, page: usize) { if !there(page) { return; } if page != self.page { if self.page == DISK { self.disk.leave(&mut self.cx); } self.page = page; } self.sheet = None; self.why = None; self.over = Over::No; self.cx.menu = None; }
     /// From the graph to the line in the log that tells more.
     pub fn show_event(&mut self, event: i64) { self.turn(LOG); self.log.show(event); self.cx.stale("log", "events"); }
@@ -469,9 +469,12 @@ impl Shell {
         let left = if glass { ((self.glass - 176.0) / 2.0).max(6.0) } else { 6.0 }; let wide_logo = ui.roam(left, 2.0, 37.0); let words = 8.0 + wide_logo + wide("PcPiper", 13.0, W); ui.word(r(left + 2.0 + wide_logo, 12.0, 90.0, 20.0), "PcPiper", 13.0, t.ink);
         let mut x = whole.w;
         for (sign, say) in [("close", "Close"), ("max", "Maximize"), ("min", "Minimize")] { x -= 40.0; if corner(ui, x, sign, say) { cx.wins.push(match sign { "close" => Win::Close, "max" => Win::Maximize, _ => Win::Minimize }); } }
+        // As long as a new version waits, only that stands here. The profile and the light are in the settings until it is done.
+        let waits = self.update.there().is_some(); if waits { x -= 4.0; self.pill = x; } else {
         x -= 36.0; let at = r(x, 0.0, 36.0, 44.0); let say = if cx.look.is_dark { "Change to light" } else { "Change to dark" }; let hit = ui.spot(id("corner", "light"), at, say, 0.0, 0, t.raise); ui.sign(if cx.look.is_dark { "sun" } else { "moon" }, x + 10.0, 14.0, 16.0, if hit.over { t.ink } else { t.soft });
         if hit.over && self.over == Over::No { ui.tip(&[(say.into(), 0, false)]); } if hit.click { cx.look.is_dark = !cx.look.is_dark; cx.save("look", &cx.look.json()); cx.wins.push(Win::Look); }
         self.pill = x; if self.account.button(cx, &self.tips.name).is_some() { x -= 38.0; }
+        }
         self.glass = (whole.w - x + 8.0).max(words + 18.0); if glass { x = whole.w - self.glass - 4.0; }
         // Nobody can switch this one off: old versions have old mistakes.
         self.update.every(ui, cx); let bare = whole.w < 620.0;
@@ -481,7 +484,7 @@ impl Shell {
             if hit.over && self.over == Over::No { ui.tip(&[(format!("PcPiper {new} is here. Your history stays."), 0, false)]); }
             if hit.click { self.over = if self.over == Over::Update { Over::No } else { Over::Update }; }
         }
-        if self.update.bad(cx) && self.over == Over::No { self.over = Over::Update; }
+        if self.over == Over::No && self.guide.is_none() && !self.tips.opened() && cx.menu.is_none() && self.update.news() { self.over = Over::Update; }
         self.taken = whole.w - x + 8.0;
         // As long as the rights are missing it is offered on every page. Windows asks once, and they stay.
         if cfg!(windows) && away(self.lacks) && cx.shot.is_some() && !cx.counted() {
@@ -494,6 +497,7 @@ impl Shell {
     /// Drawn after the bar: widened, it may lie on the end of it.
     fn person(&mut self) {
         let (ui, cx) = (&mut self.ui, &mut self.cx); let t = ui.t; let x = self.pill;
+        if self.update.there().is_some() { let _ = self.account.button(cx, ""); self.near = false; return; }
         // First the offer of an account, then the profile. Everything about it is below this button and not in the settings.
         if let Some(say) = self.account.button(cx, &self.tips.name) {
             let say = say.as_str(); let linked = self.account.linked(); let on = self.over == Over::Account; let key = id("sign up", 0);
@@ -596,7 +600,7 @@ impl Shell {
         // Each card is as high as it needs, and they stand in columns, so no place is left empty.
         let n = if at.w > 1560.0 && self.page != OVERLAY { 3 } else if at.w > 880.0 { 2 } else { 1 }; let gap = 12.0; let w = ((at.w - gap * (n as f32 - 1.0)) / n as f32).floor(); let all = id("settings", self.page); let tall = id("settings high", self.page);
         let inside = self.ui.tall(tall, at.h); let p = self.ui.open_list(all, r(at.x, at.y, at.w + 11.0, at.h), inside); let mut low = [p.y; 3];
-        let cards: &[(&str, [usize; 3])] = if self.page == THEME { &[("look", [0, 0, 0]), ("lines", [0, 1, 1]), ("graphs", [0, 1, 2])] } else if self.page == OVERLAY { &[("preview", [0, 0, 0]), ("small", [0, 0, 0]), ("shown", [0, 1, 1])] } else { &[("general", [0, 0, 0]), ("storage", [0, 1, 1]), ("update", [0, 0, 0]), ("place", [0, 1, 1]), ("ai", [0, 1, 2]), ("asks", [0, 0, 2])] };
+        let cards: &[(&str, [usize; 3])] = if self.page == THEME { &[("look", [0, 0, 0]), ("lines", [0, 1, 1]), ("graphs", [0, 1, 2])] } else if self.page == OVERLAY { &[("preview", [0, 0, 0]), ("small", [0, 0, 0]), ("shown", [0, 1, 1])] } else if self.update.there().is_some() { &[("own", [0, 0, 0]), ("general", [0, 0, 0]), ("storage", [0, 1, 1]), ("update", [0, 0, 0]), ("place", [0, 1, 1]), ("ai", [0, 1, 2]), ("asks", [0, 0, 2])] } else { &[("general", [0, 0, 0]), ("storage", [0, 1, 1]), ("update", [0, 0, 0]), ("place", [0, 1, 1]), ("ai", [0, 1, 2]), ("asks", [0, 0, 2])] };
         // The cards about the look reach down to the lower edge together: what is to be seen in them grows with the window.
         let part_of = |card: &str| ["", "look", "small", "lines", "shown", "graphs", "preview"].iter().position(|n| *n == card); let of = |c: usize| cards.iter().filter(move |x| x.1[n - 1] == c).filter_map(|x| part_of(x.0)).collect::<Vec<_>>();
         let full = |me: &Shell, c: usize| of(c).iter().map(|q| me.looks_high(*q) + 8.0 + gap).sum::<f32>() - gap; let deep = (0..n).map(|c| full(self, c)).fold(at.h - 1.0, f32::max);
@@ -606,8 +610,8 @@ impl Shell {
                 // A picture takes most of what is left; without one they share it.
                 let l = of(c); let more = if n == 1 { 0.0 } else { deep - full(self, c) }; let share = if l.contains(&6) { more * if part == 6 { 0.75 } else { 0.25 } } else { more / l.len() as f32 };
                 let h = self.looks_high(part) + 8.0 + share; self.ui.panel(r(x, y, w, h)); self.looks(r(x + 4.0, y + 4.0, w - 8.0, h - 8.0), part, share); h } else {
-                let (ui, cx) = (&mut self.ui, &mut self.cx); let (general, ai, update, over) = (&mut self.general, &mut self.ai, &mut self.update, &mut self.over); let (report, tips) = (&mut self.report, &mut self.tips);
-                pages::card(ui, card, x, y, w, |ui, p| match card { "general" => general.draw(ui, cx, p, report, tips), "place" => general.place(ui, cx, p), "storage" => general.storage(ui, cx, p), "ai" => ai.draw(ui, cx, p), "update" => if update.card(ui, cx, p) { *over = Over::Update; }, _ => general.asks(ui, cx, p) })
+                let (ui, cx) = (&mut self.ui, &mut self.cx); let (general, ai, update, over) = (&mut self.general, &mut self.ai, &mut self.update, &mut self.over); let (report, tips) = (&mut self.report, &mut self.tips); let account = &mut self.account;
+                pages::card(ui, card, x, y, w, |ui, p| match card { "own" => if pages::own(ui, cx, p, account, &tips.name) { *over = Over::Account; }, "general" => general.draw(ui, cx, p, report, tips), "place" => general.place(ui, cx, p), "storage" => general.storage(ui, cx, p), "ai" => ai.draw(ui, cx, p), "update" => if update.card(ui, cx, p) { *over = Over::Update; }, _ => general.asks(ui, cx, p) })
             };
             low[c] += h + gap;
         }

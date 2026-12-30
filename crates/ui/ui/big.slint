@@ -24,7 +24,7 @@ export component BigWindow inherits Window {
     in property <float> from <=> traffic.from; in property <float> to <=> traffic.to;
     in property <[Row]> apps <=> traffic.apps; in property <[Row]> servers <=> traffic.servers; in property <[Row]> kinds <=> traffic.kinds; in property <[Row]> lands <=> traffic.lands; in property <string> n-apps <=> traffic.n-apps; in property <string> n-servers <=> traffic.n-servers; in property <string> n-kinds <=> traffic.n-kinds; in property <string> n-lands <=> traffic.n-lands; in property <bool> counted <=> traffic.counted;
     out property <length> graph-width <=> traffic.graph-width; out property <length> graph-height <=> traffic.graph-height; out property <length> strip-width <=> traffic.strip-width; out property <length> strip-height <=> traffic.strip-height;
-    callback choose-range <=> traffic.choose-range; callback resume <=> traffic.resume; callback allow <=> traffic.allow; callback narrow <=> traffic.narrow; callback other <=> traffic.other; callback point <=> traffic.point; callback zoom <=> traffic.zoom; callback slide <=> traffic.slide; callback whole <=> traffic.whole; callback tagged <=> traffic.tagged;
+    callback choose-range <=> traffic.choose-range; callback resume <=> traffic.resume; callback allow <=> traffic.allow; callback addresses <=> traffic.addresses; callback narrow <=> traffic.narrow; callback other <=> traffic.other; callback point <=> traffic.point; callback zoom <=> traffic.zoom; callback slide <=> traffic.slide; callback whole <=> traffic.whole; callback tagged <=> traffic.tagged;
 
     // A pattern that fits to itself on all sides.
     in property <image> ground; in property <length> ground-w: 720px; in property <length> ground-h: 720px;

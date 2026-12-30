@@ -191,6 +191,7 @@ impl Engine {
                 }
                 Ok(Reply::Why(w))
             })()),
+            Request::Addresses { from, to } => done(store().addresses(now(), from, to).map(|mut l| { for a in &mut l { a.top.country = geo::of(&a.top.ip).into(); } Reply::Addresses(l) })),
             Request::Whose { ips } => done(store().whose(&ips).map(Reply::Whose)),
             Request::KeepWhose { list } => done(store().keep_whose(&list).map(|_| Reply::Done)),
             Request::Packets { on, after, app, ip } => {

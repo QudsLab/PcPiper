@@ -5,15 +5,17 @@ use serde_json::{json, Value};
 use whoisthere_model::*;
 
 pub struct Because { talk: Talk, why: Option<Why>, bad: String, closer: Option<Value>, asked: Option<(u32, i64)>, owner: Option<Result<Value, String>>, sought: bool, told: bool, list: Packs }
-fn says(v: &Value, k: &str) -> Option<String> { v[k].as_str().filter(|s| !s.is_empty()).map(String::from) }
+pub(crate) fn says(v: &Value, k: &str) -> Option<String> { v[k].as_str().filter(|s| !s.is_empty()).map(String::from) }
+pub(crate) fn kind(v: &Value) -> Option<&'static str> { Some(match v["kind"].as_str()? { "hosting" => "Hosting, a rented server", "isp" => "Internet provider", "mobile" => "Mobile network", "business" => "Company", "education" => "School or university", "government" => "Government", _ => return None }) }
+pub(crate) fn flags(v: &Value) -> String { v["flags"].as_array().into_iter().flatten().filter_map(|f| Some(match f.as_str()? { "vpn" => "VPN", "proxy" => "Proxy", "tor" => "Tor", "anycast" => "Answers from many places", "abuse" => "Reported for abuse", _ => return None })).collect::<Vec<_>>().join(", ") }
 /// Everything the server told about an address, two facts in a row. Gives back how high it is.
 fn known(ui: &mut Ui, q: R, v: &Value, land: &str, at: i64) -> f32 {
     let t = ui.t; let mut c = q; let words = |k: &str| v[k].as_array().into_iter().flatten().filter_map(|s| s.as_str()).map(String::from).collect::<Vec<_>>();
     ui.text(c.cut_top(28.0), &says(v, "owner").or(says(v, "network")).unwrap_or("The owner is not known".into()), 17.0, ui.t.ink, B, AL); let mut l: Vec<(&str, String)> = vec![];
     let net = [v["asn"].as_u64().map(|n| format!("AS{n}")), says(v, "network")].into_iter().flatten().collect::<Vec<_>>().join(", "); if !net.is_empty() { l.push(("Network", net)); }
     let mut place: Vec<String> = [says(v, "city"), says(v, "region"), Some(name_of(&says(v, "country").unwrap_or(land.into()).to_uppercase()).to_string())].into_iter().flatten().filter(|s| !s.is_empty()).collect(); place.dedup(); if !place.is_empty() { l.push(("Place", place.join(", "))); }
-    if let Some(k) = says(v, "kind").and_then(|k| Some(match k.as_str() { "hosting" => "Hosting, a rented server", "isp" => "Internet provider", "mobile" => "Mobile network", "business" => "Company", "education" => "School or university", "government" => "Government", _ => return None })) { l.push(("Kind", k.into())); }
-    let flags = words("flags").iter().filter_map(|f| Some(match f.as_str() { "vpn" => "VPN", "proxy" => "Proxy", "tor" => "Tor", "anycast" => "Answers from many places", "abuse" => "Reported for abuse", _ => return None })).collect::<Vec<_>>(); if !flags.is_empty() { l.push(("Known as", flags.join(", "))); }
+    if let Some(k) = kind(v) { l.push(("Kind", k.into())); }
+    let flags = flags(v); if !flags.is_empty() { l.push(("Known as", flags)); }
     if let Some((a, b)) = says(v, "from").zip(says(v, "to")) { l.push(("Range", format!("{a} – {b}"))); } if let Some(a) = says(v, "abuse") { l.push(("Report abuse to", a)); }
     c.cut_top(6.0); for two in l.chunks(2) { let row = c.cut_top(46.0); for (i, (n, s)) in two.iter().enumerate() { let b = row.col(i, 2, 16.0); ui.word(r(b.x, b.y, b.w, 18.0), n, 12.0, t.soft); ui.word(r(b.x, b.y + 19.0, b.w, 20.0), s, 13.5, if *n == "Known as" && s.contains("abuse") { t.bad } else { t.ink }); } }
     let from = words("sources"); if at > 0 { ui.word(c.cut_top(20.0), &format!("Looked up {}{}", day(at as f64), if from.is_empty() { String::new() } else { format!(", from {}", from.join(", ")) }), 12.0, t.faint); } c.y - q.y

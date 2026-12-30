@@ -153,6 +153,7 @@ pub fn prepare(w: &BigWindow, small: slint::Weak<SmallWindow>, tell: mpsc::Sende
     { let me = w.as_weak(); w.on_typed(move |k, ctrl, shift| { let ours = shell(|s| s.key(&k, ctrl, shift)).unwrap_or(false); if ours { wake(&me); } ours }); }
     let me = w.as_weak();
     w.on_allow(move || { shell(|s| s.cx.count()); wake(&me); });
+    let me = w.as_weak(); w.on_addresses(move || { shell(|s| s.show("addresses")); wake(&me); });
     // An event in the graph leads to the log, to that event.
     let me = w.as_weak();
     w.on_tagged(move |i| { let Some(w) = me.upgrade() else { return }; if let Some(id) = with(&w, |p, w| p.tagged(w, i)).flatten() { shell(|s| s.show_event(id)); if let Some(n) = with(&w, |p, _| p.wish()) { *WISH.lock().unwrap() = n; } wake(&me); } });
