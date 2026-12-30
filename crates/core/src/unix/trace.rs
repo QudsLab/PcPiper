@@ -100,12 +100,16 @@ fn terminal() -> std::io::Result<(std::fs::File, std::fs::File)> {
         for f in [a, b] { libc::fcntl(f, libc::F_SETFD, libc::FD_CLOEXEC); } Ok((std::fs::File::from_raw_fd(a), std::fs::File::from_raw_fd(b)))
     }
 }
+/// `nettop` needs an input that stays open: at one that has ended it looks again and again, with a whole processor core.
+/// The input is ours and nothing ever comes. When it ends, because we are done or this program is gone in whatever way, the shell ends `nettop`.
+#[cfg(target_os = "macos")]
+const WATCH: &str = "/usr/bin/nettop -L 0 -n -x -s 1 -J bytes_in,bytes_out <&0 & p=$!; exec >/dev/null; read -r x; kill -9 $p; wait $p";
 #[cfg(target_os = "macos")]
 impl Listener {
     pub fn start() -> Result<Listener, Refused> {
         use std::{io::BufRead, process::{Command, Stdio}};
         // One line for each connection, once a second, with everything that went through it so far.
-        let (from, out) = terminal().map_err(|e| Refused::Other(e.to_string()))?; let c = Command::new("/usr/bin/nettop").args(["-L", "0", "-n", "-x", "-s", "1", "-J", "bytes_in,bytes_out"]).stdin(Stdio::null()).stdout(out).stderr(Stdio::null()).spawn().map_err(|e| Refused::Other(e.to_string()))?;
+        let (from, out) = terminal().map_err(|e| Refused::Other(e.to_string()))?; let c = Command::new("/bin/sh").args(["-c", WATCH]).stdin(Stdio::piped()).stdout(out).stderr(Stdio::null()).spawn().map_err(|e| Refused::Other(e.to_string()))?;
         let from = std::io::BufReader::new(from);
         let l = Listener { over: Arc::default(), stop: Arc::default(), child: Arc::new(Mutex::new(c)) }; let (over, stop) = (l.over.clone(), l.stop.clone());
         std::thread::Builder::new().name("traffic".into()).spawn(move || {
@@ -136,11 +140,19 @@ fn read(l: &str) -> Row {
     let Some((ip, port)) = end.and_then(|(a, p)| Some((a.split('%').next()?.parse::<IpAddr>().ok()?, p.parse().ok()?))) else { return Row::Other };
     Row::Talk { key: name.into(), udp: name.starts_with("udp"), ip: plain(ip), port, rx: rx.parse().unwrap_or(0), tx: tx.parse().unwrap_or(0) }
 }
-impl Drop for Listener { fn drop(&mut self) { self.stop.store(true, Relaxed); #[cfg(target_os = "macos")] { let mut c = self.child.lock().unwrap_or_else(|e| e.into_inner()); let _ = c.kill(); let _ = c.wait(); } } }
+impl Drop for Listener { fn drop(&mut self) { self.stop.store(true, Relaxed); #[cfg(target_os = "macos")] { let mut c = self.child.lock().unwrap_or_else(|e| e.into_inner()); drop(c.stdin.take()); let _ = c.wait(); } } }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] #[cfg(target_os = "macos")]
+    fn nettop_rests_and_ends_with_us() {
+        let mine = |of: u32| super::super::told("/bin/ps", &["-axo", "pid=,ppid=,comm="]).lines().filter_map(|l| { let mut w = l.split_whitespace(); let (pid, up) = (w.next()?.parse::<i32>().ok()?, w.next()?.parse::<u32>().ok()?); (up == of && l.contains("nettop")).then_some(pid) }).collect::<Vec<_>>();
+        // Counted when it has ended, with everything else that ended before.
+        let worked = || { let mut u: libc::rusage = unsafe { std::mem::zeroed() }; unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, &mut u) }; [u.ru_utime, u.ru_stime].iter().map(|t| t.tv_sec as f64 + t.tv_usec as f64 / 1e6).sum::<f64>() };
+        let before = worked(); let l = Listener::start().unwrap(); let shell = l.child.lock().unwrap().id(); std::thread::sleep(Duration::from_secs(6)); let run = mine(shell); assert_eq!(run.len(), 1, "nettop runs"); assert!(!l.is_over());
+        drop(l); assert!(unsafe { libc::kill(run[0], 0) } != 0, "nettop is still there"); let took = worked() - before; println!("nettop worked {took:.2} s of 6"); assert!(took < 3.0, "{took}");
+    }
     #[test]
     fn reads_what_nettop_says() {
         assert_eq!((read(",bytes_in,bytes_out,"), read("Google Chrome H.412,10,20,"), read("tcp4 *:22<->*:*,0,0,")), (Row::Head, Row::Process(412), Row::Other));
