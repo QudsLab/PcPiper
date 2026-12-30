@@ -772,7 +772,7 @@ dependencies = [
 
 [[package]]
 name = "whoisthere-core"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "aes",
  "flate2",
@@ -791,7 +791,7 @@ dependencies = [
 
 [[package]]
 name = "whoisthere-model"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "serde",
 ]

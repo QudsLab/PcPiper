@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 0.0.7
 
 - What the server tells about an address has its host name, its time zone and since when the server knows it.
 - macOS: what counts the traffic of each app kept a whole processor core busy as long as PcPiper was open. Now it needs about one percent, and it ends with PcPiper in every case.
