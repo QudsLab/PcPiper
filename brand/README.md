@@ -9,6 +9,7 @@
 | `mushroom-512.png`, `mushroom-1024.png` | the mushroom alone, see-through, for a header or a hero |
 | `mushroom-jump.webp` | it jumps, see-through, 512 points, works as a normal picture |
 | `mushroom-jump.webm`, `mushroom-hop.webm`, `mushroom-turn.webm` | the films, see-through. Safari does not show them see-through; use the WebP there |
+| `pcpiper-promo.mp4` | the film about PcPiper, 1920 x 1080, with sound |
 
 ```html
 <link rel="icon" href="/favicon.ico" sizes="48x48">

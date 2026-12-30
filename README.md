@@ -34,6 +34,8 @@ PcPiper is a task manager, a network map, a firewall and a VPN switch for each a
 
 https://github.com/user-attachments/assets/96ac62a5-440d-4b49-8a09-91e73f02d297
 
+<sub>[The film in full quality](https://github.com/QudsLab/PcPiper/raw/main/brand/pcpiper-promo.mp4), 17.5 MB</sub>
+
 | | You ask | It answers |
 | :---: | --- | --- |
 | <a href="https://pcpiper.qudslab.com"><img src="docs/icons/map.svg" width="22" height="22" alt=""></a> | **Who is online right now?** | A live map and graph of every app, server and country, and a history as long as you want |
