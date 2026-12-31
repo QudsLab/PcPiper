@@ -80,7 +80,8 @@ pub fn site(to: Option<(String, String)>) {
 /// Only the website, never the public lists: those are looked through when the person presses for it.
 fn load() {
     if SITE.lock().unwrap_or_else(|e| e.into_inner()).is_none() || !with(|a| { let free = a.state.now.is_empty(); if free { a.state.now = "site"; a.asked = now(); } free }) { return; }
-    std::thread::spawn(|| { from_account(); with(|a| a.state.now = ""); });
+    // A search that was stopped before must not cut this list short.
+    STOP.store(false, Relaxed); std::thread::spawn(|| { from_account(); with(|a| a.state.now = ""); });
 }
 /// Asks the website with the key of the account. True: its list is here.
 fn from_account() -> bool {
@@ -245,7 +246,9 @@ mod tests {
             let a = serde_json::json!({ "servers": l, "next": if page < 200 { serde_json::json!(format!("p{}", page + 1)) } else { serde_json::Value::Null } }).to_string(); let _ = write!(s, "HTTP/1.1 {code} x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{a}", a.len()); });
         *SITE.lock().unwrap() = Some((url, "k".into())); let t = std::time::Instant::now(); assert!(from_account()); let a = answer(Do::State); println!("{} servers in {:?}", a.good.len(), t.elapsed()); assert!(a.good.len() == MOST_SITE && a.good.is_sorted_by_key(|s| s.ms) && !a.same);
         let t = std::time::Instant::now(); let b = answer(Do::Since(a.turn)); assert!(b.same && b.good.is_empty() && b.turn == a.turn && t.elapsed().as_millis() < 100); assert_eq!(answer(Do::Since(a.turn - 1)).good.len(), MOST_SITE);
-        BAD.store(true, Relaxed); assert!(from_account() && answer(Do::State).good.len() == MOST_SITE); site(None); assert!(answer(Do::State).good.is_empty());
+        BAD.store(true, Relaxed); assert!(from_account() && answer(Do::State).good.len() == MOST_SITE); BAD.store(false, Relaxed);
+        // A search that was stopped does not cut the next list short.
+        answer(Do::Stop); with(|a| { a.asked = 0; a.state.good.clear(); }); answer(Do::State); let t = std::time::Instant::now(); while with(|a| !a.state.now.is_empty()) { assert!(t.elapsed().as_secs() < 30); std::thread::sleep(Duration::from_millis(50)); } assert_eq!(with(|a| a.state.good.len()), MOST_SITE); site(None); assert!(answer(Do::State).good.is_empty());
     }
     #[test]
     fn the_list_is_sound() {
