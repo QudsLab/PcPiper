@@ -31,7 +31,9 @@ pub struct State { #[serde(skip)] pub sources: Vec<Source>, /** "site", "lists",
 
 type Key = (u8, Ipv4Addr, u16);
 #[derive(Default)]
-struct All { state: State, /** In how many lists each one is. */ seen: HashMap<Key, u16>, files: HashMap<Key, String>, fetched: i64, /** When the website was asked last. */ asked: i64, /** Did not work here, and when. */ bad: HashMap<(String, u16), i64> }
+struct All { state: State, /** In how many lists each one is. */ seen: HashMap<Key, u16>, files: HashMap<Key, String>, fetched: i64, /** When the website was asked last. */ asked: i64, /** Did not work here, and when. */ bad: HashMap<(String, u16), i64>, /** What the website gave: only these are reported to it. */ given: HashMap<(String, u16), Kind>, /** Reported, and when. */ told: HashMap<(String, u16), i64> }
+/// So long a server that failed stays marked, and is not reported again.
+const MARKED: i64 = 1800;
 static ALL: Mutex<Option<All>> = Mutex::new(None);
 /// Where the list of the website is, and the key it is asked with, when an account is linked.
 pub static SITE: Mutex<Option<(String, String)>> = Mutex::new(None);
@@ -88,10 +90,10 @@ fn race(mut l: Vec<Server>, tried: &mut usize) -> Option<(Server, bool)> {
         let (l, next, over, say) = (l.clone(), next.clone(), over.clone(), say.clone());
         let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || while !over.load(Relaxed) { let i = next.fetch_add(1, Relaxed); let Some(s) = l.get(i) else { break }; let ok = marks(s); if say.send((i, ok)).is_err() { break; } });
     } drop(say);
-    let (mut bad, mut good) = (HashSet::new(), None);
-    let mut end = LONG; while let Ok((i, ok)) = hear.recv_timeout(end.saturating_sub(from.elapsed())) { if ok > 0 { if good.as_ref().is_none_or(|g: &(usize, u8)| g.1 < ok) { good = Some((i, ok)); } if ok == STEADY { break; } end = end.min(from.elapsed() + Duration::from_secs(5)); continue; } bad.insert((l[i].host.clone(), l[i].port)); } over.store(true, Relaxed);
-    *tried += bad.len(); if !bad.is_empty() { with(|a| { for s in &mut a.state.good { s.bad |= bad.contains(&(s.host.clone(), s.port)); } a.state.turn += 1; a.bad.extend(bad.into_iter().map(|b| (b, now()))); }); }
-    good.map(|(i, ok)| (l[i].clone(), ok == STEADY))
+    let (mut bad, mut good) = (HashMap::new(), None);
+    let mut end = LONG; while let Ok((i, ok)) = hear.recv_timeout(end.saturating_sub(from.elapsed())) { let ok = match ok { Ok(n) => n, Err(why) => { bad.insert((l[i].host.clone(), l[i].port), why); continue; } }; { if good.as_ref().is_none_or(|g: &(usize, u8)| g.1 < ok) { good = Some((i, ok)); } if ok == STEADY { break; } end = end.min(from.elapsed() + Duration::from_secs(5)); } } over.store(true, Relaxed);
+    *tried += bad.len(); if !bad.is_empty() { with(|a| { for s in &mut a.state.good { s.bad |= bad.contains_key(&(s.host.clone(), s.port)); } a.state.turn += 1; a.bad.extend(bad.keys().map(|b| (b.clone(), now()))); }); report(bad); }
+    good.map(|(i, ok)| { let s = &l[i]; with(|a| if a.bad.remove(&(s.host.clone(), s.port)).is_some() { for g in &mut a.state.good { if g.host == s.host && g.port == s.port { g.bad = false; } } a.state.turn += 1; }); (Server { bad: false, ..s.clone() }, ok == STEADY) })
 }
 /// Proxies of the public lists that were tried shortly before by those who make them, the lists in turns. Of the long lists hardly one in two hundred
 /// works, of these one in ten or twenty (measured on 31 December 2026).
@@ -106,10 +108,28 @@ fn public() -> Vec<Server> {
 /// Most answer once and then drop two of three connections (measured on 31 December 2026), and a page needs many at the same time.
 const STEADY: u8 = 5;
 /// 0: does not work, or only opens the page of the checks. `STEADY`: brings everything that is asked, also several at once.
-fn marks(s: &Server) -> u8 {
-    let Ok(ip) = s.host.parse::<Ipv4Addr>() else { return 0 }; let ask = |page: Option<&str>| proves(s.kind, ip, s.port, page, Duration::from_secs(5)).is_ok();
-    if s.kind != Kind::Ovpn { if !ask(None) { return 0; } let n = std::thread::scope(|t| crate::relay::PAGES.iter().map(|p| std::thread::Builder::new().stack_size(512 * 1024).spawn_scoped(t, move || ask(Some(p)))).collect::<Vec<_>>().into_iter().map(|h| h.is_ok_and(|h| h.join().unwrap_or(false)) as u8).sum::<u8>()); return if n < 2 { 0 } else { 1 + n }; }
-    if speaks_openvpn((ip, s.port).into(), s.config.as_ref().is_some_and(|f| f.lines().any(|l| l.trim().starts_with("proto udp")))).is_some() { STEADY } else { 0 }
+fn marks(s: &Server) -> Result<u8, &'static str> {
+    let Ok(ip) = s.host.parse::<Ipv4Addr>() else { return Err("silent") }; let ask = |page: Option<&str>| proves(s.kind, ip, s.port, page, Duration::from_secs(5)).is_ok();
+    if s.kind != Kind::Ovpn { if !ask(None) { return Err("silent"); } let n = std::thread::scope(|t| crate::relay::PAGES.iter().map(|p| std::thread::Builder::new().stack_size(512 * 1024).spawn_scoped(t, move || ask(Some(p)))).collect::<Vec<_>>().into_iter().map(|h| h.is_ok_and(|h| h.join().unwrap_or(false)) as u8).sum::<u8>()); return if n < 2 { Err("some_sites") } else { Ok(1 + n) }; }
+    if speaks_openvpn((ip, s.port).into(), s.config.as_ref().is_some_and(|f| f.lines().any(|l| l.trim().starts_with("proto udp")))).is_some() { Ok(STEADY) } else { Err("silent") }
+}
+/// A server that was connected brought nothing: it gets its mark, unless this computer itself has no internet.
+pub fn lost(host: &str, port: u16, why: &'static str) {
+    let key = (host.to_string(), port); std::thread::spawn(move || { if crate::relay::reaches(None).is_err() { return; }
+        with(|a| { for s in &mut a.state.good { s.bad |= s.host == key.0 && s.port == key.1; } a.state.turn += 1; a.bad.insert(key.clone(), now()); }); report(HashMap::from([(key, why)])); });
+}
+/// The website hears which of its servers failed here, so that it can test them again and give others. Only the server and the reason go along,
+/// never what somebody opened. Servers that somebody added by hand or that are from public lists are not reported.
+fn report(bad: HashMap<(String, u16), &'static str>) {
+    let Some((url, key)) = SITE.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return }; let t = now();
+    let l: Vec<_> = with(|a| { a.told.retain(|_, at| t - *at < MARKED); bad.into_iter().filter_map(|(k, why)| { let kind = *a.given.get(&k)?; if a.told.contains_key(&k) { return None; } a.told.insert(k.clone(), t); let kind = match kind { Kind::Http => "http", Kind::Socks4 => "socks4", Kind::Ovpn => "openvpn", _ => "socks5" }; Some((k.clone(), serde_json::json!({ "kind": kind, "host": k.0, "port": k.1, "why": why }))) }).collect() }); if l.is_empty() { return; }
+    std::thread::spawn(move || {
+        // Without internet nobody answers, and that is not the fault of the servers.
+        let gone = crate::relay::reaches(None).is_err(); let url = format!("{}/report", url.split('?').next().unwrap_or("")); let mut any = false;
+        for part in l.chunks(50) { let ok = !gone && matches!(fetch::ask("POST", &url, &key, &serde_json::json!({ "servers": part.iter().map(|p| &p.1).collect::<Vec<_>>() }).to_string()), Ok((200..=299, _))); any |= ok; if !ok { with(|a| for p in part { a.told.remove(&p.0); }); } }
+        // The website tests them now. Then the list is asked for again, with others in their place.
+        if any { std::thread::sleep(Duration::from_secs(45)); with(|a| a.asked = 0); }
+    });
 }
 /// The file of an OpenVPN server in the list.
 pub fn file(host: &str, port: u16) -> Option<String> { with(|a| a.state.good.iter().find(|s| s.kind == Kind::Ovpn && s.port == port && s.host == host).and_then(|s| s.config.clone())) }
@@ -126,7 +146,7 @@ const AGAIN: i64 = 60;
 /// Somebody signed in or out. The list is fetched at once, so it is there before the page is opened.
 pub fn site(to: Option<(String, String)>) {
     { let mut s = SITE.lock().unwrap_or_else(|e| e.into_inner()); if *s == to { return; } *s = to.clone(); }
-    with(|a| { a.asked = 0; a.state.good.clear(); a.state.turn += 1; a.state.when = 0; a.state.error.clear(); }); if to.is_some() { load(); }
+    with(|a| { a.asked = 0; a.given.clear(); a.told.clear(); a.state.good.clear(); a.state.turn += 1; a.state.when = 0; a.state.error.clear(); }); if to.is_some() { load(); }
 }
 /// Only the website, never the public lists: those are looked through when the person presses for it.
 fn load() {
@@ -151,7 +171,7 @@ fn from_account() -> bool {
     l.truncate(MOST_SITE); l.sort_by_key(|s| s.ms);
     // Meanwhile somebody signed out, or in as another one.
     if site().as_ref() != Some(&was) { with(|a| a.asked = 0); return false; }
-    with(|a| { a.asked = now(); if l.is_empty() { a.state.error = why.into(); return false; } let t = now(); a.bad.retain(|_, at| t - *at < 900); let mut l = l; for s in &mut l { s.bad = a.bad.contains_key(&(s.host.clone(), s.port)); }
+    with(|a| { a.asked = now(); if l.is_empty() { a.state.error = why.into(); return false; } let t = now(); a.bad.retain(|_, at| t - *at < MARKED); a.given = l.iter().map(|s| ((s.host.clone(), s.port), s.kind)).collect(); let mut l = l; for s in &mut l { s.bad = a.bad.contains_key(&(s.host.clone(), s.port)); }
         a.state.error.clear(); (a.state.done, a.state.total, a.state.found) = (l.len(), l.len(), l.len()); if a.state.good != l { a.state.good = l; a.state.turn += 1; } a.state.when = now(); true })
 }
 /// Fetches the public lists.
@@ -311,6 +331,18 @@ mod tests {
         for (repo, files) in lines() { if l.len() > 400 || t.elapsed().as_secs() > 25 { break; } for (kind, path) in files { let n = KINDS.iter().position(|k| k.0 == kind).unwrap() as u8; if n == 3 { continue; } let Ok(t) = text(&format!("https://raw.githubusercontent.com/{repo}/HEAD/{}", path.replace(' ', "%20"))) else { continue }; l.extend(t.lines().filter_map(|x| address(x, n)).filter(|k| seen.insert(*k)).take(40).map(|k| Server { kind: KINDS[k.0 as usize].1, host: k.1.to_string(), port: k.2, country: geo::country(k.1.into()).into(), ms: 1, file: false, config: None, bad: false })); } }
         println!("{} from the lists in {:?}", l.len(), t.elapsed()); with(|a| { a.state.good = l; a.state.turn = 1; });
         for _ in 0..2 { let n = with(|a| a.state.good.len()); let t = std::time::Instant::now(); match pick(None, true, None, &[], None) { Ok(s) => { let r = crate::relay::Route { id: "x".into(), kind: s.kind, host: s.host.clone(), port: s.port, user: String::new(), password: String::new(), only: false, apps: Default::default(), places: Default::default() }; println!("{:?} {} after {:?}, {} dropped, reaches: {:?}", s.kind, s.country, t.elapsed(), n - with(|a| a.state.good.len()), crate::relay::reaches(Some(&r))); with(|a| a.state.good.retain(|g| g.host != s.host)); } Err(e) => println!("none after {:?}: {e}", t.elapsed()) } }
+    }
+    /// A server of the website that fails is marked and reported once. One that is not from it is never sent. A working mark goes away.
+    #[test] #[ignore = "asks the internet"]
+    fn failed_servers_are_reported() {
+        use std::io::{Read, Write}; let host = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); let url = format!("http://{}/api/v1/servers?limit={PAGE}", host.local_addr().unwrap()); let (say, hear) = std::sync::mpsc::channel();
+        std::thread::spawn(move || for s in host.incoming() { let mut s = s.unwrap(); let _ = s.set_read_timeout(Some(Duration::from_millis(500))); let (mut t, mut b) = (String::new(), [0; 4096]); while let Ok(n @ 1..) = s.read(&mut b) { t += &String::from_utf8_lossy(&b[..n]); if t.starts_with("GET") || t.ends_with("]}") { break; } }
+            let a = if t.starts_with("GET") { serde_json::json!({ "servers": [{ "kind": "http", "host": "9.9.9.9", "port": 8081, "ms": 5 }, { "kind": "socks5", "host": "9.9.9.9", "port": 8082, "ms": 6 }] }).to_string() } else { say.send(t).unwrap(); "{\"ok\":true}".into() }; let _ = write!(s, "HTTP/1.1 200 x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{a}", a.len()); });
+        *SITE.lock().unwrap() = Some((url, "k".into())); assert!(from_account()); let own = Server { kind: Kind::Http, host: "9.9.9.9".into(), port: 8083, country: String::new(), ms: 9, file: false, config: None, bad: false }; with(|a| a.state.good.push(own));
+        assert!(pick(None, true, Some(Kind::Http), &[], None).is_ok_and(|s| s.host != "9.9.9.9")); let t = hear.recv_timeout(Duration::from_secs(20)).unwrap(); println!("{t}");
+        assert!(t.starts_with("POST /api/v1/servers/report ") && t.contains("8081") && t.contains("\"why\":\"silent\"") && !t.contains("8083") && !t.contains("8082")); let bad = |p: u16| with(|a| a.state.good.iter().find(|s| s.host == "9.9.9.9" && s.port == p).unwrap().bad); assert!(bad(8081) && bad(8083) && !bad(8082));
+        lost("9.9.9.9", 8081, "no_internet"); lost("9.9.9.9", 8082, "no_internet"); let t = hear.recv_timeout(Duration::from_secs(20)).unwrap(); assert!(t.contains("8082") && t.contains("no_internet") && !t.contains("8081")); assert!(bad(8082) && hear.recv_timeout(Duration::from_secs(5)).is_err());
+        assert!(from_account() && bad(8081)); // a new list does not wash the mark off
     }
     #[test]
     fn every_kind_of_the_website_is_taken() {

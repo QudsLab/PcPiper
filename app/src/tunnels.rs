@@ -219,7 +219,7 @@ impl All {
         // nobody should be led around it without a word.
         self.tries.retain(|id, _| self.on.contains(id) && self.tunnels.get(id).is_none_or(|t| t.percent < 100));
         let lost: Vec<(String, String)> = self.tries.iter().filter_map(|(id, since)| { let t = self.tunnels.get(id); if let Some(e) = t.map(|t| &t.error).filter(|e| !e.is_empty()) { return Some((id.clone(), format!("{} It was turned off.", e.trim_end_matches('.').to_string() + "."))); } (since.elapsed() > PATIENCE).then(|| (id.clone(), if t.is_some_and(|t| t.says.contains("full")) { "The server is full, so it was turned off.".into() } else { "The server did not let us in, so it was turned off.".into() })) }).collect();
-        for (id, why) in lost { let _ = self.run(&id, false); self.errors.insert(id, why); }
+        for (id, why) in lost { if let Some(p) = self.profiles.iter().find(|p| p.id == id && p.name.starts_with("Free")) { free::lost(&p.host, p.port, "login"); } let _ = self.run(&id, false); self.errors.insert(id, why); }
     }
     /// No other way that runs may have one of these apps. None is ended for it: its other apps would go on without it, and nobody would notice.
     fn free_for(&self, id: &str, who: Who) -> Res<()> {
@@ -272,8 +272,11 @@ fn looks() {
             let mut g = all(); let Some(a) = g.as_mut() else { return }; let Some(h) = a.health.get_mut(&id).filter(|h| Some(h.since) == since) else { continue }; let now = Instant::now();
             // The page of the check may come while everything else is lost.
             let r = if r.is_ok() && a.relay.as_ref().is_some_and(|r| r.stuck(&id)) { Err(NOTHING.to_string()) } else { r }; match r { Ok(()) => { (h.good, h.ever, h.fails) = (true, true, 0); h.next = now + Duration::from_secs(30); continue; } Err(ref e) => { h.good = false; h.fails += 1; h.picky = e.contains("only opens"); h.next = now + Duration::from_secs(4); } }
+            // One that worked and brings nothing any more is marked and reported once, when it is a free one.
             // Tor may need a few circuits until one works.
+            let (gone, why) = (h.ever && h.fails == 2, if h.picky { "some_sites" } else { "no_internet" }); if gone { if let Some(p) = a.profiles.iter().find(|p| p.id == id && p.name.starts_with("Free")) { free::lost(&p.host, p.port, why); } } let Some(h) = a.health.get(&id) else { continue };
             let slow = a.profiles.iter().any(|p| p.id == id && p.kind == Kind::Tor); if h.ever || h.fails < 2 || h.since.elapsed() < Duration::from_secs(if slow { 60 } else { 15 }) { continue; }
+            if let Some(p) = a.profiles.iter().find(|p| p.id == id && p.name.starts_with("Free")) { free::lost(&p.host, p.port, why); }
             let picky = h.picky; let ours: Vec<String> = a.tunnels.values().map(|t| t.ip.clone()).chain(a.wire.iter().map(|w| w.ip.clone())).collect();
             if a.wire.as_ref().is_some_and(|w| w.id == id) { a.wire = None; a.health.remove(&id); let _ = backend::ask(&Request::VpnRun { id: id.clone(), on: false }); let _ = a.apply(); } else { let _ = a.run(&id, false); }
             // Is it this way, or the internet of this computer? Under a tunnel that takes everything it can not be told.

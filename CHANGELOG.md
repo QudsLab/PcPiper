@@ -15,6 +15,8 @@
 - **The VPN page is new:** one card for each profile, with its apps on it. Choosing apps, a new profile and all free servers open in windows of their own, browsers first. A new profile comes last, so nothing moves.
 - **A full OpenVPN server is asked again.** Free ones often turn people away for a moment. PcPiper took that for a wrong password and gave up; now it tries again for up to a minute.
 - **A VPN that does not come up is turned off by itself.** Before, it stayed on, kept its apps offline and kept other profiles from having them. A free profile then gets another server.
+- **Select VPN and Add VPN** are now two clear buttons.
+- **A red tag marks what does not work.** A free server that fails here is marked "Not working" for half an hour and stands last. PcPiper tells the website by itself, which tests it again and gives you another one. Only the server and the reason are sent, never what you opened.
 - **Pages load through free servers.** Most free servers answer once and then drop many connections. Now only one that brings several pages at the same time is taken. A lost connection is tried again before the app notices, and a server that loses everything is found out at once.
 - **"Connected" means ordinary sites open.** Some free servers only let the well-known test pages through and refuse the rest with "403". PcPiper now asks for ordinary pages, turns such a server off and takes another. The Test button checks the same.
 - **Names go through the VPN too.** Browsers that look up names themselves got no answer while a VPN was on. Proxies now also get the name of a site and not only its address.
