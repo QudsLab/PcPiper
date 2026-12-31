@@ -180,6 +180,7 @@ impl Engine {
                 if id.is_empty() || id.len() > 12 || !id.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("This profile has no usable number.".into()); }
                 let mut all = lock(&self.shared.ovpn);
                 all.remove(&id);
+                #[cfg(windows)] if all.is_empty() { lan::forget_old_ways(); }
                 if !text.is_empty() { all.insert(id.clone(), ovpn::Ovpn::start(&self.shared.dir, &id, &text, &user, &password)?); }
                 Ok(Reply::Done)
             })()),

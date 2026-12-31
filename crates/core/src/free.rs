@@ -25,7 +25,7 @@ pub enum Do { State, /** The list only when it is not this one any more. */ Sinc
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct Source { pub repo: String, pub kinds: Vec<&'static str>, /** Addresses in it, once it was fetched. */ pub count: Option<usize>, pub error: String }
 #[derive(Serialize, Clone, Debug, PartialEq)]
-pub struct Server { pub kind: Kind, pub host: String, pub port: u16, pub country: String, pub ms: u32, /** It comes with a file: OpenVPN. */ pub file: bool, /** The whole file. The window does not need it. */ #[serde(skip)] pub config: Option<String> }
+pub struct Server { pub kind: Kind, pub host: String, pub port: u16, pub country: String, pub ms: u32, /** It comes with a file: OpenVPN. */ pub file: bool, /** The whole file. The window does not need it. */ #[serde(skip)] pub config: Option<String>, /** It did not work from this computer a short while ago. */ pub bad: bool }
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct State { #[serde(skip)] pub sources: Vec<Source>, /** "site", "lists", "tests" or nothing. */ pub now: &'static str, pub found: usize, pub done: usize, pub total: usize, pub good: Vec<Server>, /** Another number for each other list. */ pub turn: u64, /** The list is the one that was named, so it is not here. */ pub same: bool, pub when: i64, /** Why the website gave no list. */ pub error: String }
 
@@ -60,14 +60,14 @@ pub fn answer(d: Do) -> State {
         a.state.clone()
     })
 }
-/// The first server that works now and leaves encrypted pages alone. What does not is taken out of the list. `land`: only this country, or with
-/// `else_any` the others after it. `not`: these are had already. `only`: this one and no other.
-pub fn pick(land: Option<&str>, else_any: bool, kind: Option<Kind>, not: &[String], only: Option<(&str, u16)>) -> Res<Server> {
+/// The first server that works now and leaves encrypted pages alone. What does not goes to the end of the list. `land`: only this country, or with
+/// `else_any` the others after it. `not`: these are had already. `first`: this one before all others.
+pub fn pick(land: Option<&str>, else_any: bool, kind: Option<Kind>, not: &[String], first: Option<(&str, u16)>) -> Res<Server> {
     const LONG: Duration = Duration::from_secs(40); const TRIES: usize = 240;
-    let mut l: Vec<Server> = with(|a| a.state.good.iter().filter(|s| only.is_none_or(|o| o == (s.host.as_str(), s.port)) && kind.is_none_or(|k| k == s.kind) && !not.contains(&s.host) && (else_any || land.is_none_or(|c| c == s.country))).cloned().collect());
+    let mut l: Vec<Server> = with(|a| a.state.good.iter().filter(|s| kind.is_none_or(|k| k == s.kind) && !not.contains(&s.host) && (else_any || land.is_none_or(|c| c == s.country))).cloned().collect());
     if l.is_empty() { return Err("No server of this kind is in the list just now. Press Look again in a few minutes.".into()); }
     // First the country, then those whose answer can be checked to the end, then the quick ones.
-    l.sort_by_key(|s| (land.is_some_and(|c| c != s.country), s.file, s.ms)); l.truncate(TRIES); if let Some(tell) = TELL.get() { tell(l.iter().map(|s| s.host.clone()).collect()); }
+    l.sort_by_key(|s| (first != Some((s.host.as_str(), s.port)), s.bad, land.is_some_and(|c| c != s.country), s.file, s.ms)); l.truncate(TRIES); if let Some(tell) = TELL.get() { tell(l.iter().map(|s| s.host.clone()).collect()); }
     let many = l.len(); let l = std::sync::Arc::new(l); let (next, over) = (std::sync::Arc::new(AtomicUsize::new(0)), std::sync::Arc::new(AtomicBool::new(false))); let (say, hear) = std::sync::mpsc::channel(); let from = std::time::Instant::now();
     for _ in 0..AT_ONCE.min(many) {
         let (l, next, over, say) = (l.clone(), next.clone(), over.clone(), say.clone());
@@ -77,8 +77,8 @@ pub fn pick(land: Option<&str>, else_any: bool, kind: Option<Kind>, not: &[Strin
     while let Ok((i, ok)) = hear.recv_timeout(LONG.saturating_sub(from.elapsed())) { if ok { good = Some(l[i].clone()); break; } bad.insert((l[i].host.clone(), l[i].port)); } over.store(true, Relaxed);
     // Without internet nobody answers, and that is not the fault of the servers.
     if good.is_none() && crate::relay::reaches(None).is_err() { return Err("This computer has no internet just now.".into()); }
-    if !bad.is_empty() { with(|a| { a.state.good.retain(|s| !bad.contains(&(s.host.clone(), s.port))); a.state.turn += 1; a.bad.extend(bad.iter().cloned().map(|b| (b, now()))); }); }
-    good.ok_or_else(|| if only.is_some() { "This server does not work now, so it left the list. Take another one.".into() } else { format!("{} servers were tried and none lets safe pages through just now. Try another country, or again in a few minutes.", bad.len()).into() })
+    if !bad.is_empty() { with(|a| { for s in &mut a.state.good { s.bad |= bad.contains(&(s.host.clone(), s.port)); } a.state.turn += 1; a.bad.extend(bad.iter().cloned().map(|b| (b, now()))); }); }
+    good.ok_or_else(|| format!("{} server{} tried and none lets safe pages through just now. Try another kind or country, or again in a few minutes.", bad.len(), if bad.len() == 1 { " was" } else { "s were" }).into())
 }
 fn works(s: &Server) -> bool {
     let Ok(ip) = s.host.parse::<Ipv4Addr>() else { return false };
@@ -125,7 +125,7 @@ fn from_account() -> bool {
     l.truncate(MOST_SITE); l.sort_by_key(|s| s.ms);
     // Meanwhile somebody signed out, or in as another one.
     if site().as_ref() != Some(&was) { with(|a| a.asked = 0); return false; }
-    with(|a| { a.asked = now(); if l.is_empty() { a.state.error = why.into(); return false; } let t = now(); a.bad.retain(|_, at| t - *at < 3600); let mut l = l; l.retain(|s| !a.bad.contains_key(&(s.host.clone(), s.port)));
+    with(|a| { a.asked = now(); if l.is_empty() { a.state.error = why.into(); return false; } let t = now(); a.bad.retain(|_, at| t - *at < 900); let mut l = l; for s in &mut l { s.bad = a.bad.contains_key(&(s.host.clone(), s.port)); }
         a.state.error.clear(); (a.state.done, a.state.total, a.state.found) = (l.len(), l.len(), l.len()); if a.state.good != l { a.state.good = l; a.state.turn += 1; } a.state.when = now(); true })
 }
 fn find() {
@@ -164,7 +164,7 @@ fn find() {
         with(|a| {
             a.state.done += 1;
             if let Some(ms) = ms { if !STOP.load(Relaxed) {
-                let s = Server { kind: KINDS[k.0 as usize].1, host: k.1.to_string(), port: k.2, country: geo::country(k.1.into()).into(), ms, file: k.0 == 3, config: a.files.get(k).cloned() };
+                let s = Server { kind: KINDS[k.0 as usize].1, host: k.1.to_string(), port: k.2, country: geo::country(k.1.into()).into(), ms, file: k.0 == 3, config: a.files.get(k).cloned(), bad: false };
                 let at = a.state.good.partition_point(|g| g.ms < ms); a.state.good.insert(at, s); a.state.turn += 1;
             } }
             a.state.good.len() < ENOUGH
@@ -179,10 +179,10 @@ fn from_site(t: &str) -> (Vec<Server>, String) {
     let v: serde_json::Value = serde_json::from_str(t).unwrap_or_default();
     let l: Vec<Server> = v["servers"].as_array().into_iter().flatten().filter_map(|s| {
         let s: One = serde_json::from_value(s.clone()).ok()?;
-        let kind = match s.kind.as_str() { "http" => Kind::Http, "socks4" => Kind::Socks4, "socks5" => Kind::Socks, "openvpn" => Kind::Ovpn, _ => return None };
+        let kind = match s.kind.as_str() { "http" | "https" => Kind::Http, "socks4" => Kind::Socks4, "socks5" => Kind::Socks, "openvpn" => Kind::Ovpn, _ => return None };
         let ip: Ipv4Addr = s.host.parse().ok()?;
         let config = if kind == Kind::Ovpn { Some(ovpn::clean(&s.config?).ok()?.0) } else { None };
-        (is_public(ip) && port_ok(s.port)).then(|| Server { kind, host: s.host, port: s.port, country: geo::country(ip.into()).into(), ms: s.ms.max(1), file: config.is_some(), config })
+        (is_public(ip) && port_ok(s.port)).then(|| Server { kind, host: s.host, port: s.port, country: geo::country(ip.into()).into(), ms: s.ms.max(1), file: config.is_some(), config, bad: false })
     }).collect();
     // Where the next page begins, in the words of the website.
     let next = v["next"].as_str().filter(|s| s.len() <= 200 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b))).unwrap_or("").to_string(); (l, next)
@@ -280,9 +280,15 @@ mod tests {
     #[test] #[ignore = "asks the internet"]
     fn picks_one_that_works() {
         let t = std::time::Instant::now(); let mut l: Vec<Server> = vec![]; let mut seen = HashSet::new();
-        for (repo, files) in lines() { if l.len() > 400 || t.elapsed().as_secs() > 25 { break; } for (kind, path) in files { let n = KINDS.iter().position(|k| k.0 == kind).unwrap() as u8; if n == 3 { continue; } let Ok(t) = text(&format!("https://raw.githubusercontent.com/{repo}/HEAD/{}", path.replace(' ', "%20"))) else { continue }; l.extend(t.lines().filter_map(|x| address(x, n)).filter(|k| seen.insert(*k)).take(40).map(|k| Server { kind: KINDS[k.0 as usize].1, host: k.1.to_string(), port: k.2, country: geo::country(k.1.into()).into(), ms: 1, file: false, config: None })); } }
+        for (repo, files) in lines() { if l.len() > 400 || t.elapsed().as_secs() > 25 { break; } for (kind, path) in files { let n = KINDS.iter().position(|k| k.0 == kind).unwrap() as u8; if n == 3 { continue; } let Ok(t) = text(&format!("https://raw.githubusercontent.com/{repo}/HEAD/{}", path.replace(' ', "%20"))) else { continue }; l.extend(t.lines().filter_map(|x| address(x, n)).filter(|k| seen.insert(*k)).take(40).map(|k| Server { kind: KINDS[k.0 as usize].1, host: k.1.to_string(), port: k.2, country: geo::country(k.1.into()).into(), ms: 1, file: false, config: None, bad: false })); } }
         println!("{} from the lists in {:?}", l.len(), t.elapsed()); with(|a| { a.state.good = l; a.state.turn = 1; });
         for _ in 0..2 { let n = with(|a| a.state.good.len()); let t = std::time::Instant::now(); match pick(None, true, None, &[], None) { Ok(s) => { let r = crate::relay::Route { id: "x".into(), kind: s.kind, host: s.host.clone(), port: s.port, user: String::new(), password: String::new(), only: false, apps: Default::default(), places: Default::default() }; println!("{:?} {} after {:?}, {} dropped, reaches: {:?}", s.kind, s.country, t.elapsed(), n - with(|a| a.state.good.len()), crate::relay::reaches(Some(&r))); with(|a| a.state.good.retain(|g| g.host != s.host)); } Err(e) => println!("none after {:?}: {e}", t.elapsed()) } }
+    }
+    #[test]
+    fn every_kind_of_the_website_is_taken() {
+        let one = |k: &str| format!(r#"{{"kind":"{k}","host":"8.8.8.8","port":3128,"ms":9}}"#);
+        let (l, _) = from_site(&format!(r#"{{"servers":[{}]}}"#, ["http", "https", "socks4", "socks5", "other"].map(one).join(",")));
+        assert_eq!(l.iter().map(|s| s.kind).collect::<Vec<_>>(), [Kind::Http, Kind::Http, Kind::Socks4, Kind::Socks]);
     }
     #[test]
     fn the_list_is_sound() {

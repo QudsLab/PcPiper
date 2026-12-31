@@ -62,7 +62,7 @@ pub enum Do {
     Terms(parts::Id),
     /// Free servers from public lists.
     Free(free::Do),
-    /** The first free server that works now. */ Pick { #[serde(default)] land: Option<String>, #[serde(default)] any: bool, #[serde(default)] kind: Option<Kind>, #[serde(default)] not: Vec<String>, #[serde(default)] only: Option<(String, u16)> },
+    /** The first free server that works now. */ Pick { #[serde(default)] land: Option<String>, #[serde(default)] any: bool, #[serde(default)] kind: Option<Kind>, #[serde(default)] not: Vec<String>, #[serde(default)] first: Option<(String, u16)> },
     /// The password with which Proxifier and the like may name a profile.
     Key,
 }
@@ -295,7 +295,7 @@ pub fn answer(d: Do) -> Res<serde_json::Value> {
     match d {
         Do::Cards => return Ok(serde_json::json!(lan::cards().into_iter().map(|(name, what, ip)| serde_json::json!({ "name": name, "what": what, "on": ip.is_some() })).collect::<Vec<_>>())),
         Do::Free(d) => return Ok(serde_json::to_value(free::answer(d))?),
-        Do::Pick { land, any, kind, not, only } => return Ok(serde_json::to_value(free::pick(land.as_deref(), any, kind, &not, only.as_ref().map(|o| (o.0.as_str(), o.1)))?)?),
+        Do::Pick { land, any, kind, not, first } => return Ok(serde_json::to_value(free::pick(land.as_deref(), any, kind, &not, first.as_ref().map(|o| (o.0.as_str(), o.1)))?)?),
         Do::Parts => return Ok(serde_json::to_value(parts::list())?),
         Do::Take(id) => { parts::take(id)?; return Ok(serde_json::to_value(parts::list())?); }
         Do::StopTake => { parts::stop(); return Ok(serde_json::to_value(parts::list())?); }

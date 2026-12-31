@@ -55,7 +55,7 @@ pub struct Vpn { cards: Vec<Card>, relay: Option<Relay>, wire: VpnState, exits: 
 struct Free { now: String, found: u64, done: u64, total: u64, good: Vec<Server>, turn: u64, same: bool, when: i64, error: String }
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
-struct Server { kind: String, host: String, port: u16, country: String, ms: u32, file: bool }
+struct Server { kind: String, host: String, port: u16, country: String, ms: u32, file: bool, /** It did not work from here a short while ago. */ bad: bool }
 /// The list as it is drawn. It can be long, so it is sorted once and not each time.
 #[derive(Default)]
 struct Sorted { /** What it was made of: the list, the kind and the search. */ of: Option<(u64, usize, String)>, /** Country, how many, and the best one. */ lands: Vec<(String, usize, usize)>, order: Vec<usize>, /** All countries, the quickest first. */ flags: Vec<String>, kinds: Vec<usize> }
@@ -65,13 +65,13 @@ impl Sorted {
     fn make(&mut self, f: &Free, kind: usize, q: &str) {
         let q = q.trim().to_lowercase(); if self.of.as_ref().is_some_and(|o| (o.0, o.1, o.2.as_str()) == (f.turn, kind, q.as_str())) { return; }
         let l = &f.good; self.kinds = (0..KINDS.len()).filter(|i| *i == 0 || l.iter().any(|s| s.kind == KINDS[*i].0)).collect(); let kind_ = if self.kinds.contains(&kind) { KINDS[kind].0 } else { "" };
-        let mut order: Vec<usize> = (0..l.len()).collect(); order.sort_by_key(|i| l[*i].ms); self.flags.clear(); let mut had = HashSet::new(); for i in &order { if had.insert(&l[*i].country) { self.flags.push(l[*i].country.clone()); } }
+        let mut order: Vec<usize> = (0..l.len()).collect(); order.sort_by_key(|i| (l[*i].bad, l[*i].ms)); self.flags.clear(); let mut had = HashSet::new(); for i in &order { if had.insert(&l[*i].country) { self.flags.push(l[*i].country.clone()); } }
         let fits: HashMap<&str, bool> = self.flags.iter().map(|c| (c.as_str(), name_of(c).to_lowercase().contains(&q))).collect();
         order.retain(|i| { let s = &l[*i]; (kind_.is_empty() || s.kind == kind_) && (q.is_empty() || fits[s.country.as_str()] || s.host.contains(&q)) });
         // The best of a country is the first that needs no other program.
         let mut at: HashMap<&str, usize> = HashMap::new(); let mut lands: Vec<(String, usize, usize)> = vec![];
-        for i in &order { let s = &l[*i]; let n = *at.entry(&s.country).or_insert_with(|| { lands.push((s.country.clone(), 0, *i)); lands.len() - 1 }); lands[n].1 += 1; if l[lands[n].2].file && !s.file { lands[n].2 = *i; } }
-        lands.sort_by_key(|x| l[x.2].ms); (self.lands, self.order, self.of) = (lands, order, Some((f.turn, kind, q)));
+        for i in &order { let s = &l[*i]; let n = *at.entry(&s.country).or_insert_with(|| { lands.push((s.country.clone(), 0, *i)); lands.len() - 1 }); lands[n].1 += 1; if l[lands[n].2].file && !s.file && !s.bad { lands[n].2 = *i; } }
+        lands.sort_by_key(|x| (l[x.2].bad, l[x.2].ms)); (self.lands, self.order, self.of) = (lands, order, Some((f.turn, kind, q)));
     }
 }
 fn number() -> String { format!("{:016x}", std::hash::RandomState::new().build_hasher().finish())[..10].into() }
@@ -201,19 +201,19 @@ impl Vpn {
             for (i, (land, many, best)) in self.sorted.lands.iter().enumerate() { let best = &good[*best];
                 let c = r(p.x, p.y + (i / n) as f32 * 80.0, p.w, 70.0).col(i % n, n, 10.0); let name = if land.is_empty() { "Unknown country" } else { name_of(land) }; let hit = ui.spot(id("free land", land), c, &format!("Connect the fastest in {name}"), 10.0, t.inner(), t.raise); ui.rect(c, 0, if hit.over { t.rx } else { t.hair2 }, 10.0);
                 // Large the kind it would connect with, the flag no larger than the name beside it.
-                ui.art(&format!("logo/{}", what(&best.kind).3), r(c.x + 16.0, c.mid() - 18.0, 36.0, 36.0)); ui.place(land, c.x + 68.0, c.y + 24.5, 18.0); ui.text(r(c.x + 93.0, c.y + 14.0, c.w - 137.0, 21.0), name, 14.5, t.ink, B, AL); ui.word(r(c.x + 68.0, c.y + 36.0, c.w - 112.0, 19.0), &format!("{} server{}, {} ms", many, if *many == 1 { "" } else { "s" }, best.ms), 12.5, t.soft); if hit.click { of = Some(land.clone()); } ui.sign("play", c.right() - 34.0, c.mid() - 9.0, 18.0, if hit.over { t.rx } else { t.soft });
+                ui.art(&format!("logo/{}", what(&best.kind).3), r(c.x + 16.0, c.mid() - 18.0, 36.0, 36.0)); ui.place(land, c.x + 68.0, c.y + 24.5, 18.0); ui.text(r(c.x + 93.0, c.y + 14.0, c.w - 137.0, 21.0), name, 14.5, t.ink, B, AL); ui.word(r(c.x + 68.0, c.y + 36.0, c.w - 112.0, 19.0), &if best.bad { format!("{many} server{}, no answer just now", if *many == 1 { "" } else { "s" }) } else { format!("{many} server{}, {} ms", if *many == 1 { "" } else { "s" }, best.ms) }, 12.5, t.soft); if hit.click { of = Some(land.clone()); } ui.sign("play", c.right() - 34.0, c.mid() - 9.0, 18.0, if hit.over { t.rx } else { t.soft });
             } p.cut_top(self.sorted.lands.len().div_ceil(n) as f32 * 80.0);
         } else {
             // Only the lines on the screen are made, however many there are.
             let n = ((p.w + 8.0) / 270.0).floor().max(1.0) as usize; let line = |y: f32| ((y - p.y) / 62.0).floor().max(0.0) as usize * n; let (from, to) = (line(clip.y), line(clip.low()) + n);
             for (i, s) in self.sorted.order.iter().enumerate().take(to).skip(from).map(|(i, s)| (i, &good[*s])) {
                 let c = r(p.x, p.y + (i / n) as f32 * 62.0, p.w, 54.0).col(i % n, n, 8.0); let name = format!("{}:{}", s.host, s.port); let hit = ui.spot(id("free one", (s.kind.as_str(), &name)), c, &format!("Connect {name}"), 9.0, t.inner(), t.raise); if hit.click { pick = Some(s.clone()); } ui.rect(c, 0, if hit.over { t.rx } else { t.hair2 }, 9.0); ui.art(&format!("logo/{}", what(&s.kind).3), r(c.x + 13.0, c.mid() - 14.0, 28.0, 28.0)); ui.place(&s.country, c.x + 54.0, c.y + 17.5, 17.0);
-                ui.word(r(c.x + 77.0, c.y + 8.0, c.w - 187.0, 19.0), if s.country.is_empty() { "Unknown country" } else { name_of(&s.country) }, 13.5, t.ink); ui.text(r(c.x + 54.0, c.y + 28.0, c.w - 98.0, 17.0), &format!("{} {name}", what(&s.kind).1), 11.5, t.soft, N, AL); ui.num(r(c.right() - 108.0, c.y + 8.0, 64.0, 19.0), &format!("{} ms", s.ms), 12.0, t.soft);
+                ui.word(r(c.x + 77.0, c.y + 8.0, c.w - 187.0, 19.0), if s.country.is_empty() { "Unknown country" } else { name_of(&s.country) }, 13.5, t.ink); ui.text(r(c.x + 54.0, c.y + 28.0, c.w - 98.0, 17.0), &format!("{} {name}", what(&s.kind).1), 11.5, t.soft, N, AL); ui.num(r(c.right() - 118.0, c.y + 8.0, 74.0, 19.0), &if s.bad { "No answer".into() } else { format!("{} ms", s.ms) }, 12.0, if s.bad { t.faint } else { t.soft });
                 let b = r(c.right() - 40.0, c.mid() - 16.0, 32.0, 32.0); let hit = ui.spot(id("free keep", (s.kind.as_str(), &name)), b, "Only save it", 7.0, 0, t.hair2); ui.sign("save", b.x + 8.0, b.y + 8.0, 16.0, if hit.over { t.ink } else { t.soft }); if hit.over { over = true; } if hit.click { (save, pick) = (Some(s.clone()), None); }
             } p.cut_top(self.sorted.order.len().div_ceil(n) as f32 * 62.0);
         }
         let h = ui.para(r(p.x + 2.0, p.y + 2.0, p.w - 4.0, 0.0), "Other people run these servers and can see which sites you open. Good for a blocked page, not for a password on a site without https.", 12.5, t.soft); p.cut_top(h + 14.0);
-        if self.picks.is_none() { if let Some(s) = pick { self.pick(cx, json!({ "only": [s.host, s.port] })); } else if let Some(land) = of { let kind = Some(KINDS[self.free_kind].0).filter(|k| !k.is_empty()); self.pick(cx, json!({ "land": land, "kind": kind })); } }
+        if self.picks.is_none() { if let Some(s) = pick { self.pick(cx, json!({ "first": [s.host, s.port], "kind": s.kind, "land": s.country, "any": true })); } else if let Some(land) = of { let kind = Some(KINDS[self.free_kind].0).filter(|k| !k.is_empty()); self.pick(cx, json!({ "land": land, "kind": kind })); } }
         if let Some(s) = save { self.take(cx, &s, false, None); cx.say("Saved. Connect it from your profiles whenever you like."); } if over { ui.tip(&[("Only save it, connect later".into(), 0, false)]); }
     }
     /// Many of these servers are gone within minutes or open encrypted pages, so they are tried first and the first good one is taken.
@@ -307,7 +307,7 @@ mod list_tests {
     use super::*;
     #[test]
     fn a_long_list_is_sorted_once() {
-        let one = |i: usize| Server { kind: ["Http", "Ovpn"][i % 2].into(), host: format!("8.8.{}.{}", i / 250, i % 250), port: 1, country: ["JP", "DE", ""][i % 3].into(), ms: 1000 - (i % 900) as u32, file: i % 2 == 1 };
+        let one = |i: usize| Server { kind: ["Http", "Ovpn"][i % 2].into(), host: format!("8.8.{}.{}", i / 250, i % 250), port: 1, country: ["JP", "DE", ""][i % 3].into(), ms: 1000 - (i % 900) as u32, file: i % 2 == 1, bad: false };
         let f = Free { good: (0..100_000).map(one).collect(), turn: 1, ..Default::default() }; let mut s = Sorted::default(); let t = std::time::Instant::now(); s.make(&f, 0, ""); println!("sorted in {:?}", t.elapsed());
         assert_eq!((s.order.len(), s.lands.len(), s.flags.len(), &s.kinds), (100_000, 3, 3, &vec![0, 1, 4])); assert!(s.order.is_sorted_by_key(|i| f.good[*i].ms) && s.lands.iter().all(|l| !f.good[l.2].file) && s.lands.iter().map(|l| l.1).sum::<usize>() == 100_000);
         let t = std::time::Instant::now(); for _ in 0..1000 { s.make(&f, 0, ""); } assert!(t.elapsed().as_millis() < 50); s.make(&f, 1, "japan"); assert!(s.lands.len() == 1 && s.order.iter().all(|i| f.good[*i].kind == "Ovpn" && f.good[*i].country == "JP")); s.make(&f, 0, "8.8.7.7"); assert!(s.order.iter().all(|i| f.good[*i].host.contains("8.8.7.7")) && !s.order.is_empty()); s.make(&f, 0, "nowhere"); assert!(s.order.is_empty() && s.lands.is_empty());

@@ -59,14 +59,14 @@ fn ciphers(text: &str) -> Vec<String> {
 fn heard(line: &str, t: &mut Tunneled) {
     const STEPS: [(&str, u8, &str); 5] = [("link remote", 20, "Asking the server"), ("TLS: Initial packet", 40, "The server answered"), ("Peer Connection Initiated", 60, "Checked who the server is"), ("PUSH_REPLY", 80, "Got an address"), ("Initialization Sequence Completed", 100, "")];
     if let Some(ip) = line.split_once("PUSH_REPLY").and_then(|r| r.1.split_once("ifconfig ")).and_then(|r| r.1.split([' ', ',', '\'']).next()) { t.ip = ip.into(); }
-    if let Some(s) = STEPS.iter().rev().find(|s| line.contains(s.0)) { (t.percent, t.says) = (s.1, s.2.into()); }
+    if let Some(s) = STEPS.iter().rev().find(|s| line.contains(s.0)) { (t.percent, t.says) = (s.1, s.2.into()); if s.1 == 100 { t.error.clear(); } }
     if line.contains("AUTH_FAILED") { t.error = "The server did not accept the name or password.".into(); }
     else if line.contains("Access is denied") || line.contains("requires elevation") { t.error = "Windows only lets an administrator start a tunnel.".into(); }
     else if line.contains("Exiting due to fatal error") && t.error.is_empty() { t.error = format!("OpenVPN stopped: {}", t.says); }
     else if t.percent < 100 && (line.contains("ERROR") || line.contains("Cannot") || line.contains("Options error")) { t.says = line.chars().take(200).collect(); }
 }
 
-pub struct Ovpn { child: Child, files: [PathBuf; 2], at: Arc<Mutex<Tunneled>> }
+pub struct Ovpn { child: Child, files: [PathBuf; 2], at: Arc<Mutex<Tunneled>>, #[cfg(windows)] end: String }
 impl Ovpn {
     pub fn start(dir: &Path, id: &str, text: &str, user: &str, password: &str) -> Res<Ovpn> {
         let exe = program().ok_or("OpenVPN Community is not here yet. OpenVPN Connect can not be used by others.")?;
@@ -76,6 +76,8 @@ impl Ovpn {
         std::fs::write(&files[0], config)?;
         c.arg("--config").arg(&files[0]).args(["--route-nopull", "--route", "0.0.0.0", "0.0.0.0", "vpn_gateway", "9000", "--script-security", "1", "--auth-nocache", "--auth-retry", "none", "--suppress-timestamps", "--verb", "3"]);
         c.args(ciphers(text));
+        // It is asked to end by this name, so that it takes its way out of Windows with it.
+        #[cfg(windows)] let end = format!("PcPiper-ovpn-{}-{id}-{}", std::process::id(), crate::now()); #[cfg(windows)] c.args(["--service", &end, "0"]);
         if login { std::fs::write(&files[1], format!("{}\n{}\n", user.replace(['\r', '\n'], ""), password.replace(['\r', '\n'], "")))?; c.arg("--auth-user-pass").arg(&files[1]); }
         use crate::win::CommandExt;
         const NO_WINDOW: u32 = 0x0800_0000;
@@ -91,7 +93,7 @@ impl Ovpn {
                 if w.percent >= 20 { for f in &gone { let _ = std::fs::remove_file(f); } }
             }
         });
-        Ok(Ovpn { child, files, at })
+        Ok(Ovpn { child, files, at, #[cfg(windows)] end })
     }
     pub fn state(&mut self) -> Tunneled {
         let mut s = self.at.lock().unwrap_or_else(|e| e.into_inner()).clone();
@@ -100,11 +102,27 @@ impl Ovpn {
         s
     }
 }
-impl Drop for Ovpn { fn drop(&mut self) { let _ = self.child.kill(); let _ = self.child.wait(); for f in &self.files { let _ = std::fs::remove_file(f); } } }
+#[cfg(windows)]
+fn ask_to_end(o: &Ovpn) -> bool { use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::{OpenEventW, SetEvent, EVENT_MODIFY_STATE}}; let n: Vec<u16> = o.end.encode_utf16().chain([0]).collect(); unsafe { let h = OpenEventW(EVENT_MODIFY_STATE, 0, n.as_ptr()); if h.is_null() { return false; } let ok = SetEvent(h) != 0; CloseHandle(h); ok } }
+#[cfg(unix)]
+fn ask_to_end(o: &Ovpn) -> bool { unsafe { libc::kill(o.child.id() as i32, libc::SIGTERM) == 0 } }
+impl Drop for Ovpn { fn drop(&mut self) {
+    if matches!(self.child.try_wait(), Ok(None)) && ask_to_end(self) { let t = std::time::Instant::now(); while t.elapsed().as_secs() < 4 && matches!(self.child.try_wait(), Ok(None)) { std::thread::sleep(std::time::Duration::from_millis(50)); } }
+    let _ = self.child.kill(); let _ = self.child.wait(); for f in &self.files { let _ = std::fs::remove_file(f); } } }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Killed, it would leave its way out in Windows. Only asks this computer, so no tunnel comes up.
+    #[test] #[ignore = "needs OpenVPN"]
+    fn ends_when_it_is_asked() {
+        let d = std::env::temp_dir().join(format!("pcpiper-ovpn-{}", std::process::id())); std::fs::create_dir_all(&d).unwrap();
+        let key = std::env::var("PCPIPER_CA").map(|p| std::fs::read_to_string(p).unwrap()).unwrap();
+        let mut o = Ovpn::start(&d, "a1", &format!("client\ndev tun\nproto udp\nremote 127.0.0.1 9\nremote-cert-tls server\nauth-user-pass\n<ca>\n{key}\n</ca>\n"), "vpn", "vpn").unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(2)); println!("{:?}", o.state()); assert!(matches!(o.child.try_wait(), Ok(None)));
+        assert!(ask_to_end(&o)); let t = std::time::Instant::now(); while matches!(o.child.try_wait(), Ok(None)) { assert!(t.elapsed().as_secs() < 5); std::thread::sleep(std::time::Duration::from_millis(20)); }
+        println!("ended after {:?}: {:?}", t.elapsed(), o.child.try_wait()); drop(o); let _ = std::fs::remove_dir_all(d);
+    }
     #[test]
     fn keeps_only_what_a_tunnel_needs() {
         let file = "# mine\nclient\ndev tun\nremote vpn.x.org 1194 udp\nup C:\\evil.bat\nplugin x.dll\nredirect-gateway def1\nauth-user-pass\ncipher AES-256-GCM\n<ca>\n-----BEGIN\nabc\n</ca>\n";

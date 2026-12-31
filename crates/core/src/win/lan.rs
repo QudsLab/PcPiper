@@ -116,6 +116,20 @@ pub fn router() -> Option<Ipv4Addr> {
     }
 }
 
+/// Ways out that ended tunnels left behind. Windows would send a new tunnel's connections to a server that is long gone.
+/// Only ours are meant: whole ways out over a card of OpenVPN, with the high number that `ovpn` gives them.
+pub fn forget_old_ways() -> usize {
+    unsafe {
+        let mut t: *mut MIB_IPFORWARD_TABLE2 = null_mut(); if GetIpForwardTable2(AF_INET, &mut t) != 0 || t.is_null() { return 0; }
+        let n = std::slice::from_raw_parts((*t).Table.as_ptr(), (*t).NumEntries as usize).iter().filter(|r| {
+            if r.DestinationPrefix.PrefixLength != 0 || !(8000..=9000).contains(&r.Metric) { return false; }
+            let mut c: MIB_IF_ROW2 = std::mem::zeroed(); c.InterfaceLuid = r.InterfaceLuid; if GetIfEntry2(&mut c) != 0 { return false; }
+            let what = text(&c.Description).to_lowercase(); ["tap-windows", "openvpn", "wintun"].iter().any(|w| what.contains(w)) && DeleteIpForwardEntry2(*r) == 0
+        }).count();
+        FreeMibTable(t.cast()); n
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
