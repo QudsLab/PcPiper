@@ -7,11 +7,12 @@
 - **Everything a VPN needs comes at the first start:** WireGuard, OpenVPN, Tor, and ProxiFyre for apps that ignore a VPN. One page shows how far each is and who signed it. What you have already is not fetched, and no other installer opens. Remove one in the settings if you do not want it.
 - **"Connected" means that the internet really comes through.** PcPiper checks it through the VPN itself. A server that brings nothing is turned off again, so you do not stay offline.
 - **Free servers are tried before you get one.** Many of them are dead within minutes, or answer in the name of the website and break every safe page. PcPiper now tries several at once with a real encrypted page, twice, and connects the first that passes. When that one dies later, its profile gets another one by itself. One that does not answer stays in the list and says so, and PcPiper goes on to the next. When your list has none that works, it looks through public lists by itself.
-- **A VPN takes the apps you select, and no others.** Press Connect, select your browser, and it connects. Before, a profile without an app said "Connected" and carried nothing. "All except selected" is still there for the whole computer.
+- **A VPN takes the apps you select, and no others.** Press Connect, select your browser, press Connect there. Before, a profile without an app said "Connected" and carried nothing. "All except selected" is still there for the whole computer.
 - **An app has one way at a time.** Two profiles may hold the same app, but they can not run together. PcPiper names the app and the other profile.
 - **Tor Browser stays out of every VPN,** because it brings its own way.
 - **Free OpenVPN servers are not shown unless you ask for that kind,** with a note that they may not work. Your own OpenVPN files are not affected.
 - The list of free servers is looked up by itself, at most once a minute while the page is open. The large card is only there until you sign in.
+- **The VPN page is new:** one card for each profile, with its apps on it. Choosing apps, a new profile and all free servers open in windows of their own, browsers first. A new profile comes last, so nothing moves.
 - Delete several profiles at once. Each profile shows the flag of its country.
 - **Tor connects you when no free server does.** It is slower, but it gets through. Many free OpenVPN servers let you in and then send nothing on into the internet, so they are only taken when you choose one.
 - **OpenVPN works more than once.** Each tunnel that ended left a dead way out in Windows, and the next tunnel's traffic could go there and never come back. Tunnels now take theirs with them, and old ones are cleared before the next connection.

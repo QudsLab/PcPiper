@@ -23,7 +23,7 @@ While it runs, any program of a person signed in at this computer can ask it for
 
 ## Tor and proxies
 
-**Which apps take it:** a new profile takes only the apps you select, and connects as soon as there is one. "All except selected" is for the whole computer. Two profiles may hold the same app but not run together, and PcPiper ends neither by itself, because its other apps would go on without it. Tor Browser is never led anywhere, except when WireGuard carries the whole computer.
+**Which apps take it:** a new profile takes only the apps you select, and does not connect without one. "All except selected" is for the whole computer. Two profiles may hold the same app but not run together, and PcPiper ends neither by itself, because its other apps would go on without it. Tor Browser is never led anywhere, except when WireGuard carries the whole computer.
 
 **"Connected" means that the internet really comes through.** After connecting, PcPiper opens a small page of Cloudflare, or one of Microsoft, through the VPN itself, and then every 30 seconds. Until it comes, the profile says "Checking the internet". When a server never brings any, it is turned off again after about 15 seconds, with Tor after a minute, so your computer does not stay offline. When one stops that worked before, the profile says so and stays on, so nothing goes around it without your word. A profile that is "Only for these servers" is not checked.
 
