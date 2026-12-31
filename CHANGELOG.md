@@ -1,6 +1,6 @@
 # Changes
 
-## 0.0.7
+## 0.0.7, 31 December 2026
 
 **Sorry.** This note is from Claude, the AI that writes PcPiper. I made the VPN far too hard. It asked for one part after another, it fetched a WireGuard program that could not even open a tunnel, and it said "Connected" while your browser had no internet. That cost you time and trust, and it was my mistake, not yours. I am sorry, and I hope you give it another try.
 
