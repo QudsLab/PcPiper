@@ -7,7 +7,7 @@ mod ready;
 use crate::backend;
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet}, sync::{Mutex, MutexGuard}, time::{Duration, Instant}};
-use whoisthere_core::{free, fyre::{self, Fyre}, model::{Guard, Reply, Request, Tunneled}, ovpn, parts, relay::{dial, reaches, Kind, Places, Relay, Route, Trip}, tor::{self, Tor}, win::{fetch, lan, locked_for_me, process, proxy}, Res};
+use whoisthere_core::{free, fyre::{self, Fyre}, model::{Guard, Reply, Request, Tunneled}, ovpn, parts, relay::{dial, reaches, Kind, Places, Relay, Route, Trip}, tor::{self, Tor}, win::{fetch, lan, locked_for_me, proxy}, Res};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Profile {
@@ -62,6 +62,7 @@ pub enum Do {
     Terms(parts::Id),
     /// Free servers from public lists.
     Free(free::Do),
+    /** The first free server that works now. */ Pick { #[serde(default)] land: Option<String>, #[serde(default)] any: bool, #[serde(default)] kind: Option<Kind>, #[serde(default)] not: Vec<String>, #[serde(default)] only: Option<(String, u16)> },
     /// The password with which Proxifier and the like may name a profile.
     Key,
 }
@@ -96,9 +97,8 @@ fn password(p: &Profile) -> Res<String> { if p.secret.is_empty() { return Ok(Str
 fn wire() -> Option<Lead> { match backend::ask(&Request::Vpn) { Ok(Reply::Vpn(v)) => { let ip = v.ip; v.all.into_iter().find(|w| w.on).map(|w| Lead { whole: !w.only && w.apps.is_empty(), id: w.id, ip, only: w.only, apps: w.apps.into_iter().collect() }) } _ => None } }
 /// Another VPN on this computer, which often stands in the way.
 fn other(ours: &[String]) -> Option<String> {
-    const MARKS: [&str; 9] = ["wireguard tunnel", "wintun", "tap-windows", "data channel offload", "nordlynx", "tailscale", "vpn", "warp", "fortinet"];
+    const MARKS: [&str; 10] = ["wireguard tunnel", "wintun", "wiresock", "tap-windows", "data channel offload", "nordlynx", "tailscale", "vpn", "warp", "fortinet"];
     lan::cards().into_iter().find(|(name, what, ip)| { let w = what.to_lowercase(); name != whoisthere_core::vpn::CARD && MARKS.iter().any(|m| w.contains(m)) && ip.is_some_and(|i| !ours.contains(&i.to_string())) }).map(|c| c.0)
-        .or_else(|| process::list().iter().any(|p| p.name.to_lowercase().starts_with("wiresock-client")).then(|| "WireSock".into()))
 }
 
 /// What the collector says about the OpenVPN tunnels.
@@ -295,6 +295,7 @@ pub fn answer(d: Do) -> Res<serde_json::Value> {
     match d {
         Do::Cards => return Ok(serde_json::json!(lan::cards().into_iter().map(|(name, what, ip)| serde_json::json!({ "name": name, "what": what, "on": ip.is_some() })).collect::<Vec<_>>())),
         Do::Free(d) => return Ok(serde_json::to_value(free::answer(d))?),
+        Do::Pick { land, any, kind, not, only } => return Ok(serde_json::to_value(free::pick(land.as_deref(), any, kind, &not, only.as_ref().map(|o| (o.0.as_str(), o.1)))?)?),
         Do::Parts => return Ok(serde_json::to_value(parts::list())?),
         Do::Take(id) => { parts::take(id)?; return Ok(serde_json::to_value(parts::list())?); }
         Do::StopTake => { parts::stop(); return Ok(serde_json::to_value(parts::list())?); }
@@ -306,13 +307,13 @@ pub fn answer(d: Do) -> Res<serde_json::Value> {
     let mut g = all();
     let a = g.get_or_insert_with(All::load);
     match d {
-        Do::State | Do::Wire { .. } | Do::WireApps { .. } | Do::Ready(_) | Do::Cards | Do::Exits | Do::Test { .. } | Do::Parts | Do::Take(_) | Do::StopTake | Do::Drop(_) | Do::Terms(_) | Do::Key | Do::Free(_) => {}
+        Do::State | Do::Wire { .. } | Do::WireApps { .. } | Do::Ready(_) | Do::Cards | Do::Exits | Do::Test { .. } | Do::Parts | Do::Take(_) | Do::StopTake | Do::Drop(_) | Do::Terms(_) | Do::Key | Do::Free(_) | Do::Pick { .. } => {}
         Do::Every { id, on } => { a.find(&id)?.every = on; a.save()?; if a.on.contains(&id) { a.apply()?; } }
         Do::Guard { id, on } => { a.find(&id)?.guard = on; a.save()?; }
         Do::Save { id, name, kind, host, port, user, password, exit, file, places } => {
             let mut host = host.trim().to_string();
             // One of the list: its file is here already.
-            let file = file.or_else(|| (kind == Kind::Ovpn && !a.profiles.iter().any(|p| p.id == id)).then(|| free::file(&host, port)).flatten());
+            let file = file.or_else(|| (kind == Kind::Ovpn && !a.profiles.iter().any(|p| p.id == id && p.kind == kind && p.host == host)).then(|| free::file(&host, port)).flatten());
             if id.is_empty() || id.len() > 12 || !id.chars().all(|c| c.is_ascii_alphanumeric()) { return Err("This profile has no usable number.".into()); }
             if kind == Kind::Ovpn {
                 match file {
@@ -328,9 +329,11 @@ pub fn answer(d: Do) -> Res<serde_json::Value> {
             let places = places.or(old.as_ref().map(|o| o.places.clone())).unwrap_or_default().trim().to_string(); Places::read(&places)?;
             let secret = match password { None => old.as_ref().map_or(String::new(), |o| o.secret.clone()), Some(p) if p.is_empty() => String::new(), Some(p) => hex(&locked_for_me(p.as_bytes(), true).ok_or("Windows could not lock the password.")?) };
             let p = Profile { id: id.clone(), name, kind, host, port, user, secret, exit, only: old.as_ref().is_some_and(|o| o.only), every: old.as_ref().is_none_or(|o| o.every), guard: old.as_ref().is_some_and(|o| o.guard), places, apps: old.map_or_else(HashSet::new, |o| o.apps) };
+            // Another server in the same profile: the tunnel to the one before ends first.
+            let was = a.on.contains(&id); if was && a.profiles.iter().any(|o| o.id == id && o.kind == Kind::Ovpn && (o.kind != p.kind || o.host != p.host)) { a.run(&id, false)?; }
             match a.profiles.iter_mut().find(|p| p.id == id) { Some(o) => *o = p, None => a.profiles.push(p) }
             a.save()?;
-            if a.on.contains(&id) { a.tors.remove(&id); a.run(&id, true)?; }
+            if was { a.tors.remove(&id); a.run(&id, true)?; }
         }
         Do::Apps { id, only, apps } => { let p = a.find(&id)?; (p.only, p.apps) = (only, apps); a.save()?; if a.on.contains(&id) { if !only { a.alone(&id); } a.apply()?; } }
         Do::Remove { id } => { a.run(&id, false)?; a.profiles.retain(|p| p.id != id); a.save()?; let _ = keep(&file_key(&id), String::new()); let _ = std::fs::remove_dir_all(backend::data_dir().join("tor").join(&id)); }

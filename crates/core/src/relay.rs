@@ -428,22 +428,15 @@ pub fn dial(route: Option<&Route>, app: &str, host: &str, port: u16) -> Result<T
     }.map_err(|e| if let Some(m) = e.get_ref() { m.to_string() } else { said(e) })?;
     Ok(s)
 }
-/// Does the internet come through this way? With none: does it come at all? Two pages that are made for such checks are asked, and what they answer is looked at,
-/// because a proxy or a tunnel can take a connection and never bring anything back.
+/// Does the internet come through this way? With none: does it come at all? Two pages that are made for such checks are asked, with encryption,
+/// because a proxy or a tunnel can take a connection and never bring anything back, or bring plain pages and open the encrypted ones.
 pub fn reaches(route: Option<&Route>) -> Result<(), String> {
-    let safe = || -> Result<(), String> {
-        const HOST: &str = "cp.cloudflare.com"; let bad = |e: io::Error| e.to_string();
-        let mut t = encrypted(dial(route, "check", HOST, 443)?, HOST)?; t.set_read_timeout(Some(WAIT)).map_err(bad)?;
-        t.write_all(format!("HEAD /generate_204 HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(bad)?;
+    let page = |host: &str| -> Result<(), String> {
+        let bad = |e: io::Error| e.to_string(); let mut t = encrypted(dial(route, "check", host, 443)?, host)?; t.set_read_timeout(Some(WAIT)).map_err(bad)?;
+        t.write_all(format!("HEAD /generate_204 HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(bad)?;
         let mut b = [0u8; 12]; t.read_exact(&mut b).map_err(|_| "Nothing came back.".to_string())?; if &b[8..] == b" 204" { Ok(()) } else { Err("Another page answered.".into()) }
     };
-    let Err(why) = safe() else { return Ok(()) };
-    const HOST: &str = "www.msftconnecttest.com"; let plain = || -> Option<()> {
-        let mut s = dial(route, "check", HOST, 80).ok()?; s.set_read_timeout(Some(WAIT)).ok()?;
-        s.write_all(format!("GET /connecttest.txt HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n").as_bytes()).ok()?;
-        let mut b = vec![]; let _ = s.take(4096).read_to_end(&mut b); String::from_utf8_lossy(&b).contains("Microsoft Connect Test").then_some(())
-    };
-    plain().ok_or(why)
+    page("cp.cloudflare.com").or_else(|why| page("www.gstatic.com").map_err(|_| why))
 }
 /// Does this proxy work, and does it leave encrypted connections alone? Asks a page made for such checks.
 /// Windows checks who answers, so a proxy that opens the encryption is found out.
