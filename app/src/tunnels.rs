@@ -75,8 +75,8 @@ pub struct WireLine { percent: u8, says: String, error: String, note: String }
 pub struct State { all: Vec<Line>, wires: HashMap<String, WireLine>, system: bool, port: Option<u16>, tor: bool, ovpn: bool, fyre: bool, /** Other programs here that can lead apps to the relay. */ others: Vec<&'static str>, trips: Vec<Trip> }
 
 /// Whether the internet really comes through a way, and not only whether the way is there.
-struct Health { good: bool, ever: bool, fails: u32, since: Instant, next: Instant }
-impl Health { fn new() -> Health { let t = Instant::now(); Health { good: false, ever: false, fails: 0, since: t, next: t } } }
+struct Health { /** It refuses ordinary sites. */ picky: bool, good: bool, ever: bool, fails: u32, since: Instant, next: Instant }
+impl Health { fn new() -> Health { let t = Instant::now(); Health { picky: false, good: false, ever: false, fails: 0, since: t, next: t } } }
 /// The WireGuard tunnel that runs.
 #[derive(Clone)]
 struct Lead { id: String, name: String, ip: String, /** Windows sends everything through it. */ whole: bool, only: bool, apps: HashSet<String> }
@@ -271,14 +271,14 @@ fn looks() {
         for (id, since, r) in r {
             let mut g = all(); let Some(a) = g.as_mut() else { return }; let Some(h) = a.health.get_mut(&id).filter(|h| Some(h.since) == since) else { continue }; let now = Instant::now();
             // The page of the check may come while everything else is lost.
-            let r = if r.is_ok() && a.relay.as_ref().is_some_and(|r| r.stuck(&id)) { Err(NOTHING.to_string()) } else { r }; match r { Ok(()) => { (h.good, h.ever, h.fails) = (true, true, 0); h.next = now + Duration::from_secs(30); continue; } Err(_) => { h.good = false; h.fails += 1; h.next = now + Duration::from_secs(4); } }
+            let r = if r.is_ok() && a.relay.as_ref().is_some_and(|r| r.stuck(&id)) { Err(NOTHING.to_string()) } else { r }; match r { Ok(()) => { (h.good, h.ever, h.fails) = (true, true, 0); h.next = now + Duration::from_secs(30); continue; } Err(ref e) => { h.good = false; h.fails += 1; h.picky = e.contains("only opens"); h.next = now + Duration::from_secs(4); } }
             // Tor may need a few circuits until one works.
             let slow = a.profiles.iter().any(|p| p.id == id && p.kind == Kind::Tor); if h.ever || h.fails < 2 || h.since.elapsed() < Duration::from_secs(if slow { 60 } else { 15 }) { continue; }
-            let ours: Vec<String> = a.tunnels.values().map(|t| t.ip.clone()).chain(a.wire.iter().map(|w| w.ip.clone())).collect();
+            let picky = h.picky; let ours: Vec<String> = a.tunnels.values().map(|t| t.ip.clone()).chain(a.wire.iter().map(|w| w.ip.clone())).collect();
             if a.wire.as_ref().is_some_and(|w| w.id == id) { a.wire = None; a.health.remove(&id); let _ = backend::ask(&Request::VpnRun { id: id.clone(), on: false }); let _ = a.apply(); } else { let _ = a.run(&id, false); }
             // Is it this way, or the internet of this computer? Under a tunnel that takes everything it can not be told.
             a.errors.insert(id.clone(), "No internet came through it, so it was turned off.".into()); drop(g); let offline = !whole && reaches(None).is_err(); let other = other(&ours);
-            if let Some(a) = all().as_mut() { if let Some(e) = a.errors.get_mut(&id) { *e = if offline { "This computer has no internet just now, so it was turned off.".into() } else if let Some(o) = other { format!("No internet came through it, so it was turned off. Another VPN, {o}, may stand in its way.") } else { "No internet came through it, so it was turned off. Try another server.".into() }; } }
+            if let Some(a) = all().as_mut() { if let Some(e) = a.errors.get_mut(&id) { *e = if picky { "This server only opens some sites, so it was turned off. Try another server.".into() } else if offline { "This computer has no internet just now, so it was turned off.".into() } else if let Some(o) = other { format!("No internet came through it, so it was turned off. Another VPN, {o}, may stand in its way.") } else { "No internet came through it, so it was turned off. Try another server.".into() }; } }
         }
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -295,9 +295,10 @@ fn tell() {
 pub fn answer(d: Do) -> Res<serde_json::Value> {
     // A test takes seconds; the lock is not held meanwhile.
     if let Do::Test { id } = d {
-        let r = { let mut g = all(); let a = g.get_or_insert_with(All::load); let p = a.find(&id)?.clone(); a.route(&p).map_err(|e| if p.kind == Kind::Tor { "Turn Tor on first.".into() } else { e })? };
+        let (r, some) = { let mut g = all(); let a = g.get_or_insert_with(All::load); let p = a.find(&id)?.clone(); (a.route(&p).map_err(|e| if p.kind == Kind::Tor { "Turn Tor on first.".into() } else { e })?, !p.places.trim().is_empty()) };
         let t = Instant::now();
-        dial(Some(&r), "test", "example.com", 443)?;
+        // The same that makes a profile "Connected". One that is only for some servers may have no internet.
+        if some { dial(Some(&r), "test", "example.com", 443)?; } else { reaches(Some(&r))?; }
         return Ok(serde_json::json!({ "millis": t.elapsed().as_millis() as u64 }));
     }
     if let Do::Ready(d) = d { return ready::answer(d, |id| all().as_ref().is_some_and(|a| match id { parts::Id::Wire => a.wire.is_some(), parts::Id::Tor => !a.tors.is_empty(), parts::Id::Fyre => a.fyre.is_some(), _ => a.profiles.iter().any(|p| p.kind == Kind::Ovpn && a.on.contains(&p.id)) })); }

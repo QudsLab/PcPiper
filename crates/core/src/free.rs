@@ -105,10 +105,10 @@ fn public() -> Vec<Server> {
 }
 /// Most answer once and then drop two of three connections (measured on 31 December 2026), and a page needs many at the same time.
 const STEADY: u8 = 5;
-/// 0: does not work. `STEADY`: brings everything that is asked, also several at once.
+/// 0: does not work, or only opens the page of the checks. `STEADY`: brings everything that is asked, also several at once.
 fn marks(s: &Server) -> u8 {
-    let Ok(ip) = s.host.parse::<Ipv4Addr>() else { return 0 }; let ask = || proves(s.kind, ip, s.port, Duration::from_secs(5)).is_ok();
-    if s.kind != Kind::Ovpn { if !ask() { return 0; } let n = std::thread::scope(|t| (0..4).map(|_| std::thread::Builder::new().stack_size(512 * 1024).spawn_scoped(t, ask)).collect::<Vec<_>>().into_iter().map(|h| h.is_ok_and(|h| h.join().unwrap_or(false)) as u8).sum::<u8>()); return if n == 0 { 0 } else { 1 + n }; }
+    let Ok(ip) = s.host.parse::<Ipv4Addr>() else { return 0 }; let ask = |page: Option<&str>| proves(s.kind, ip, s.port, page, Duration::from_secs(5)).is_ok();
+    if s.kind != Kind::Ovpn { if !ask(None) { return 0; } let n = std::thread::scope(|t| crate::relay::PAGES.iter().map(|p| std::thread::Builder::new().stack_size(512 * 1024).spawn_scoped(t, move || ask(Some(p)))).collect::<Vec<_>>().into_iter().map(|h| h.is_ok_and(|h| h.join().unwrap_or(false)) as u8).sum::<u8>()); return if n < 2 { 0 } else { 1 + n }; }
     if speaks_openvpn((ip, s.port).into(), s.config.as_ref().is_some_and(|f| f.lines().any(|l| l.trim().starts_with("proto udp")))).is_some() { STEADY } else { 0 }
 }
 /// The file of an OpenVPN server in the list.
@@ -258,7 +258,7 @@ fn plain64(s: &str) -> Option<Vec<u8>> {
 
 fn try_one(k: Key) -> Option<u32> {
     let t = std::time::Instant::now();
-    if k.0 < 3 { proves(KINDS[k.0 as usize].1, k.1, k.2, Duration::from_secs(4)).ok()?; } else {
+    if k.0 < 3 { proves(KINDS[k.0 as usize].1, k.1, k.2, None, Duration::from_secs(4)).ok()?; } else {
         let udp = with(|a| a.files.get(&k).is_some_and(|f| f.lines().any(|l| l.trim().starts_with("proto udp"))));
         speaks_openvpn((k.1, k.2).into(), udp)?;
     }

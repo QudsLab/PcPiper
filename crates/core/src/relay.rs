@@ -192,7 +192,7 @@ fn serve(s: &Arc<Shared>, mut c: TcpStream) -> io::Result<()> {
     let ip = match &route { Some(r) if matches!(r.kind, Kind::Tor | Kind::Https) => String::new(), _ => out.peer_addr().map_or(String::new(), |a| net::plain(a.ip()).to_string()) };
     let meter = Arc::new(Meter { s: s.clone(), id, key: (pid, app, host, port), ip });
     if sent > 0 { meter.count(sent, false); } if !said.is_empty() { out.write_all(&said)?; meter.count(said.len(), false); }
-    if !first.is_empty() { c.write_all(&first)?; meter.count(first.len(), true); }
+    if !first.is_empty() { meter.count(first.len(), true); c.write_all(&first)?; }
     let (mut c2, mut out2, m) = (c.try_clone()?, out.try_clone()?, meter.clone());
     let back = std::thread::Builder::new().stack_size(256 * 1024).spawn(move || pump(&mut out2, &mut c2, &m, true));
     pump(&mut c, &mut out, &meter, false);
@@ -514,30 +514,36 @@ pub fn dial(route: Option<&Route>, app: &str, host: &str, port: u16) -> Result<T
 }
 /// The certificate was checked before, so any answer is one of the real page. Many good proxies get a 403 there, because too many people use them.
 fn answered(b: &[u8; 12]) -> bool { b.starts_with(b"HTTP/1.") && b[8] == b' ' && b[9..].iter().all(u8::is_ascii_digit) }
-/// Does the internet come through this way? With none: does it come at all? Two pages that are made for such checks are asked, with encryption,
-/// because a proxy or a tunnel can take a connection and never bring anything back, or bring plain pages and open the encrypted ones.
+/// Ordinary pages of four different houses. Some proxies only let the well-known test pages through and refuse everything else
+/// (seen on 31 December 2026), so these are what counts.
+pub const PAGES: [&str; 4] = ["www.wikipedia.org", "github.com", "api.ipify.org", "www.microsoft.com"];
+const PICKY: &str = "This server only opens some sites";
+/// Does the internet come through this way? With none: does it come at all? Pages are asked with encryption, because a proxy or a tunnel can take
+/// a connection and never bring anything back, or bring plain pages and open the encrypted ones. Two ordinary pages have to come: one may be blocked where the server is.
 pub fn reaches(route: Option<&Route>) -> Result<(), String> {
-    fn page(route: Option<&Route>, host: &str) -> Result<(), String> {
+    fn page(route: Option<&Route>, host: &str, path: &str) -> Result<(), String> {
         let bad = |e: io::Error| e.to_string(); let mut t = encrypted(dial(route, "check", host, 443)?, host)?; t.set_read_timeout(Some(WAIT)).map_err(bad)?;
-        t.write_all(format!("HEAD /generate_204 HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(bad)?;
+        t.write_all(format!("HEAD {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(bad)?;
         let mut b = [0u8; 12]; t.read_exact(&mut b).map_err(|_| "Nothing came back.".to_string())?; if answered(&b) { Ok(()) } else { Err("Another page answered.".into()) }
     }
-    // Both at once: a dead way is found out in half the time.
-    let (say, hear) = std::sync::mpsc::channel(); for host in ["cp.cloudflare.com", "www.gstatic.com"] { let (say, route) = (say.clone(), route.cloned()); std::thread::spawn(move || { let _ = say.send(page(route.as_ref(), host)); }); } drop(say);
-    let mut why = String::from("Nothing came back."); while let Ok(r) = hear.recv() { match r { Ok(()) => return Ok(()), Err(e) => why = e } } Err(why)
+    // All at once: a dead way is found out in the time of one.
+    let (hosts, path, need): (&[&'static str], _, _) = if route.is_some() { (&PAGES, "/", 2) } else { (&["cp.cloudflare.com", "www.gstatic.com"], "/generate_204", 1) };
+    let (say, hear) = std::sync::mpsc::channel(); for host in hosts.iter().copied() { let (say, route) = (say.clone(), route.cloned()); std::thread::spawn(move || { let _ = say.send(page(route.as_ref(), host, path)); }); } drop(say);
+    let (mut why, mut good, mut refused) = (String::from("Nothing came back."), 0, 0); while let Ok(r) = hear.recv() { match r { Ok(()) => { good += 1; if good == need { return Ok(()); } } Err(e) => { if e.starts_with("The proxy answered 4") || e.contains("does not allow") { refused += 1; } why = e; } } }
+    Err(if refused > 1 && !why.contains("name or password") { format!("{PICKY}.") } else { why })
 }
 /// Does this proxy work, and does it leave encrypted connections alone? Asks a page made for such checks.
-/// Windows checks who answers, so a proxy that opens the encryption is found out.
-pub fn proves(kind: Kind, ip: Ipv4Addr, port: u16, wait: Duration) -> Result<(), String> {
-    const HOST: &str = "cp.cloudflare.com";
+/// Windows checks who answers, so a proxy that opens the encryption is found out. `page`: an ordinary one, or none for the page of the checks.
+pub fn proves(kind: Kind, ip: Ipv4Addr, port: u16, page: Option<&str>, wait: Duration) -> Result<(), String> {
+    let (host, path) = page.map_or(("cp.cloudflare.com", "/generate_204"), |p| (p, "/"));
     let bad = |e: io::Error| e.to_string();
     let mut s = TcpStream::connect_timeout(&(ip, port).into(), wait).map_err(bad)?;
     s.set_read_timeout(Some(wait)).and_then(|_| s.set_write_timeout(Some(wait))).map_err(bad)?;
     let r = Route { id: String::new(), kind, host: ip.to_string(), port, user: String::new(), password: String::new(), only: false, apps: HashSet::new(), places: Places::default() };
-    match kind { Kind::Socks => socks_ask(&mut s, HOST, 443, "", ""), Kind::Socks4 => socks4_ask(&mut s, HOST, 443, ""), Kind::Http => http_ask(&mut s, &r, HOST, 443), _ => return Err("not a proxy".into()) }.map_err(bad)?;
-    let mut t = encrypted_in(s, HOST, wait)?;
+    match kind { Kind::Socks => socks_ask(&mut s, host, 443, "", ""), Kind::Socks4 => socks4_ask(&mut s, host, 443, ""), Kind::Http => http_ask(&mut s, &r, host, 443), _ => return Err("not a proxy".into()) }.map_err(bad)?;
+    let mut t = encrypted_in(s, host, wait)?;
     t.set_read_timeout(Some(wait)).map_err(bad)?;
-    t.write_all(format!("HEAD /generate_204 HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(bad)?;
+    t.write_all(format!("HEAD {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(bad)?;
     let mut b = [0u8; 12];
     t.read_exact(&mut b).map_err(bad)?;
     if answered(&b) { Ok(()) } else { Err("wrong answer".into()) }
@@ -720,7 +726,7 @@ mod tests {
     /// cargo test -p whoisthere-core -- --ignored --nocapture pages_come_through_free_servers
     #[test] #[ignore = "asks the internet"]
     fn pages_come_through_free_servers() {
-        const PAGES: [&str; 5] = ["api.ipify.org", "www.google.com", "www.wikipedia.org", "github.com", "www.bbc.com"]; let ips: Vec<String> = PAGES.iter().map(|p| (*p, 443).to_socket_addrs().unwrap().find(|a| a.is_ipv4()).unwrap().ip().to_string()).collect();
+        const PAGES: [&str; 5] = ["www.bbc.com", "www.google.com", "www.python.org", "pcpiper.qudslab.com", "www.reddit.com"]; let ips: Vec<String> = PAGES.iter().map(|p| (*p, 443).to_socket_addrs().unwrap().find(|a| a.is_ipv4()).unwrap().ip().to_string()).collect();
         fn page(s: TcpStream, host: &str) -> bool { let Ok(mut t) = encrypted_in(s, host, Duration::from_secs(15)) else { return false }; let _ = t.set_read_timeout(Some(WAIT)); let mut b = [0u8; 12]; t.write_all(format!("HEAD / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: curl/8\r\nConnection: close\r\n\r\n").as_bytes()).is_ok() && t.read_exact(&mut b).is_ok() && answered(&b) }
         let (mut not, mut sums) = (vec![], [0, 0, 0]); let from = std::time::Instant::now();
         while not.len() < 4 && from.elapsed().as_secs() < 45 {
@@ -733,6 +739,19 @@ mod tests {
             println!("{:?} {} picked in {took:.1?}: before {a} of 10, now {b} of 10, a name by UDP: {} in {:.1?}", s.kind, s.country, name.is_some(), t.elapsed());
         }
         println!("before {}, now {} of {}", sums[0], sums[1], sums[2]);
+    }
+    /// A proxy that refuses ordinary sites is no internet, whatever it does with the test pages.
+    #[test]
+    fn a_picky_proxy_is_not_connected() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap(); let p = l.local_addr().unwrap().port();
+        std::thread::spawn(move || for c in l.incoming() { let mut c = c.unwrap(); let _ = head(&mut c, vec![]); let _ = c.write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n"); });
+        assert!(reaches(Some(&Route { kind: Kind::Http, ..route(p, "", true, &[]) })).unwrap_err().contains("only opens some sites"));
+    }
+    /// PCPIPER_WAY=<address>:<port of an HTTP proxy that only opens test pages>
+    #[test] #[ignore = "needs such a proxy"]
+    fn a_real_picky_proxy_is_found() {
+        let w: SocketAddr = std::env::var("PCPIPER_WAY").unwrap().parse().unwrap(); let IpAddr::V4(ip) = w.ip() else { panic!() }; println!("test page: {:?}", proves(Kind::Http, ip, w.port(), None, WAIT));
+        let r = reaches(Some(&Route { kind: Kind::Http, host: ip.to_string(), ..route(w.port(), "", true, &[]) })); println!("ordinary pages: {r:?}"); assert!(r.is_err());
     }
     #[test]
     fn finds_the_app_of_a_connection() {
