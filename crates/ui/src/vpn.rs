@@ -21,8 +21,8 @@ const WHAT: [(&str, &str, &str, &str, u16); 8] = [
 fn what(kind: &str) -> &'static (&'static str, &'static str, &'static str, &'static str, u16) { WHAT.iter().find(|w| w.0 == kind).unwrap_or(&WHAT[0]) }
 /// With fewer exits than this Tor often finds no way.
 const FEW: u64 = 5;
-/// So often a profile gets another free server by itself. After that the person decides.
-const TRIES: u8 = 3;
+/// So often a profile gets another free server by itself. After that Tor takes over.
+const TRIES: u8 = 2;
 const TIGHT: &str = "Windows only lets an administrator start a tunnel.";
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -121,7 +121,7 @@ impl Vpn {
             "try" => if let Some(e) = error { let n = self.all.iter().find(|p| p.id == rest).map(|p| p.name.clone()).unwrap_or_default(); cx.say(format!("{n} does not work: {e}")); },
             "test" => { if let Some(e) = &mut self.edit { e.testing = false; } let n = self.all.iter().find(|p| p.id == rest).map(|p| p.name.clone()).unwrap_or_default(); match (error, a) { (Some(e), _) => cx.say(e), (_, Answer::Json(v)) => cx.say(format!("{n} works. A connection took {} ms.", v["millis"])), _ => {} } }
             // Tried and good: now it becomes a profile and connects.
-            "pick" => { self.picks = None; if let Answer::Json(v) = a { if let Ok(s) = serde_json::from_value::<Server>(v) { if rest.is_empty() { self.take(cx, &s, true, None); } else if let Some(p) = self.all.iter().find(|p| p.id == rest && self.into.as_deref() == Some(rest)).cloned() { self.take(cx, &s, !p.on, Some(&p)); } } } else if let Some(e) = error { if !rest.is_empty() { self.moved.insert(rest.into(), TRIES); } cx.say(e); } self.into = None; cx.stale("vpn", "free"); }
+            "pick" => { self.picks = None; if let Answer::Json(v) = a { if let Ok(s) = serde_json::from_value::<Server>(v) { if rest.is_empty() { self.take(cx, &s, true, None); } else if let Some(p) = self.all.iter().find(|p| p.id == rest && self.into.as_deref() == Some(rest)).cloned() { self.take(cx, &s, !p.on, Some(&p)); } } } else if let Some(e) = error { if !rest.is_empty() { self.moved.insert(rest.into(), TRIES + 1); } let mine = rest.is_empty() || self.into.as_deref() == Some(rest); if !mine { return cx.stale("vpn", "free"); } if e.contains("no internet") { cx.say(e); } else { self.tor(cx); } } self.into = None; cx.stale("vpn", "free"); }
             "save" => { let (id, go) = rest.split_once(' ').unwrap_or((rest, "")); if let Some(e) = error { cx.say(e); } else { self.edit = None; self.chosen = id.into(); if go == "go" { self.run_next = id.into(); } } self.fresh(cx); }
             "remove" => { if let Some(e) = error { cx.say(e); } self.chosen.clear(); self.fresh(cx); }
             "renew" => cx.say(error.unwrap_or("New connections take a new way now.".into())),
@@ -136,7 +136,7 @@ impl Vpn {
         cx.every("vpn", "account", 3.0, || Job::Tool(json!({ "account": null })));
         // Free servers come and go. When one brings nothing any more, its profile gets another one by itself.
         for p in &self.all { if p.ready() && p.error.is_empty() { self.moved.remove(&p.id); } }
-        if self.linked && self.picks.is_none() && !self.free.good.is_empty() { if let Some(p) = self.all.iter().find(|p| p.free() && p.error.to_lowercase().contains("no internet c") && self.moved.get(&p.id).is_none_or(|n| *n < TRIES)).cloned() { *self.moved.entry(p.id.clone()).or_default() += 1; self.other(cx, &p); } }
+        if self.linked && self.picks.is_none() && !self.free.good.is_empty() { if let Some(p) = self.all.iter().find(|p| p.free() && p.error.to_lowercase().contains("no internet c") && self.moved.get(&p.id).is_none_or(|n| *n <= TRIES)).cloned() { let n = self.moved.entry(p.id.clone()).or_default(); *n += 1; if *n > TRIES { self.tor(cx); } else { self.other(cx, &p); } } }
         if !self.run_next.is_empty() { if let Some(p) = self.all.iter().find(|p| p.id == self.run_next && !p.on).cloned() { match self.lacks(&p) {
             None => { self.run_next.clear(); self.run(cx, &p, true); }
             Some(l) => { ui.again(0.4); cx.every("vpn", "ready", 0.5, || Job::Ways(json!({ "Ready": "State" }))); match self.ready.rows.iter().find(|q| q.id == l).map(|q| (q.work.is_some(), q.error.clone(), q.name.clone())) {
@@ -213,11 +213,16 @@ impl Vpn {
             } p.cut_top(self.sorted.order.len().div_ceil(n) as f32 * 62.0);
         }
         let h = ui.para(r(p.x + 2.0, p.y + 2.0, p.w - 4.0, 0.0), "Other people run these servers and can see which sites you open. Good for a blocked page, not for a password on a site without https.", 12.5, t.soft); p.cut_top(h + 14.0);
-        if self.picks.is_none() { if let Some(s) = pick { self.pick(cx, json!({ "first": [s.host, s.port], "kind": s.kind, "land": s.country, "any": true })); } else if let Some(land) = of { let kind = Some(KINDS[self.free_kind].0).filter(|k| !k.is_empty()); self.pick(cx, json!({ "land": land, "kind": kind })); } }
+        if self.picks.is_none() { if let Some(s) = pick { self.pick(cx, json!({ "first": [s.host, s.port], "kind": s.kind, "land": s.country, "any": true })); } else if let Some(land) = of { let kind = Some(KINDS[self.free_kind].0).filter(|k| !k.is_empty()); self.pick(cx, json!({ "land": land, "kind": kind, "any": true })); } }
         if let Some(s) = save { self.take(cx, &s, false, None); cx.say("Saved. Connect it from your profiles whenever you like."); } if over { ui.tip(&[("Only save it, connect later".into(), 0, false)]); }
     }
     /// Many of these servers are gone within minutes or open encrypted pages, so they are tried first and the first good one is taken.
     fn pick(&mut self, cx: &mut Cx, v: Value) { self.picks = Some(cx.now); self.ways(cx, "pick", json!({ "Pick": v })); }
+    /// No free server works, and the person wants to be connected: Tor does it, slower but with thousands of volunteers behind it.
+    fn tor(&mut self, cx: &mut Cx) {
+        cx.say("No free server works just now, so Tor connects you. It is slower, but it gets through."); if let Some(p) = self.all.iter().find(|p| p.kind == "Tor" && p.exit.is_empty() && !p.only).cloned() { if !p.on { self.run(cx, &p, true); } return; }
+        let id = number(); self.ways(cx, format!("save {id} go"), json!({ "Save": { "id": id, "name": "Tor", "kind": "Tor", "host": "", "port": 0, "user": "", "password": "", "exit": "", "file": null } }));
+    }
     /// The same profile with another server that works, from the same country if there is one.
     fn other(&mut self, cx: &mut Cx, p: &Profile) {
         let land = self.free.good.iter().find(|s| s.host == p.host).map(|s| s.country.clone()).or_else(|| self.sorted.flags.iter().find(|c| p.name == format!("Free, {}", name_of(c))).cloned());

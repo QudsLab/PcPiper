@@ -62,23 +62,45 @@ pub fn answer(d: Do) -> State {
 }
 /// The first server that works now and leaves encrypted pages alone. What does not goes to the end of the list. `land`: only this country, or with
 /// `else_any` the others after it. `not`: these are had already. `first`: this one before all others.
+/// Proxies of the list come first, then proxies of public lists: both are tried to the end. An OpenVPN server only shows after connecting whether it
+/// lets anything into the internet, and most free ones do not, so it is only taken when it was asked for.
 pub fn pick(land: Option<&str>, else_any: bool, kind: Option<Kind>, not: &[String], first: Option<(&str, u16)>) -> Res<Server> {
-    const LONG: Duration = Duration::from_secs(40); const TRIES: usize = 240;
-    let mut l: Vec<Server> = with(|a| a.state.good.iter().filter(|s| kind.is_none_or(|k| k == s.kind) && !not.contains(&s.host) && (else_any || land.is_none_or(|c| c == s.country))).cloned().collect());
-    if l.is_empty() { return Err("No server of this kind is in the list just now. Press Look again in a few minutes.".into()); }
-    // First the country, then those whose answer can be checked to the end, then the quick ones.
-    l.sort_by_key(|s| (first != Some((s.host.as_str(), s.port)), s.bad, land.is_some_and(|c| c != s.country), s.file, s.ms)); l.truncate(TRIES); if let Some(tell) = TELL.get() { tell(l.iter().map(|s| s.host.clone()).collect()); }
+    let fits = |s: &Server| kind.is_none_or(|k| k == s.kind) && !not.contains(&s.host) && (else_any || land.is_none_or(|c| c == s.country));
+    let (tunnels, mut l): (Vec<Server>, Vec<Server>) = with(|a| a.state.good.iter().filter(|s| fits(s)).cloned().collect::<Vec<_>>()).into_iter().partition(|s| s.kind == Kind::Ovpn);
+    let sort = |l: &mut Vec<Server>| l.sort_by_key(|s| (first != Some((s.host.as_str(), s.port)), s.bad, land.is_some_and(|c| c != s.country), s.ms)); sort(&mut l);
+    let mut tried = 0; if let Some(s) = race(l, &mut tried) { return Ok(s); }
+    // Without internet nobody answers, and that is not the fault of the servers.
+    if tried > 0 && crate::relay::reaches(None).is_err() { return Err("This computer has no internet just now.".into()); }
+    if kind != Some(Kind::Ovpn) {
+        let mut l: Vec<Server> = public().into_iter().filter(|s| fits(s)).collect(); l.sort_by_key(|s| land.is_some_and(|c| c != s.country));
+        if let Some(s) = race(l, &mut tried) { with(|a| { if !a.state.good.iter().any(|g| g.host == s.host && g.port == s.port) { a.state.good.push(s.clone()); a.state.turn += 1; } }); return Ok(s); }
+    }
+    if kind == Some(Kind::Ovpn) { let mut l = tunnels; sort(&mut l); if let Some(s) = race(l, &mut tried) { return Ok(s); } }
+    Err(if tried == 0 { "No server of this kind is in the list just now. Try another kind.".into() } else { format!("{tried} server{} tried and none lets safe pages through just now. Try another kind or country, or again in a few minutes.", if tried == 1 { " was" } else { "s were" }).into() })
+}
+/// Many at once, and the first that works is taken.
+fn race(mut l: Vec<Server>, tried: &mut usize) -> Option<Server> {
+    const LONG: Duration = Duration::from_secs(15); const TRIES: usize = 400; const ABREAST: usize = 32;
+    l.truncate(TRIES); if l.is_empty() { return None; } if let Some(tell) = TELL.get() { tell(l.iter().map(|s| s.host.clone()).collect()); }
     let many = l.len(); let l = std::sync::Arc::new(l); let (next, over) = (std::sync::Arc::new(AtomicUsize::new(0)), std::sync::Arc::new(AtomicBool::new(false))); let (say, hear) = std::sync::mpsc::channel(); let from = std::time::Instant::now();
-    for _ in 0..AT_ONCE.min(many) {
+    for _ in 0..ABREAST.min(many) {
         let (l, next, over, say) = (l.clone(), next.clone(), over.clone(), say.clone());
         let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || while !over.load(Relaxed) { let i = next.fetch_add(1, Relaxed); let Some(s) = l.get(i) else { break }; let ok = works(s); if say.send((i, ok)).is_err() { break; } });
     } drop(say);
     let (mut bad, mut good) = (HashSet::new(), None);
     while let Ok((i, ok)) = hear.recv_timeout(LONG.saturating_sub(from.elapsed())) { if ok { good = Some(l[i].clone()); break; } bad.insert((l[i].host.clone(), l[i].port)); } over.store(true, Relaxed);
-    // Without internet nobody answers, and that is not the fault of the servers.
-    if good.is_none() && crate::relay::reaches(None).is_err() { return Err("This computer has no internet just now.".into()); }
-    if !bad.is_empty() { with(|a| { for s in &mut a.state.good { s.bad |= bad.contains(&(s.host.clone(), s.port)); } a.state.turn += 1; a.bad.extend(bad.iter().cloned().map(|b| (b, now()))); }); }
-    good.ok_or_else(|| format!("{} server{} tried and none lets safe pages through just now. Try another kind or country, or again in a few minutes.", bad.len(), if bad.len() == 1 { " was" } else { "s were" }).into())
+    *tried += bad.len(); if !bad.is_empty() { with(|a| { for s in &mut a.state.good { s.bad |= bad.contains(&(s.host.clone(), s.port)); } a.state.turn += 1; a.bad.extend(bad.into_iter().map(|b| (b, now()))); }); }
+    good
+}
+/// Proxies of the public lists that were tried shortly before by those who make them, the lists in turns. Of the long lists hardly one in two hundred
+/// works, of these one in ten or twenty (measured on 31 December 2026).
+fn public() -> Vec<Server> {
+    const BEST: [(&str, u8, &str); 8] = [("stormsia/proxy-list", 2, "socks5.txt"), ("solproxy/sol-free-proxy-list", 0, "http.txt"), ("proxygenerator1/ProxyGenerator", 2, "Stable/socks5.txt"), ("proxmint/free-proxy-list", 2, "proxies/socks5.txt"), ("Thordata/awesome-free-proxy-list", 2, "proxies/socks5.txt"), ("NikolaiT/free-proxy-list", 2, "proxies/socks5_working.txt"), ("proxygenerator1/ProxyGenerator", 0, "Stable/http.txt"), ("6yyn/free-proxy-list", 0, "http.txt")];
+    let (say, hear) = std::sync::mpsc::channel(); for (i, (repo, n, path)) in BEST.into_iter().enumerate() { let say = say.clone(); std::thread::spawn(move || { let l: Vec<Key> = text(&format!("https://raw.githubusercontent.com/{repo}/HEAD/{path}")).map(|t| t.lines().filter_map(|l| address(l, n)).collect()).unwrap_or_default(); let _ = say.send((i, l)); }); } drop(say);
+    // A slow list is not waited for.
+    let from = std::time::Instant::now(); let mut by: [Vec<Key>; 8] = Default::default(); while let Ok((i, l)) = hear.recv_timeout(Duration::from_secs(6).saturating_sub(from.elapsed())) { by[i] = l; }
+    let bad = with(|a| a.bad.clone()); let mut seen = HashSet::new(); let most = by.iter().map(Vec::len).max().unwrap_or(0);
+    (0..most).flat_map(|i| by.iter().filter_map(move |l| l.get(i))).filter(|k| k.0 < 3 && seen.insert((k.1, k.2)) && !bad.contains_key(&(k.1.to_string(), k.2))).map(|k| Server { kind: KINDS[k.0 as usize].1, host: k.1.to_string(), port: k.2, country: geo::country(k.1.into()).into(), ms: 999, file: false, config: None, bad: false }).collect()
 }
 fn works(s: &Server) -> bool {
     let Ok(ip) = s.host.parse::<Ipv4Addr>() else { return false };
@@ -128,28 +150,30 @@ fn from_account() -> bool {
     with(|a| { a.asked = now(); if l.is_empty() { a.state.error = why.into(); return false; } let t = now(); a.bad.retain(|_, at| t - *at < 900); let mut l = l; for s in &mut l { s.bad = a.bad.contains_key(&(s.host.clone(), s.port)); }
         a.state.error.clear(); (a.state.done, a.state.total, a.state.found) = (l.len(), l.len(), l.len()); if a.state.good != l { a.state.good = l; a.state.turn += 1; } a.state.when = now(); true })
 }
+/// Fetches the public lists.
+fn gather() {
+    static ONE: Mutex<()> = Mutex::new(()); let _one = ONE.lock().unwrap_or_else(|e| e.into_inner()); if with(|a| now() - a.fetched <= FRESH && !a.seen.is_empty()) { return; }
+    with(|a| { a.seen.clear(); a.files.clear(); a.state.found = 0; for s in &mut a.state.sources { (s.count, s.error) = (None, String::new()); } });
+    let l: Vec<_> = lines().enumerate().collect();
+    many(&l, 8, |(i, (repo, files))| {
+        let (mut here, mut trouble) = (HashSet::new(), String::new());
+        for (kind, path) in files {
+            let n = KINDS.iter().position(|k| k.0 == *kind).unwrap() as u8;
+            match text(&format!("https://raw.githubusercontent.com/{repo}/HEAD/{}", path.replace(' ', "%20"))) {
+                Ok(t) if n == 3 => for (key, file) in t.lines().filter_map(gate) { with(|a| { a.files.entry(key).or_insert(file); }); here.insert(key); },
+                Ok(t) => here.extend(t.lines().filter_map(|l| address(l, n))),
+                Err(e) => trouble = e.to_string(),
+            }
+        }
+        with(|a| { for k in &here { *a.seen.entry(*k).or_default() += 1; } a.state.found = a.seen.len(); let s = &mut a.state.sources[*i]; s.count = Some(here.len()); if here.is_empty() { s.error = if trouble.is_empty() { "Nothing useful in it".into() } else { trouble }; } });
+        true
+    });
+    if !STOP.load(Relaxed) { with(|a| a.fetched = now()); }
+}
 fn find() {
     if from_account() { return; }
     with(|a| { a.state.now = "lists"; a.state.good.clear(); a.state.turn += 1; });
-    if with(|a| now() - a.fetched > FRESH || a.seen.is_empty()) {
-        with(|a| { a.seen.clear(); a.files.clear(); a.state.found = 0; for s in &mut a.state.sources { (s.count, s.error) = (None, String::new()); } });
-        let l: Vec<_> = lines().enumerate().collect();
-        many(&l, 8, |(i, (repo, files))| {
-            let (mut here, mut trouble) = (HashSet::new(), String::new());
-            for (kind, path) in files {
-                let n = KINDS.iter().position(|k| k.0 == *kind).unwrap() as u8;
-                match text(&format!("https://raw.githubusercontent.com/{repo}/HEAD/{}", path.replace(' ', "%20"))) {
-                    Ok(t) if n == 3 => for (key, file) in t.lines().filter_map(gate) { with(|a| { a.files.entry(key).or_insert(file); }); here.insert(key); },
-                    Ok(t) => here.extend(t.lines().filter_map(|l| address(l, n))),
-                    Err(e) => trouble = e.to_string(),
-                }
-            }
-            with(|a| { for k in &here { *a.seen.entry(*k).or_default() += 1; } a.state.found = a.seen.len(); let s = &mut a.state.sources[*i]; s.count = Some(here.len()); if here.is_empty() { s.error = if trouble.is_empty() { "Nothing useful in it".into() } else { trouble }; } });
-            true
-        });
-        if STOP.load(Relaxed) { return; }
-        with(|a| a.fetched = now());
-    }
+    if with(|a| now() - a.fetched > FRESH || a.seen.is_empty()) { gather(); if STOP.load(Relaxed) { return; } }
     // What many lists name is more likely to be there. The kinds take turns.
     let mut by: [Vec<(u16, Key)>; 4] = Default::default();
     with(|a| for (k, n) in &a.seen { by[k.0 as usize].push((*n, *k)); });

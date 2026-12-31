@@ -431,12 +431,14 @@ pub fn dial(route: Option<&Route>, app: &str, host: &str, port: u16) -> Result<T
 /// Does the internet come through this way? With none: does it come at all? Two pages that are made for such checks are asked, with encryption,
 /// because a proxy or a tunnel can take a connection and never bring anything back, or bring plain pages and open the encrypted ones.
 pub fn reaches(route: Option<&Route>) -> Result<(), String> {
-    let page = |host: &str| -> Result<(), String> {
+    fn page(route: Option<&Route>, host: &str) -> Result<(), String> {
         let bad = |e: io::Error| e.to_string(); let mut t = encrypted(dial(route, "check", host, 443)?, host)?; t.set_read_timeout(Some(WAIT)).map_err(bad)?;
         t.write_all(format!("HEAD /generate_204 HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(bad)?;
         let mut b = [0u8; 12]; t.read_exact(&mut b).map_err(|_| "Nothing came back.".to_string())?; if &b[8..] == b" 204" { Ok(()) } else { Err("Another page answered.".into()) }
-    };
-    page("cp.cloudflare.com").or_else(|why| page("www.gstatic.com").map_err(|_| why))
+    }
+    // Both at once: a dead way is found out in half the time.
+    let (say, hear) = std::sync::mpsc::channel(); for host in ["cp.cloudflare.com", "www.gstatic.com"] { let (say, route) = (say.clone(), route.cloned()); std::thread::spawn(move || { let _ = say.send(page(route.as_ref(), host)); }); } drop(say);
+    let mut why = String::from("Nothing came back."); while let Ok(r) = hear.recv() { match r { Ok(()) => return Ok(()), Err(e) => why = e } } Err(why)
 }
 /// Does this proxy work, and does it leave encrypted connections alone? Asks a page made for such checks.
 /// Windows checks who answers, so a proxy that opens the encryption is found out.

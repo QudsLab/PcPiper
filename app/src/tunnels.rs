@@ -373,4 +373,27 @@ mod tests {
         let cards: Vec<_> = lan::cards().into_iter().filter(|c| c.2.is_some()).collect(); let mut good = 0; for (i, c) in cards.iter().enumerate() { let id = format!("card{i}"); save(&id, Kind::Card, &c.0, 0); answer(Do::Run { id: id.clone(), on: true }).unwrap(); let t = Instant::now(); while line(&id)["percent"] == 95 && t.elapsed().as_secs() < 5 { std::thread::sleep(Duration::from_millis(200)); } good += (line(&id)["percent"] == 100) as u8; if i > 0 { assert_eq!(line(&format!("card{}", i - 1))["on"], false, "one for everything"); } }
         assert!(good > 0); close(); assert_eq!(format!("{before:?}"), format!("{:?}", proxy::read()));
     }
+    /// As a person does it: there is no proxy in the list, one press, and the internet has to come through. Three times.
+    /// PCPIPER_DATA=<empty folder> cargo test -p pcpiper-native -- --ignored --nocapture one_press_is_enough
+    #[test]
+    #[ignore = "asks strangers' servers in the internet"]
+    fn one_press_is_enough() {
+        assert!(std::env::var_os("PCPIPER_DATA").is_some()); answer(Do::System { on: false }).unwrap(); let (mut had, mut good) = (vec![], 0);
+        for n in 0..3 {
+            let t = Instant::now(); let v = match answer(Do::Pick { land: None, any: true, kind: None, not: had.clone(), first: None }) { Ok(v) => v, Err(e) => { println!("none after {:?}: {e}", t.elapsed()); continue; } }; let found = t.elapsed();
+            let (host, id) = (v["host"].as_str().unwrap().to_string(), format!("p{n}")); had.push(host.clone());
+            answer(Do::Save { id: id.clone(), name: "Free server".into(), kind: serde_json::from_value(v["kind"].clone()).unwrap(), host, port: v["port"].as_u64().unwrap() as u16, user: String::new(), password: None, exit: String::new(), file: None, places: None }).unwrap(); answer(Do::Run { id: id.clone(), on: true }).unwrap();
+            let line = || answer(Do::State).unwrap()["all"].as_array().unwrap().iter().find(|l| l["id"] == id.as_str()).unwrap().clone(); while line()["percent"] == 95 && t.elapsed().as_secs() < 90 { std::thread::sleep(Duration::from_millis(200)); }
+            let l = line(); println!("{} {} found after {found:?}, {}% after {:?} {}", v["kind"], v["country"], l["percent"], t.elapsed(), l["error"]); good += (l["percent"] == 100) as u8; answer(Do::Run { id, on: false }).unwrap();
+        }
+        close(); assert!(good >= 2, "{good} of 3");
+    }
+    #[test]
+    #[ignore = "asks the Tor network"]
+    fn tor_brings_the_internet() {
+        assert!(std::env::var_os("PCPIPER_DATA").is_some()); answer(Do::System { on: false }).unwrap(); let t = Instant::now();
+        answer(Do::Save { id: "tor".into(), name: "Tor".into(), kind: Kind::Tor, host: String::new(), port: 0, user: String::new(), password: None, exit: String::new(), file: None, places: None }).unwrap(); answer(Do::Run { id: "tor".into(), on: true }).unwrap();
+        let line = || answer(Do::State).unwrap()["all"][0].clone(); while line()["percent"].as_u64() < Some(100) && line()["on"] == true && t.elapsed().as_secs() < 100 { std::thread::sleep(Duration::from_millis(500)); }
+        let l = line(); println!("Tor: {}% after {:?} {} {}", l["percent"], t.elapsed(), l["says"], l["error"]); let ok = l["percent"] == 100; close(); assert!(ok);
+    }
 }
