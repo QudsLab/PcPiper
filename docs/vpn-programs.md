@@ -17,7 +17,7 @@ PcPiper uses a file only when it is the one of its maker, and shows how it knows
 
 | Program | From | Checked by |
 | --- | --- | --- |
-| WireGuard | download.wireguard.com | the published SHA-256, and the signature of WireGuard LLC |
+| WireGuard | download.wireguard.com | the published BLAKE2b checksum, and the signature of WireGuard LLC |
 | OpenVPN | swupdate.openvpn.org | the signature of OpenVPN Inc. |
 | Windows Packet Filter | github.com/wiresock | the SHA-256 that GitHub lists, and a valid signature |
 | Visual C++ files | aka.ms | the signature of Microsoft |

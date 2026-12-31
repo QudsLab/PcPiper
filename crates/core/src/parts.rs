@@ -170,7 +170,7 @@ fn brought(w: Fit, dir: &Path) -> Res<(PathBuf, File)> {
     let word = official(w.id(), std::env::consts::OS, fetch::processor()).ok_or("There is no official version for this kind of computer.")?;
     let (got, by) = match w {
         Fit::Ovpn => { let (url, name) = newest_ovpn(&page("https://swupdate.openvpn.org/community/releases/").or_else(|_| page("https://openvpn.net/community/"))?, word).ok_or("openvpn.net shows no installer for this kind of computer now.")?; (load(&url, &dir.join(name), None)?, "OpenVPN") }
-        Fit::Wire => { let (sum, name) = newest_guard(&page(&format!("{GUARD}latest.sig"))?, word).ok_or("wireguard.com shows no installer for this kind of computer now.")?; (load(&format!("{GUARD}{name}"), &dir.join(&name), Some(&sum))?, "WireGuard LLC") }
+        Fit::Wire => { let (sum, name) = newest_guard(&page(&format!("{GUARD}latest.sig"))?, word).ok_or("wireguard.com shows no installer for this kind of computer now.")?; (load(&format!("{GUARD}{name}"), &dir.join(&name), Some(&format!("{B2}{sum}")))?, "WireGuard LLC") }
         Fit::Driver => { let a = release("wiresock", "ndisapi", &format!(".{word}.msi"))?; (load(&a.url, &dir.join(&a.name), Some(&a.sum))?, "") }
         Fit::Runtime => { let word = word.to_lowercase(); (load(&format!("https://aka.ms/vc14/vc_redist.{word}.exe"), &dir.join("vc_redist.exe"), None)?, "Microsoft Corporation") }
     };
@@ -179,6 +179,25 @@ fn brought(w: Fit, dir: &Path) -> Res<(PathBuf, File)> {
     says(&format!("Signed by {who}")); Ok(got)
 }
 const GUARD: &str = "https://download.wireguard.com/windows-client/";
+/// In front of a sum that is not a SHA-256: WireGuard publishes BLAKE2b with 256 bits, which has the same length.
+const B2: &str = "blake2b ";
+/// BLAKE2b with 256 bits and without a key (RFC 7693).
+fn blake2b(all: &[u8]) -> String {
+    const IV: [u64; 8] = [0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1, 0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179];
+    const ORDER: [[usize; 16]; 10] = [[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15], [14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3], [11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4], [7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8], [9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13], [2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9], [12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11], [13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10], [6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5], [10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]];
+    const MIX: [[usize; 4]; 8] = [[0, 4, 8, 12], [1, 5, 9, 13], [2, 6, 10, 14], [3, 7, 11, 15], [0, 5, 10, 15], [1, 6, 11, 12], [2, 7, 8, 13], [3, 4, 9, 14]];
+    let mut h = IV; h[0] ^= 0x0101_0020; let n = all.len().div_ceil(128).max(1);
+    for i in 0..n {
+        let part = &all[i * 128..all.len().min((i + 1) * 128)]; let mut b = [0u8; 128]; b[..part.len()].copy_from_slice(part); let m: Vec<u64> = b.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap_or_default())).collect();
+        let mut v = [0u64; 16]; v[..8].copy_from_slice(&h); v[8..].copy_from_slice(&IV); v[12] ^= (i * 128 + part.len()) as u64; if i + 1 == n { v[14] = !v[14]; }
+        for round in 0..12 { let s = &ORDER[round % 10]; for (k, [a, b, c, d]) in MIX.into_iter().enumerate() {
+            v[a] = v[a].wrapping_add(v[b]).wrapping_add(m[s[2 * k]]); v[d] = (v[d] ^ v[a]).rotate_right(32); v[c] = v[c].wrapping_add(v[d]); v[b] = (v[b] ^ v[c]).rotate_right(24);
+            v[a] = v[a].wrapping_add(v[b]).wrapping_add(m[s[2 * k + 1]]); v[d] = (v[d] ^ v[a]).rotate_right(16); v[c] = v[c].wrapping_add(v[d]); v[b] = (v[b] ^ v[c]).rotate_right(63);
+        } }
+        for k in 0..8 { h[k] ^= v[k] ^ v[k + 8]; }
+    }
+    h[..4].iter().flat_map(|w| w.to_le_bytes()).map(|b| format!("{b:02x}")).collect()
+}
 /// Checksum and name of the newest installer, from the list of its makers.
 fn newest_guard(list: &str, word: &str) -> Option<(String, String)> {
     list.lines().filter_map(|l| l.split_once("  ")).filter(|(s, n)| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()) && n.trim().strip_prefix(&format!("wireguard-{word}-")).and_then(|n| n.strip_suffix(".msi")).is_some_and(plain)).max_by_key(|(_, n)| numbers(n.trim().rsplit('-').next().unwrap_or(""))).map(|(s, n)| (s.into(), n.trim().into()))
@@ -263,7 +282,8 @@ fn load(url: &str, to: &Path, sum: Option<&str>) -> Res<(PathBuf, File)> {
     if let Some(sum) = sum {
         let mut all = Vec::with_capacity(done as usize);
         held.read_to_end(&mut all)?;
-        if !fetch::sha256(&all).eq_ignore_ascii_case(sum) { return Err("The file is not the one its maker published, so it was thrown away.".into()); }
+        let is = match sum.strip_prefix(B2) { Some(s) => blake2b(&all).eq_ignore_ascii_case(s), None => fetch::sha256(&all).eq_ignore_ascii_case(sum) };
+        if !is { return Err("The file is not the one its maker published, so it was thrown away.".into()); }
     }
     Ok((to.into(), held))
 }
@@ -351,6 +371,7 @@ mod tests {
         let list = format!("untrusted comment: x\nRWRN==\n{s}  wireguard-amd64-1.9.1.msi\n{}  wireguard-amd64-1.10.0.msi\n{s}  wireguard-arm64-2.0.msi\n{s}  wireguard-amd64-9/../x.msi\n", "c".repeat(64));
         assert_eq!(newest_guard(&list, "amd64").unwrap(), ("c".repeat(64), "wireguard-amd64-1.10.0.msi".to_string()));
         assert_eq!(newest_guard("<html>", "amd64"), None);
+        let long: Vec<u8> = (0..1000).map(|i| (i % 251) as u8).collect(); assert_eq!((blake2b(b"").as_str(), blake2b(&long[..128]).as_str(), blake2b(&long).as_str()), ("0e5751c026e543b2e8ab2eb06099daa1d1e5df47778f7787faab45cdf12fe3a8", "c3582f71ebb2be66fa5dd750f80baae97554f3b015663c8be377cfcb2488c1d1", "b372d0608f720c8c3dd41e9c8eecb10143b41abe520b616607e754bf79c08331"));
         let j = |url: &str| format!(r#"{{"tag_name":"v2.12.0","assets":[{{"name":"ProxiFyre-v2.12.0-x64.zip.sha256"}},{{"name":"ProxiFyre-v2.12.0-x64.zip","browser_download_url":"{url}","digest":"sha256:{s}"}}]}}"#);
         assert_eq!(asset(&j("https://good/x"), "https://good/", "-x64.zip").unwrap().version, "2.12.0");
         assert!(asset(&j("https://bad/x"), "https://good/", "-x64.zip").is_err() && asset(&j("https://good/x"), "https://good/", "-ARM64.zip").is_err());

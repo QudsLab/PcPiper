@@ -1,5 +1,5 @@
 {
- "version": "0.0.4",
+ "version": "0.0.7",
  "pictures": [
   {
    "name": "traffic",
@@ -123,8 +123,8 @@
    "title": "VPN",
    "about": "Tor, WireGuard, OpenVPN or a proxy, for the apps you choose.",
    "sha256": {
-    "dark": "c9e7324b597242789a379a41d63c841be720ac0d6c0fcaba63a4737b36287450",
-    "light": "cd091f0195481c09a129523b0947d41e3d129a4cae3d6e0b0dfad971adb89eb8"
+    "dark": "90db9bf3b4586a1e3f32270486a376219b8a5520d52bbd63ddf62d6935fed87d",
+    "light": "9ccdb1db774b5e36c30b2edb0e41e5c8934f4196513c5683af37cfb90a7866f0"
    },
    "dark": "dark/vpn.webp",
    "width": 2560,
