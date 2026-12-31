@@ -428,13 +428,15 @@ pub fn dial(route: Option<&Route>, app: &str, host: &str, port: u16) -> Result<T
     }.map_err(|e| if let Some(m) = e.get_ref() { m.to_string() } else { said(e) })?;
     Ok(s)
 }
+/// The certificate was checked before, so any answer is one of the real page. Many good proxies get a 403 there, because too many people use them.
+fn answered(b: &[u8; 12]) -> bool { b.starts_with(b"HTTP/1.") && b[8] == b' ' && b[9..].iter().all(u8::is_ascii_digit) }
 /// Does the internet come through this way? With none: does it come at all? Two pages that are made for such checks are asked, with encryption,
 /// because a proxy or a tunnel can take a connection and never bring anything back, or bring plain pages and open the encrypted ones.
 pub fn reaches(route: Option<&Route>) -> Result<(), String> {
     fn page(route: Option<&Route>, host: &str) -> Result<(), String> {
         let bad = |e: io::Error| e.to_string(); let mut t = encrypted(dial(route, "check", host, 443)?, host)?; t.set_read_timeout(Some(WAIT)).map_err(bad)?;
         t.write_all(format!("HEAD /generate_204 HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(bad)?;
-        let mut b = [0u8; 12]; t.read_exact(&mut b).map_err(|_| "Nothing came back.".to_string())?; if &b[8..] == b" 204" { Ok(()) } else { Err("Another page answered.".into()) }
+        let mut b = [0u8; 12]; t.read_exact(&mut b).map_err(|_| "Nothing came back.".to_string())?; if answered(&b) { Ok(()) } else { Err("Another page answered.".into()) }
     }
     // Both at once: a dead way is found out in half the time.
     let (say, hear) = std::sync::mpsc::channel(); for host in ["cp.cloudflare.com", "www.gstatic.com"] { let (say, route) = (say.clone(), route.cloned()); std::thread::spawn(move || { let _ = say.send(page(route.as_ref(), host)); }); } drop(say);
@@ -454,7 +456,7 @@ pub fn proves(kind: Kind, ip: Ipv4Addr, port: u16, wait: Duration) -> Result<(),
     t.write_all(format!("HEAD /generate_204 HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n").as_bytes()).map_err(bad)?;
     let mut b = [0u8; 12];
     t.read_exact(&mut b).map_err(bad)?;
-    if &b[8..] == b" 204" { Ok(()) } else { Err("wrong answer".into()) }
+    if answered(&b) { Ok(()) } else { Err("wrong answer".into()) }
 }
 fn socks_ask(s: &mut TcpStream, host: &str, port: u16, user: &str, password: &str) -> io::Result<()> {
     let no = |m: &str| Err(io::Error::other(m.to_string()));
