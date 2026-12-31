@@ -266,11 +266,12 @@ fn looks() {
     loop {
         let (due, whole) = { let mut g = all(); let Some(a) = g.as_mut() else { return }; if a.on.is_empty() && a.wire.is_none() { a.looks = false; return; }
             if a.profiles.iter().any(|p| p.kind == Kind::Ovpn && a.on.contains(&p.id)) { a.tunnel_news(); }
-            let now = Instant::now(); let up = a.up(); a.health.retain(|id, _| up.iter().any(|u| u.0 == *id)); for u in &up { a.health.entry(u.0.clone()).or_insert_with(Health::new); } (up.into_iter().filter(|u| a.health[&u.0].next <= now).collect::<Vec<_>>(), a.wire.as_ref().is_some_and(|w| w.whole)) };
+            let now = Instant::now(); let up = a.up(); if let Some(r) = &a.relay { for (id, h) in &mut a.health { if h.good && r.stuck(id) && h.next > now && h.next - now < Duration::from_secs(25) { h.next = now; } } } a.health.retain(|id, _| up.iter().any(|u| u.0 == *id)); for u in &up { a.health.entry(u.0.clone()).or_insert_with(Health::new); } (up.into_iter().filter(|u| a.health[&u.0].next <= now).collect::<Vec<_>>(), a.wire.as_ref().is_some_and(|w| w.whole)) };
         let r: Vec<(String, Option<Instant>, Result<(), String>)> = std::thread::scope(|s| { let l: Vec<_> = due.iter().map(|(id, route)| { let since = all().as_ref().and_then(|a| a.health.get(id).map(|h| h.since)); (id.clone(), since, s.spawn(move || reaches(route.as_ref()))) }).collect(); l.into_iter().map(|(id, t, h)| (id, t, h.join().unwrap_or(Err("The check broke off.".into())))).collect() });
         for (id, since, r) in r {
             let mut g = all(); let Some(a) = g.as_mut() else { return }; let Some(h) = a.health.get_mut(&id).filter(|h| Some(h.since) == since) else { continue }; let now = Instant::now();
-            match r { Ok(()) => { (h.good, h.ever, h.fails) = (true, true, 0); h.next = now + Duration::from_secs(30); continue; } Err(_) => { h.good = false; h.fails += 1; h.next = now + Duration::from_secs(4); } }
+            // The page of the check may come while everything else is lost.
+            let r = if r.is_ok() && a.relay.as_ref().is_some_and(|r| r.stuck(&id)) { Err(NOTHING.to_string()) } else { r }; match r { Ok(()) => { (h.good, h.ever, h.fails) = (true, true, 0); h.next = now + Duration::from_secs(30); continue; } Err(_) => { h.good = false; h.fails += 1; h.next = now + Duration::from_secs(4); } }
             // Tor may need a few circuits until one works.
             let slow = a.profiles.iter().any(|p| p.id == id && p.kind == Kind::Tor); if h.ever || h.fails < 2 || h.since.elapsed() < Duration::from_secs(if slow { 60 } else { 15 }) { continue; }
             let ours: Vec<String> = a.tunnels.values().map(|t| t.ip.clone()).chain(a.wire.iter().map(|w| w.ip.clone())).collect();

@@ -104,6 +104,8 @@ impl Relay {
     fn cut(&self) { for (_, two) in lock(&self.0.open).drain() { for s in two { let _ = s.shutdown(Shutdown::Both); } } }
     /// Newest first.
     pub fn trips(&self) -> Vec<Trip> { lock(&self.0.trips).iter().rev().cloned().collect() }
+    /// The last connections through this profile, in the last seconds, to several servers, all brought nothing.
+    pub fn stuck(&self, id: &str) -> bool { let t = lock(&self.0.trips); let l: Vec<&Trip> = t.iter().rev().filter(|t| t.route == id && !(t.open && t.rx == 0)).take(5).collect(); l.len() >= 4 && l.iter().all(|t| !t.error.is_empty() && t.ts + 45 >= now()) && l.iter().map(|t| &t.host).collect::<HashSet<_>>().len() >= 3 }
     /// What went through for each app since the last time.
     pub fn carried(&self) -> Vec<Carried> { std::mem::take(&mut *lock(&self.0.carried)).into_iter().map(|((pid, app, remote, port), (ip, rx, tx))| Carried { pid, app, remote, ip, port, rx, tx }).collect() }
 }
@@ -132,7 +134,7 @@ fn serve(s: &Arc<Shared>, mut c: TcpStream) -> io::Result<()> {
     let mut b = [0u8; 1];
     c.read_exact(&mut b)?;
     let mut named = None;
-    let (how, host, port) = if b[0] == 5 { let (h, p, n) = socks_asked(&mut c, &lock(&s.key).clone())?; named = n; (From::Socks, h, p) } else {
+    let (how, host, port) = if b[0] == 5 { let (h, p, n, udp) = socks_asked(&mut c, &lock(&s.key).clone())?; if udp { return names(s, c, n); } named = n; (From::Socks, h, p) } else {
         let t = head(&mut c, b.to_vec())?;
         let (first, rest) = t.split_once("\r\n").ok_or(io::ErrorKind::InvalidData)?;
         let mut w = first.split(' ');
@@ -160,25 +162,37 @@ fn serve(s: &Arc<Shared>, mut c: TcpStream) -> io::Result<()> {
     // An app may not reach this relay through itself: that would never end.
     let own = |h: &str, p: u16| p == s.port && (h == "localhost" || h.parse::<IpAddr>().is_ok_and(|i| i.is_loopback()));
     let plain_proxy = matches!((&how, &route), (From::Plain { .. }, Some(r)) if matches!(r.kind, Kind::Http | Kind::Https));
-    let made = if own(&host, port) || route.as_ref().is_some_and(|r| own(&r.host, r.port)) { Err("This would go round in circles.".into()) }
+    let circle = own(&host, port) || route.as_ref().is_some_and(|r| own(&r.host, r.port));
+    // Free proxies drop many connections. So the app is told "connected" first, and what it says is brought to the server again if nothing comes back.
+    let shaky = route.as_ref().filter(|r| !circle && matches!(r.kind, Kind::Http | Kind::Https | Kind::Socks | Kind::Socks4));
+    let (mut said, mut first, mut told, mut sent) = (vec![], vec![], false, 0);
+    let made = if let (Some(r), false) = (shaky, plain_proxy) {
+        if !matches!(how, From::Plain { .. }) { granted(&how, &mut c)?; told = true; said = begins(&mut c)?; }
+        let hello = is_hello(&said); let by_name = if host.parse::<IpAddr>().is_ok() { server_name(&said) } else { None };
+        // An app that is led here from outside only gives an address, and many proxies want the name.
+        let ways = match by_name { Some(n) => [n.clone(), host.clone(), n], None => [host.clone(), host.clone(), host.clone()] };
+        one_of(r, &app, &ways, port, if hello { &said } else { &[] }).map(|(o, f)| { first = f; if hello { sent = said.len(); said.clear(); } o })
+    } else if circle || route.as_ref().is_some_and(|r| own(&r.host, r.port)) { Err("This would go round in circles.".into()) }
         else if plain_proxy { enter(route.as_ref().unwrap()) } else { dial(route.as_ref(), &app, &host, port) };
     let mut out = match made {
         Ok(o) => o,
         Err(e) => {
             change(&|t| { t.open = false; t.error = e.clone(); });
+            if told { let _ = c.shutdown(Shutdown::Both); return Ok(()); }
             // Never "try it without me": the app would go straight.
             return match how { From::Socks => c.write_all(&[5, 5, 0, 1, 0, 0, 0, 0, 0, 0]), _ => c.write_all(format!("HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{e}", e.len()).as_bytes()) };
         }
     };
     match how {
-        From::Socks => c.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0])?,
-        From::Connect => c.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")?,
+        From::Socks | From::Connect => if !told { granted(&how, &mut c)? },
         From::Plain { method, path, rest } => { let r = route.as_ref().filter(|_| plain_proxy); out.write_all(format!("{method} {}{path} HTTP/1.1\r\n{rest}{}Connection: close\r\n\r\n", if r.is_some() { format!("http://{}", joined(&host, port)) } else { String::new() }, r.map_or(String::new(), login)).as_bytes())? }
     }
     for x in [&c, &out] { x.set_read_timeout(None)?; x.set_write_timeout(None)?; }
     lock(&s.open).insert(id, [c.try_clone()?, out.try_clone()?]);
     let ip = match &route { Some(r) if matches!(r.kind, Kind::Tor | Kind::Https) => String::new(), _ => out.peer_addr().map_or(String::new(), |a| net::plain(a.ip()).to_string()) };
     let meter = Arc::new(Meter { s: s.clone(), id, key: (pid, app, host, port), ip });
+    if sent > 0 { meter.count(sent, false); } if !said.is_empty() { out.write_all(&said)?; meter.count(said.len(), false); }
+    if !first.is_empty() { c.write_all(&first)?; meter.count(first.len(), true); }
     let (mut c2, mut out2, m) = (c.try_clone()?, out.try_clone()?, meter.clone());
     let back = std::thread::Builder::new().stack_size(256 * 1024).spawn(move || pump(&mut out2, &mut c2, &m, true));
     pump(&mut c, &mut out, &meter, false);
@@ -189,16 +203,85 @@ fn serve(s: &Arc<Shared>, mut c: TcpStream) -> io::Result<()> {
 }
 
 struct Meter { s: Arc<Shared>, id: u64, key: (u32, String, String, u16), ip: String }
+impl Meter { fn count(&self, n: usize, received: bool) {
+    let add = |rx: &mut u64, tx: &mut u64| if received { *rx += n as u64 } else { *tx += n as u64 };
+    if let Some(t) = lock(&self.s.trips).iter_mut().rev().find(|t| t.id == self.id) { add(&mut t.rx, &mut t.tx); }
+    let mut c = lock(&self.s.carried); let e = c.entry(self.key.clone()).or_insert_with(|| (self.ip.clone(), 0, 0)); add(&mut e.1, &mut e.2);
+} }
+fn granted(how: &From, c: &mut TcpStream) -> io::Result<()> { if matches!(how, From::Socks) { c.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]) } else { c.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n") } }
+/// The start of an encrypted connection. The server has done nothing yet when it does not answer, so it can be sent again.
+fn is_hello(b: &[u8]) -> bool { b.len() > 9 && b[0] == 22 && b[1] == 3 && b[5] == 1 && b.len() == 5 + u16::from_be_bytes([b[3], b[4]]) as usize }
+/// What the app says first, of an encrypted connection the whole beginning. Nothing, when it waits for the server to speak.
+fn begins(c: &mut TcpStream) -> io::Result<Vec<u8>> {
+    c.set_read_timeout(Some(Duration::from_millis(700)))?; let mut b = vec![0u8; 5];
+    let n = match c.read(&mut b) { Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()), Ok(n) => n, Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => return Ok(vec![]), Err(e) => return Err(e) };
+    b.truncate(n); c.set_read_timeout(Some(WAIT))?; if b[0] != 22 { return Ok(b); }
+    b.resize(5, 0); c.read_exact(&mut b[n..])?; let more = u16::from_be_bytes([b[3], b[4]]) as usize; if b[1] != 3 || more > 17_000 { return Ok(b); }
+    b.resize(5 + more, 0); c.read_exact(&mut b[5..])?; Ok(b)
+}
+/// The name of the server that stands in the beginning of an encrypted connection.
+fn server_name(b: &[u8]) -> Option<String> {
+    if !is_hello(b) { return None; } let two = |i: usize| Some(u16::from_be_bytes([*b.get(i)?, *b.get(i + 1)?]) as usize);
+    let mut i = 43; i += 1 + *b.get(i)? as usize; i += 2 + two(i)?; i += 1 + *b.get(i)? as usize; let end = (i + 2 + two(i)?).min(b.len()); i += 2;
+    while i + 4 <= end { let n = two(i + 2)?; if two(i)? == 0 { let m = two(i + 7)?; let name = std::str::from_utf8(b.get(i + 9..i + 9 + m)?).ok()?.to_lowercase(); return (*b.get(i + 6)? == 0 && name.contains('.') && name.len() < 254 && name.parse::<IpAddr>().is_err() && name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))).then_some(name); } i += 4 + n; }
+    None
+}
+/// Tries the ways one after the other, the next one also when the one before is only slow. The first that brings something is taken.
+fn one_of(r: &Route, app: &str, ways: &[String], port: u16, hello: &[u8]) -> Result<(TcpStream, Vec<u8>), String> {
+    const NEXT: Duration = Duration::from_millis(1800); const LAST: Duration = Duration::from_secs(20);
+    let (say, hear) = std::sync::mpsc::channel(); let from = std::time::Instant::now(); let (mut begun, mut open, mut why) = (0, 0, String::from("The proxy took too long."));
+    loop {
+        if begun < ways.len() && (open == 0 || from.elapsed() >= NEXT * begun as u32) {
+            let (say, r, app, host, hello) = (say.clone(), r.clone(), app.to_string(), ways[begun].clone(), hello.to_vec()); (begun, open) = (begun + 1, open + 1);
+            let made = std::thread::Builder::new().stack_size(256 * 1024).spawn(move || { let _ = say.send(dial(Some(&r), &app, &host, port).and_then(|mut s| { if hello.is_empty() { return Ok((s, vec![])); } let bad = |e: io::Error| format!("The proxy brought nothing back: {e}"); s.write_all(&hello).map_err(bad)?; let mut b = vec![0u8; 16 * 1024]; let n = s.read(&mut b).map_err(bad)?; if n == 0 { return Err("The proxy brought nothing back.".into()); } b.truncate(n); Ok((s, b)) })); });
+            if made.is_err() { return Err("This computer has no room for another connection.".into()); }
+        }
+        if open == 0 { return Err(why); }
+        let left = LAST.saturating_sub(from.elapsed()); if left.is_zero() { return Err(why); } let wait = if begun < ways.len() { (NEXT * begun as u32).saturating_sub(from.elapsed()).min(left) } else { left };
+        match hear.recv_timeout(wait) { Ok(Ok(s)) => return Ok(s), Ok(Err(e)) => { open -= 1; if e.contains("name or password") || e.contains("wants a name") { return Err(e); } why = e; } Err(_) => {} }
+    }
+}
+/// Apps that look up names themselves ask by UDP, which most proxies can not carry. These questions are asked through the profile
+/// in another way. Everything else that comes by UDP is dropped: browsers then use an ordinary connection, and nothing goes around the profile.
+fn names(s: &Arc<Shared>, mut c: TcpStream, named: Option<String>) -> io::Result<()> {
+    let route = named.and_then(|n| lock(&s.routes).iter().find(|r| r.id == n).cloned()); let Some(r) = route else { return c.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0]) };
+    let u = Arc::new(std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?); let p = u.local_addr()?.port().to_be_bytes(); c.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, p[0], p[1]])?;
+    u.set_read_timeout(Some(Duration::from_secs(1)))?; c.set_nonblocking(true)?; let busy = Arc::new(AtomicU64::new(0)); let (mut b, mut last) = (vec![0u8; 65536], std::time::Instant::now());
+    loop {
+        if s.stop.load(Relaxed) || last.elapsed().as_secs() > 120 || !lock(&s.routes).iter().any(|x| x.id == r.id) { return Ok(()); }
+        match c.peek(&mut [0u8; 1]) { Err(e) if e.kind() == io::ErrorKind::WouldBlock => {} _ => return Ok(()) }
+        let Ok((n, from)) = u.recv_from(&mut b) else { continue }; last = std::time::Instant::now(); if !from.ip().is_loopback() { continue; }
+        let at = match b[..n] { [0, 0, 0, 1, ..] => 10, [0, 0, 0, 4, ..] => 22, _ => continue }; if n < at + 12 || b[at - 2..at] != [0, 53] || busy.load(Relaxed) >= 32 { continue; }
+        let (top, q, u, r, end) = (b[..at].to_vec(), b[at..n].to_vec(), u.clone(), r.clone(), busy.clone()); busy.fetch_add(1, Relaxed);
+        let made = std::thread::Builder::new().stack_size(256 * 1024).spawn(move || { if let Some(a) = name_answer(&r, &q) { let _ = u.send_to(&[top, a].concat(), from); } end.fetch_sub(1, Relaxed); }); if made.is_err() { busy.fetch_sub(1, Relaxed); }
+    }
+}
+/// The answer to a question for a name, asked through the profile: in a tunnel as it is, through a proxy inside an encrypted page.
+fn name_answer(r: &Route, q: &[u8]) -> Option<Vec<u8>> {
+    type Known = HashMap<(String, Vec<u8>), (std::time::Instant, Vec<u8>)>; static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    let key = (format!("{}|{}:{}", r.id, r.host, r.port), q[2..].to_vec()); if let Some((_, a)) = lock(&KNOWN).get_or_insert_default().get(&key).filter(|a| a.0.elapsed().as_secs() < 60) { return Some([&q[..2], &a[2..]].concat()); }
+    let (say, hear) = std::sync::mpsc::channel(); let mut a = None;
+    for _ in 0..2 { let (say, r, q) = (say.clone(), r.clone(), q.to_vec()); std::thread::Builder::new().stack_size(256 * 1024).spawn(move || { if let Ok(a) = asked(&r, &q) { let _ = say.send(a); } }).ok()?; if let Ok(x) = hear.recv_timeout(Duration::from_secs(2)) { a = Some(x); break; } }
+    drop(say); let a = a.or_else(|| hear.recv_timeout(Duration::from_secs(8)).ok()).filter(|a| a.len() >= 12)?;
+    if a[3] & 15 == 0 { let mut k = lock(&KNOWN); let k = k.get_or_insert_default(); if k.len() > 2000 { k.clear(); } k.insert(key, (std::time::Instant::now(), a.clone())); } Some([&q[..2], &a[2..]].concat())
+}
+fn asked(r: &Route, q: &[u8]) -> Result<Vec<u8>, String> {
+    let bad = |e: io::Error| e.to_string();
+    if matches!(r.kind, Kind::Ovpn | Kind::Wire | Kind::Card) {
+        let mut s = dial(Some(r), "names", "1.1.1.1", 53)?; s.set_read_timeout(Some(WAIT)).map_err(bad)?; s.write_all(&[&(q.len() as u16).to_be_bytes()[..], q].concat()).map_err(bad)?;
+        let mut n = [0u8; 2]; s.read_exact(&mut n).map_err(bad)?; let mut a = vec![0u8; u16::from_be_bytes(n) as usize]; s.read_exact(&mut a).map_err(bad)?; return Ok(a);
+    }
+    const HOST: &str = "cloudflare-dns.com"; let mut t = encrypted(dial(Some(r), "names", HOST, 443)?, HOST)?; t.set_read_timeout(Some(WAIT)).map_err(bad)?;
+    t.write_all(&[format!("POST /dns-query HTTP/1.1\r\nHost: {HOST}\r\nContent-Type: application/dns-message\r\nAccept: application/dns-message\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", q.len()).as_bytes(), q].concat()).map_err(bad)?;
+    let h = head(&mut t, vec![]).map_err(bad)?.to_lowercase(); let n = h.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|n| n.trim().parse::<usize>().ok()).filter(|n| *n < 65536);
+    if h.split(' ').nth(1) != Some("200") { return Err("The name was not found.".into()); } let mut a = vec![0u8; n.ok_or("The name was not found.")?]; t.read_exact(&mut a).map_err(bad)?; Ok(a)
+}
 fn pump(a: &mut TcpStream, b: &mut TcpStream, m: &Meter, received: bool) {
     let mut buf = vec![0u8; 64 * 1024];
     loop {
         let n = match a.read(&mut buf) { Ok(0) => { let _ = b.shutdown(Shutdown::Write); return; } Ok(n) => n, Err(e) if e.kind() == io::ErrorKind::Interrupted => continue, Err(_) => break };
         if b.write_all(&buf[..n]).is_err() { break; }
-        let add = |rx: &mut u64, tx: &mut u64| if received { *rx += n as u64 } else { *tx += n as u64 };
-        if let Some(t) = lock(&m.s.trips).iter_mut().rev().find(|t| t.id == m.id) { add(&mut t.rx, &mut t.tx); }
-        let mut c = lock(&m.s.carried);
-        let e = c.entry(m.key.clone()).or_insert_with(|| (m.ip.clone(), 0, 0));
-        add(&mut e.1, &mut e.2);
+        m.count(n, received);
     }
     for s in [a, b] { let _ = s.shutdown(Shutdown::Both); }
 }
@@ -210,8 +293,8 @@ fn script(port: u16) -> String {
 }
 
 /// An app that speaks SOCKS5 to us. The first byte is already read.
-/// With a name and the right password (`key`) it says which profile it wants.
-fn socks_asked(c: &mut TcpStream, key: &str) -> io::Result<(String, u16, Option<String>)> {
+/// With a name and the right password (`key`) it says which profile it wants. The last one: it wants to send by UDP.
+fn socks_asked(c: &mut TcpStream, key: &str) -> io::Result<(String, u16, Option<String>, bool)> {
     let bad = || io::Error::from(io::ErrorKind::InvalidData);
     let mut n = [0u8; 1];
     c.read_exact(&mut n)?;
@@ -245,8 +328,9 @@ fn socks_asked(c: &mut TcpStream, key: &str) -> io::Result<(String, u16, Option<
     let mut p = [0u8; 2];
     c.read_exact(&mut p)?;
     let port = u16::from_be_bytes(p);
-    if r[1] != 1 { c.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0])?; return Err(bad()); } // only connections, no UDP
-    target(&joined(&host, port), None).map(|(h, p)| (h, p, named)).ok_or_else(bad)
+    if r[1] == 3 { return Ok((host, port, named, true)); }
+    if r[1] != 1 { c.write_all(&[5, 7, 0, 1, 0, 0, 0, 0, 0, 0])?; return Err(bad()); } // no connections from outside
+    target(&joined(&host, port), None).map(|(h, p)| (h, p, named, false)).ok_or_else(bad)
 }
 
 fn reach(host: &str, port: u16) -> Result<TcpStream, String> {
@@ -614,6 +698,41 @@ mod tests {
         assert!(ask("p", "word").unwrap().contains("far|GET /h"));
         assert!(ask("p", "wrong").unwrap_err().to_string().contains("name or password"));
         assert!(ask("off", "word").unwrap_err().to_string().contains("does not allow")); // a profile that is off: never straight
+    }
+    /// The start of an encrypted connection to this name, only with what matters here.
+    fn hello(name: &str) -> Vec<u8> {
+        let n = name.len() as u16; let mut x = vec![0, 0]; x.extend((n + 5).to_be_bytes()); x.extend((n + 3).to_be_bytes()); x.push(0); x.extend(n.to_be_bytes()); x.extend(name.bytes());
+        let mut b = vec![3, 3]; b.extend([7u8; 32]); b.push(0); b.extend([0, 2, 0x13, 1, 1, 0]); b.extend((x.len() as u16).to_be_bytes()); b.extend(x);
+        let mut h = vec![1, 0]; h.extend((b.len() as u16).to_be_bytes()); h.extend(b); let mut r = vec![22, 3, 1]; r.extend((h.len() as u16).to_be_bytes()); r.extend(h); r
+    }
+    /// A free proxy that says nothing the first two times: the app does not notice, and the proxy hears the name and not the address.
+    #[test]
+    fn a_shaky_proxy_is_asked_again() {
+        assert_eq!(server_name(&hello("api.example.org")).as_deref(), Some("api.example.org")); assert_eq!((server_name(&hello("1.2.3.4")), server_name(&hello("a.b\r\nc")), server_name(b"GET / HTTP/1.1\r\n\r\n")), (None, None, None)); for n in 0..60 { assert!(server_name(&hello("a.example")[..n]).is_none()); }
+        let l = TcpListener::bind("127.0.0.1:0").unwrap(); let p = l.local_addr().unwrap().port(); let heard = Arc::new(Mutex::new(vec![])); let log = heard.clone();
+        std::thread::spawn(move || for (i, c) in l.incoming().enumerate() { let (mut c, log) = (c.unwrap(), log.clone()); std::thread::spawn(move || { let h = head(&mut c, vec![]).unwrap(); log.lock().unwrap().push(h.split(' ').nth(1).unwrap().to_string()); if i == 0 { return; } c.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap(); if i == 1 { return; } let mut b = [0u8; 500]; let n = c.read(&mut b).unwrap(); c.write_all(&[b"echo", &b[..n]].concat()).unwrap(); std::thread::sleep(Duration::from_secs(1)); }); });
+        let r = Relay::with(Arc::new(|_| (7, vec!["helper.exe".into()]))).unwrap(); r.key("word".into()); r.routes(vec![Route { kind: Kind::Http, ..route(p, "", true, &["a.exe"]) }]);
+        let mut c = TcpStream::connect(("127.0.0.1", r.port())).unwrap(); c.set_read_timeout(Some(Duration::from_secs(8))).unwrap(); socks_ask(&mut c, "93.184.215.14", 443, "p", "word").unwrap(); let h = hello("api.example.org"); c.write_all(&h).unwrap();
+        let mut b = vec![0u8; h.len() + 4]; c.read_exact(&mut b).unwrap(); assert_eq!(b, [b"echo", &h[..]].concat()); assert_eq!(*heard.lock().unwrap(), ["api.example.org:443", "93.184.215.14:443", "api.example.org:443"]);
+        let t = &r.trips()[0]; assert!(t.error.is_empty() && t.rx == h.len() as u64 + 4 && t.tx == h.len() as u64, "{t:?}"); assert!(!r.stuck("p"));
+    }
+    /// As an app that is led here from outside: it only gives addresses. Asks for pages one way and the other, and for a name by UDP.
+    /// cargo test -p whoisthere-core -- --ignored --nocapture pages_come_through_free_servers
+    #[test] #[ignore = "asks the internet"]
+    fn pages_come_through_free_servers() {
+        const PAGES: [&str; 5] = ["api.ipify.org", "www.google.com", "www.wikipedia.org", "github.com", "www.bbc.com"]; let ips: Vec<String> = PAGES.iter().map(|p| (*p, 443).to_socket_addrs().unwrap().find(|a| a.is_ipv4()).unwrap().ip().to_string()).collect();
+        fn page(s: TcpStream, host: &str) -> bool { let Ok(mut t) = encrypted_in(s, host, Duration::from_secs(15)) else { return false }; let _ = t.set_read_timeout(Some(WAIT)); let mut b = [0u8; 12]; t.write_all(format!("HEAD / HTTP/1.1\r\nHost: {host}\r\nUser-Agent: curl/8\r\nConnection: close\r\n\r\n").as_bytes()).is_ok() && t.read_exact(&mut b).is_ok() && answered(&b) }
+        let (mut not, mut sums) = (vec![], [0, 0, 0]); let from = std::time::Instant::now();
+        while not.len() < 4 && from.elapsed().as_secs() < 45 {
+            let t = std::time::Instant::now(); let s = match crate::free::pick(None, true, None, &not, None) { Ok(s) => s, Err(e) => { println!("{e}"); break; } }; not.push(s.host.clone()); let took = t.elapsed();
+            let way = Route { id: "p".into(), kind: s.kind, host: s.host.clone(), port: s.port, user: String::new(), password: String::new(), only: true, apps: Default::default(), places: Default::default() }; let r = Relay::with(Arc::new(|_| (7, vec!["x".into()]))).unwrap(); r.key("word".into()); r.routes(vec![way.clone()]); let port = r.port();
+            let led = |i: usize| { let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap(); c.set_read_timeout(Some(WAIT)).unwrap(); socks_ask(&mut c, &ips[i], 443, "p", "word").is_ok() && page(c, PAGES[i]) }; let bare = |i: usize| dial(Some(&way), "x", &ips[i], 443).is_ok_and(|c| page(c, PAGES[i]));
+            let all = |f: &(dyn Fn(usize) -> bool + Sync)| std::thread::scope(|s| (0..5).map(|i| s.spawn(move || f(i) as usize)).collect::<Vec<_>>().into_iter().map(|h| h.join().unwrap()).sum::<usize>()); let (a, b) = (all(&bare) + all(&bare), all(&led) + all(&led)); sums = [sums[0] + a, sums[1] + b, sums[2] + 10];
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap(); c.set_read_timeout(Some(WAIT)).unwrap(); let word = |c: &mut TcpStream, m: &[u8], n: usize| { c.write_all(m).unwrap(); let mut b = vec![0u8; n]; c.read_exact(&mut b).unwrap(); b }; word(&mut c, &[5, 1, 2], 2); word(&mut c, b"\x01\x01p\x04word", 2); let a2 = word(&mut c, &[5, 3, 0, 1, 0, 0, 0, 0, 0, 0], 10); let u = std::net::UdpSocket::bind("127.0.0.1:0").unwrap(); u.set_read_timeout(Some(WAIT)).unwrap();
+            let q = [&[0, 0, 0, 1, 8, 8, 8, 8, 0, 53][..], &question("api.ipify.org").unwrap()].concat(); let t = std::time::Instant::now(); u.send_to(&q, ("127.0.0.1", u16::from_be_bytes([a2[8], a2[9]]))).unwrap(); let mut b2 = [0u8; 2000]; let name = u.recv(&mut b2).ok().and_then(|n| address(&b2[10..n]));
+            println!("{:?} {} picked in {took:.1?}: before {a} of 10, now {b} of 10, a name by UDP: {} in {:.1?}", s.kind, s.country, name.is_some(), t.elapsed());
+        }
+        println!("before {}, now {} of {}", sums[0], sums[1], sums[2]);
     }
     #[test]
     fn finds_the_app_of_a_connection() {

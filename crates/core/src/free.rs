@@ -68,29 +68,30 @@ pub fn pick(land: Option<&str>, else_any: bool, kind: Option<Kind>, not: &[Strin
     let fits = |s: &Server| kind.is_none_or(|k| k == s.kind) && !not.contains(&s.host) && (else_any || land.is_none_or(|c| c == s.country));
     let (tunnels, mut l): (Vec<Server>, Vec<Server>) = with(|a| a.state.good.iter().filter(|s| fits(s)).cloned().collect::<Vec<_>>()).into_iter().partition(|s| s.kind == Kind::Ovpn);
     let sort = |l: &mut Vec<Server>| l.sort_by_key(|s| (first != Some((s.host.as_str(), s.port)), s.bad, land.is_some_and(|c| c != s.country), s.ms)); sort(&mut l);
-    let mut tried = 0; if let Some(s) = race(l, &mut tried) { return Ok(s); }
+    let mut tried = 0; let weak = match race(l, &mut tried) { Some((s, true)) => return Ok(s), Some((s, _)) => Some(s), None => None };
     // Without internet nobody answers, and that is not the fault of the servers.
-    if tried > 0 && crate::relay::reaches(None).is_err() { return Err("This computer has no internet just now.".into()); }
+    if weak.is_none() && tried > 0 && crate::relay::reaches(None).is_err() { return Err("This computer has no internet just now.".into()); }
     if kind != Some(Kind::Ovpn) {
         let mut l: Vec<Server> = public().into_iter().filter(|s| fits(s)).collect(); l.sort_by_key(|s| land.is_some_and(|c| c != s.country));
-        if let Some(s) = race(l, &mut tried) { with(|a| { if !a.state.good.iter().any(|g| g.host == s.host && g.port == s.port) { a.state.good.push(s.clone()); a.state.turn += 1; } }); return Ok(s); }
+        let found = race(l, &mut tried); if let (Some(s), false) = (&weak, found.as_ref().is_some_and(|f| f.1)) { return Ok(s.clone()); }
+        if let Some((s, _)) = found { with(|a| { if !a.state.good.iter().any(|g| g.host == s.host && g.port == s.port) { a.state.good.push(s.clone()); a.state.turn += 1; } }); return Ok(s); }
     }
-    if kind == Some(Kind::Ovpn) { let mut l = tunnels; sort(&mut l); if let Some(s) = race(l, &mut tried) { return Ok(s); } }
+    if kind == Some(Kind::Ovpn) { let mut l = tunnels; sort(&mut l); if let Some((s, _)) = race(l, &mut tried) { return Ok(s); } }
     Err(if tried == 0 { "No server of this kind is in the list just now. Try another kind.".into() } else { format!("{tried} server{} tried and none lets safe pages through just now. Try another kind or country, or again in a few minutes.", if tried == 1 { " was" } else { "s were" }).into() })
 }
-/// Many at once, and the first that works is taken.
-fn race(mut l: Vec<Server>, tried: &mut usize) -> Option<Server> {
+/// Many at once, and the first that is steady is taken (true). When there is none a few seconds after the first that works at all, the best one.
+fn race(mut l: Vec<Server>, tried: &mut usize) -> Option<(Server, bool)> {
     const LONG: Duration = Duration::from_secs(15); const TRIES: usize = 400; const ABREAST: usize = 32;
     l.truncate(TRIES); if l.is_empty() { return None; } if let Some(tell) = TELL.get() { tell(l.iter().map(|s| s.host.clone()).collect()); }
     let many = l.len(); let l = std::sync::Arc::new(l); let (next, over) = (std::sync::Arc::new(AtomicUsize::new(0)), std::sync::Arc::new(AtomicBool::new(false))); let (say, hear) = std::sync::mpsc::channel(); let from = std::time::Instant::now();
     for _ in 0..ABREAST.min(many) {
         let (l, next, over, say) = (l.clone(), next.clone(), over.clone(), say.clone());
-        let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || while !over.load(Relaxed) { let i = next.fetch_add(1, Relaxed); let Some(s) = l.get(i) else { break }; let ok = works(s); if say.send((i, ok)).is_err() { break; } });
+        let _ = std::thread::Builder::new().stack_size(512 * 1024).spawn(move || while !over.load(Relaxed) { let i = next.fetch_add(1, Relaxed); let Some(s) = l.get(i) else { break }; let ok = marks(s); if say.send((i, ok)).is_err() { break; } });
     } drop(say);
     let (mut bad, mut good) = (HashSet::new(), None);
-    while let Ok((i, ok)) = hear.recv_timeout(LONG.saturating_sub(from.elapsed())) { if ok { good = Some(l[i].clone()); break; } bad.insert((l[i].host.clone(), l[i].port)); } over.store(true, Relaxed);
+    let mut end = LONG; while let Ok((i, ok)) = hear.recv_timeout(end.saturating_sub(from.elapsed())) { if ok > 0 { if good.as_ref().is_none_or(|g: &(usize, u8)| g.1 < ok) { good = Some((i, ok)); } if ok == STEADY { break; } end = end.min(from.elapsed() + Duration::from_secs(5)); continue; } bad.insert((l[i].host.clone(), l[i].port)); } over.store(true, Relaxed);
     *tried += bad.len(); if !bad.is_empty() { with(|a| { for s in &mut a.state.good { s.bad |= bad.contains(&(s.host.clone(), s.port)); } a.state.turn += 1; a.bad.extend(bad.into_iter().map(|b| (b, now()))); }); }
-    good
+    good.map(|(i, ok)| (l[i].clone(), ok == STEADY))
 }
 /// Proxies of the public lists that were tried shortly before by those who make them, the lists in turns. Of the long lists hardly one in two hundred
 /// works, of these one in ten or twenty (measured on 31 December 2026).
@@ -102,10 +103,13 @@ fn public() -> Vec<Server> {
     let bad = with(|a| a.bad.clone()); let mut seen = HashSet::new(); let most = by.iter().map(Vec::len).max().unwrap_or(0);
     (0..most).flat_map(|i| by.iter().filter_map(move |l| l.get(i))).filter(|k| k.0 < 3 && seen.insert((k.1, k.2)) && !bad.contains_key(&(k.1.to_string(), k.2))).map(|k| Server { kind: KINDS[k.0 as usize].1, host: k.1.to_string(), port: k.2, country: geo::country(k.1.into()).into(), ms: 999, file: false, config: None, bad: false }).collect()
 }
-fn works(s: &Server) -> bool {
-    let Ok(ip) = s.host.parse::<Ipv4Addr>() else { return false };
-    if s.kind != Kind::Ovpn { /* Many answer once and are gone, so it has to work twice. */ return (0..2).all(|_| proves(s.kind, ip, s.port, Duration::from_secs(5)).is_ok()); }
-    speaks_openvpn((ip, s.port).into(), s.config.as_ref().is_some_and(|f| f.lines().any(|l| l.trim().starts_with("proto udp")))).is_some()
+/// Most answer once and then drop two of three connections (measured on 31 December 2026), and a page needs many at the same time.
+const STEADY: u8 = 5;
+/// 0: does not work. `STEADY`: brings everything that is asked, also several at once.
+fn marks(s: &Server) -> u8 {
+    let Ok(ip) = s.host.parse::<Ipv4Addr>() else { return 0 }; let ask = || proves(s.kind, ip, s.port, Duration::from_secs(5)).is_ok();
+    if s.kind != Kind::Ovpn { if !ask() { return 0; } let n = std::thread::scope(|t| (0..4).map(|_| std::thread::Builder::new().stack_size(512 * 1024).spawn_scoped(t, ask)).collect::<Vec<_>>().into_iter().map(|h| h.is_ok_and(|h| h.join().unwrap_or(false)) as u8).sum::<u8>()); return if n == 0 { 0 } else { 1 + n }; }
+    if speaks_openvpn((ip, s.port).into(), s.config.as_ref().is_some_and(|f| f.lines().any(|l| l.trim().starts_with("proto udp")))).is_some() { STEADY } else { 0 }
 }
 /// The file of an OpenVPN server in the list.
 pub fn file(host: &str, port: u16) -> Option<String> { with(|a| a.state.good.iter().find(|s| s.kind == Kind::Ovpn && s.port == port && s.host == host).and_then(|s| s.config.clone())) }
