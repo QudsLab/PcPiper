@@ -133,12 +133,15 @@ pub fn fit(w: Fit) -> Res<()> {
 }
 fn put_in(w: Fit, dir: &Path) -> Res<()> {
     let (file, _held) = brought(w, dir)?;
+    #[cfg(windows)] let online = w == Fit::Driver && crate::relay::reaches(None).is_ok();
     says("Installing");
     let r = match w {
         Fit::Runtime => run(&file, &["/install", "/quiet", "/norestart"]),
         _ => { let file = file.to_string_lossy().to_string(); let more = match w { Fit::Ovpn => OVPN_PARTS, Fit::Wire => "DO_NOT_LAUNCH=1", _ => "" }; let all: Vec<&str> = ["/i", &file, "/qn", "/norestart", more].into_iter().filter(|a| !a.is_empty()).collect(); run(&fetch::system_folder().join("msiexec.exe"), &all) }
     };
     r?;
+    // Windows takes this driver into every network card, and they are gone for some seconds. Nothing else goes on until they are back.
+    #[cfg(windows)] if online { says("Waiting for the network"); let t = std::time::Instant::now(); let mut good = 0; while good < 3 && t.elapsed().as_secs() < 40 { good = if crate::relay::reaches(None).is_ok() { good + 1 } else { 0 }; std::thread::sleep(std::time::Duration::from_millis(700)); } }
     if w.here() { Ok(()) } else { Err("It was installed, but it is not where it should be. Restart the computer once.".into()) }
 }
 /// Windows installs one program at a time, so another installer is waited for.
@@ -420,9 +423,10 @@ mod tests {
         let mut t = vpn::Tunnel::start(&c, false).unwrap(); assert_eq!((card().as_deref(), t.answered(), t.ended()), (Some("10.192.122.3"), 0, None));
         // Everything else goes on as before beside it, and nothing comes through it.
         use crate::relay::{reaches, Kind, Places, Route}; let way = Route { id: "x".into(), kind: Kind::Wire, host: t.ip.clone(), port: 0, user: String::new(), password: String::new(), only: true, apps: Default::default(), places: Places::read("").unwrap() };
-        assert!(reaches(None).is_ok()); assert!(reaches(Some(&way)).is_err()); drop(t); assert_eq!(card(), None);
+        let first = reaches(None); std::thread::sleep(std::time::Duration::from_secs(3)); println!("Beside the tunnel: {first:?}\n{}", String::from_utf8_lossy(&std::process::Command::new("route").args(["print", "-4"]).output().unwrap().stdout));
+        assert_eq!(reaches(None), Ok(())); assert!(reaches(Some(&way)).is_err()); drop(t); assert_eq!(card(), None);
         // For everything: then nothing may get around a server that does not answer, and afterwards the internet is back.
-        let t = vpn::Tunnel::start(&c, true).unwrap(); assert!(reaches(None).is_err()); drop(t); assert_eq!(card(), None); std::thread::sleep(std::time::Duration::from_secs(3)); assert!(reaches(None).is_ok());
+        let t = vpn::Tunnel::start(&c, true).unwrap(); assert!(reaches(None).is_err()); drop(t); assert_eq!(card(), None); std::thread::sleep(std::time::Duration::from_secs(3)); assert_eq!(reaches(None), Ok(()));
         for w in [Fit::Wire, Fit::Ovpn, Fit::Driver] { unfit(w).unwrap(); wait(w, false); }
     }
 }
