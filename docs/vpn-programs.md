@@ -1,6 +1,6 @@
 # The programs for the VPN
 
-PcPiper brings four free programs along, so a VPN works with one press. They come straight from their makers at the first start. What is on your computer already is not fetched again.
+PcPiper brings four free programs along, so a VPN works with one press. They come by themselves at the first start, straight from their makers. The page that shows it links to each licence. What is on your computer already is not fetched again.
 
 | Program | What it does | Made by | Licence |
 | --- | --- | --- | --- |

@@ -41,7 +41,7 @@ While a profile is on, the program listens on `127.0.0.1` and points the proxy s
 
 ## Programs of others
 
-None of them is part of PcPiper or of its build. WireGuard, OpenVPN, ProxiFyre and Tor come at the first start, each from its maker, checked, and with its progress shown. The part with administrator rights installs what goes into Windows, so no other installer opens. While it does, the files lie in a folder that only administrators can change. Remove one under "VPN programs" in the settings and it stays away. Who made them, their licences and how each is checked: [The programs for the VPN](vpn-programs.md).
+None of them is part of PcPiper or of its build. WireGuard, OpenVPN, ProxiFyre and Tor come by themselves at the first start, each from its maker, checked, and with its progress shown. The part with administrator rights installs what goes into Windows, so no other installer opens. While it does, the files lie in a folder that only administrators can change. Remove one under "VPN programs" in the settings and it stays away. Who made them, their licences and how each is checked: [The programs for the VPN](vpn-programs.md).
 
 cloudflared, for the page Tunnels, is fetched from github.com/cloudflare only after you press Download, and checked by the SHA-256 that GitHub lists.
 
