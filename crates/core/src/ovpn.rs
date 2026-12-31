@@ -56,11 +56,14 @@ fn ciphers(text: &str) -> Vec<String> {
 }
 
 /// How far a line of the log says it is.
-fn heard(line: &str, t: &mut Tunneled) {
+fn heard(line: &str, login: bool, t: &mut Tunneled) {
+    let line = line.trim_end();
     const STEPS: [(&str, u8, &str); 5] = [("link remote", 20, "Asking the server"), ("TLS: Initial packet", 40, "The server answered"), ("Peer Connection Initiated", 60, "Checked who the server is"), ("PUSH_REPLY", 80, "Got an address"), ("Initialization Sequence Completed", 100, "")];
     if let Some(ip) = line.split_once("PUSH_REPLY").and_then(|r| r.1.split_once("ifconfig ")).and_then(|r| r.1.split([' ', ',', '\'']).next()) { t.ip = ip.into(); }
     if let Some(s) = STEPS.iter().rev().find(|s| line.contains(s.0)) { (t.percent, t.says) = (s.1, s.2.into()); if s.1 == 100 { t.error.clear(); } }
-    if line.contains("AUTH_FAILED") { t.error = "The server did not accept the name or password.".into(); }
+    // A server that asks for no name can only mean that it takes nobody more just now. A moment later it often does.
+    if line.contains("AUTH_FAILED") && !login { (t.percent, t.says) = (20, "The server is full, trying again".into()); }
+    else if line.contains("AUTH_FAILED") { t.error = "The server did not accept the name or password.".into(); }
     else if line.contains("Access is denied") || line.contains("requires elevation") { t.error = "Windows only lets an administrator start a tunnel.".into(); }
     else if line.contains("Exiting due to fatal error") && t.error.is_empty() { t.error = format!("OpenVPN stopped: {}", t.says); }
     else if t.percent < 100 && (line.contains("ERROR") || line.contains("Cannot") || line.contains("Options error")) { t.says = line.chars().take(200).collect(); }
@@ -70,11 +73,13 @@ pub struct Ovpn { child: Child, files: [PathBuf; 2], at: Arc<Mutex<Tunneled>>, #
 impl Ovpn {
     pub fn start(dir: &Path, id: &str, text: &str, user: &str, password: &str) -> Res<Ovpn> {
         let exe = program().ok_or("OpenVPN Community is not here yet. OpenVPN Connect can not be used by others.")?;
-        let (config, _, login) = clean(text)?;
+        let (config, _, asks) = clean(text)?;
+        // Without a certificate of our own OpenVPN only begins with a name and a password.
+        let login = asks || !config.contains("\n<cert>\n");
         let files = [dir.join(format!("{id}.ovpn")), dir.join(format!("{id}.login"))];
         let mut c = Command::new(exe);
         std::fs::write(&files[0], config)?;
-        c.arg("--config").arg(&files[0]).args(["--route-nopull", "--route", "0.0.0.0", "0.0.0.0", "vpn_gateway", "9000", "--script-security", "1", "--auth-nocache", "--auth-retry", "none", "--suppress-timestamps", "--verb", "3"]);
+        c.arg("--config").arg(&files[0]).args(["--route-nopull", "--route", "0.0.0.0", "0.0.0.0", "vpn_gateway", "9000", "--script-security", "1", "--auth-nocache", "--auth-retry", if login { "none" } else { "nointeract" }, "--suppress-timestamps", "--verb", "3"]);
         c.args(ciphers(text));
         // It is asked to end by this name, so that it takes its way out of Windows with it.
         #[cfg(windows)] let end = format!("PcPiper-ovpn-{}-{id}-{}", std::process::id(), crate::now()); #[cfg(windows)] c.args(["--service", &end, "0"]);
@@ -88,7 +93,7 @@ impl Ovpn {
         std::thread::spawn(move || {
             for l in BufReader::new(out).split(b'\n').map_while(Result::ok) {
                 let mut w = w.lock().unwrap_or_else(|e| e.into_inner());
-                heard(&String::from_utf8_lossy(&l), &mut w);
+                heard(&String::from_utf8_lossy(&l), login, &mut w);
                 // It has read the keys by now; they do not stay on the disk.
                 if w.percent >= 20 { for f in &gone { let _ = std::fs::remove_file(f); } }
             }
@@ -143,13 +148,14 @@ mod tests {
     #[test]
     fn follows_the_log() {
         let mut t = Tunneled::default();
-        heard("UDPv4 link remote: [AF_INET]1.2.3.4:1194", &mut t);
+        heard("UDPv4 link remote: [AF_INET]1.2.3.4:1194", true, &mut t);
         assert_eq!(t.percent, 20);
-        heard("PUSH: Received control message: 'PUSH_REPLY,route-gateway 10.8.0.1,ifconfig 10.8.0.6 255.255.255.0,peer-id 1'", &mut t);
+        heard("PUSH: Received control message: 'PUSH_REPLY,route-gateway 10.8.0.1,ifconfig 10.8.0.6 255.255.255.0,peer-id 1'", true, &mut t);
         assert_eq!((t.percent, t.ip.as_str()), (80, "10.8.0.6"));
-        heard("Initialization Sequence Completed", &mut t);
+        heard("Initialization Sequence Completed", true, &mut t);
         assert_eq!((t.percent, t.error.as_str()), (100, ""));
-        heard("AUTH: Received control message: AUTH_FAILED", &mut t);
+        let mut full = Tunneled::default(); heard("AUTH: Received control message: AUTH_FAILED", false, &mut full); assert!(full.error.is_empty() && full.says.contains("full"));
+        heard("AUTH: Received control message: AUTH_FAILED", true, &mut t);
         assert!(!t.error.is_empty());
     }
 }

@@ -7,7 +7,7 @@ mod ready;
 use crate::backend;
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet}, sync::{Mutex, MutexGuard}, time::{Duration, Instant}};
-use whoisthere_core::{free, fyre::{self, Fyre}, model::{Guard, Reply, Request, Tunneled}, ovpn, parts, relay::{self, dial, reaches, Kind, Places, Relay, Route, Trip}, tor::{self, Tor}, win::{fetch, lan, locked_for_me, proxy}, Res};
+use whoisthere_core::{geo, free, fyre::{self, Fyre}, model::{Guard, Reply, Request, Tunneled}, ovpn, parts, relay::{self, dial, reaches, Kind, Places, Relay, Route, Trip}, tor::{self, Tor}, win::{fetch, lan, locked_for_me, proxy}, Res};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Profile {
@@ -80,10 +80,12 @@ impl Health { fn new() -> Health { let t = Instant::now(); Health { good: false,
 /// The WireGuard tunnel that runs.
 #[derive(Clone)]
 struct Lead { id: String, name: String, ip: String, /** Windows sends everything through it. */ whole: bool, only: bool, apps: HashSet<String> }
+/// So long an OpenVPN server may take to let us in.
+const PATIENCE: Duration = Duration::from_secs(60);
 const NOTHING: &str = "Connected, but no internet comes through it now.";
 
 #[derive(Default)]
-struct All { wire: Option<Lead>, health: HashMap<String, Health>, /** The checks run. */ looks: bool, system: bool, profiles: Vec<Profile>, on: HashSet<String>, relay: Option<Relay>, tors: HashMap<String, Tor>, tunnels: HashMap<String, Tunneled>, errors: HashMap<String, String>, before: Option<proxy::Setting>, fyre: Option<Fyre>, fyre_error: String, /** It was wanted and is not here yet. */ fyre_lacks: bool }
+struct All { /** OpenVPN tunnels that were not up yet, and since when. */ tries: HashMap<String, Instant>, wire: Option<Lead>, health: HashMap<String, Health>, /** The checks run. */ looks: bool, system: bool, profiles: Vec<Profile>, on: HashSet<String>, relay: Option<Relay>, tors: HashMap<String, Tor>, tunnels: HashMap<String, Tunneled>, errors: HashMap<String, String>, before: Option<proxy::Setting>, fyre: Option<Fyre>, fyre_error: String, /** It was wanted and is not here yet. */ fyre_lacks: bool }
 static ALL: Mutex<Option<All>> = Mutex::new(None);
 fn all() -> MutexGuard<'static, Option<All>> { ALL.lock().unwrap_or_else(|e| e.into_inner()) }
 
@@ -134,6 +136,8 @@ fn both(a: Who, b: Who) -> Option<Option<String>> {
 fn tor_browser(path: &str) -> bool { let p = path.to_lowercase(); p.contains("\\tor browser\\") || p.contains("/tor browser") }
 /// Every profile also takes apps that ignore proxies.
 fn ease(p: &mut Profile) { p.every = true; }
+/// Where a free server stands, also when its list did not say so.
+fn land(p: &Profile) -> String { if p.exit.is_empty() && p.kind != Kind::Tor && p.name.starts_with("Free") { if let Ok(ip) = p.host.parse() { return geo::country(ip).into(); } } p.exit.clone() }
 fn wire_route(w: &Lead) -> Res<Route> { Ok(Route { id: w.id.clone(), kind: Kind::Wire, host: w.ip.clone(), port: 0, user: String::new(), password: String::new(), only: w.only, apps: w.apps.clone(), places: Places::read("")? }) }
 impl All {
     fn load() -> All {
@@ -199,7 +203,7 @@ impl All {
             // An app can only go one way.
             if p.only && p.apps.is_empty() { return Err(CHOOSE.into()); } self.free_for(id, (p.only, &p.apps))?;
             if p.kind == Kind::Tor && !self.tors.contains_key(id) { let t = Tor::start(&backend::data_dir().join("tor").join(id), &p.exit)?; self.tors.insert(id.into(), t); }
-            if p.kind == Kind::Ovpn { tunnel(&p, true)?; }
+            if p.kind == Kind::Ovpn { tunnel(&p, true)?; self.tries.insert(id.into(), Instant::now()); }
             self.on.insert(id.into()); self.look();
         } else { self.on.remove(id); if p.kind == Kind::Ovpn { self.tunnels.remove(id); let _ = tunnel(&p, false); } }
         let r = self.apply();
@@ -211,6 +215,11 @@ impl All {
         let moved = new.values().any(|t| self.tunnels.get(&t.id).is_none_or(|o| o.ip != t.ip));
         self.tunnels = new;
         if moved { let _ = self.apply(); }
+        // One that never came up is turned off, or its apps would stay offline and no other profile could have them. One that was up stays:
+        // nobody should be led around it without a word.
+        self.tries.retain(|id, _| self.on.contains(id) && self.tunnels.get(id).is_none_or(|t| t.percent < 100));
+        let lost: Vec<(String, String)> = self.tries.iter().filter_map(|(id, since)| { let t = self.tunnels.get(id); if let Some(e) = t.map(|t| &t.error).filter(|e| !e.is_empty()) { return Some((id.clone(), format!("{} It was turned off.", e.trim_end_matches('.').to_string() + "."))); } (since.elapsed() > PATIENCE).then(|| (id.clone(), if t.is_some_and(|t| t.says.contains("full")) { "The server is full, so it was turned off.".into() } else { "The server did not let us in, so it was turned off.".into() })) }).collect();
+        for (id, why) in lost { let _ = self.run(&id, false); self.errors.insert(id, why); }
     }
     /// No other way that runs may have one of these apps. None is ended for it: its other apps would go on without it, and nobody would notice.
     fn free_for(&self, id: &str, who: Who) -> Res<()> {
@@ -243,7 +252,7 @@ impl All {
         let mut tors: HashMap<String, Result<(u8, String), String>> = self.tors.iter_mut().map(|(k, t)| (k.clone(), t.state())).collect();
         if let Some(why) = self.fyre.as_mut().and_then(|f| f.ended()) { self.fyre = None; self.fyre_error = why; }
         for (id, s) in &tors { if let Err(e) = s { self.errors.insert(id.clone(), e.clone()); self.tors.remove(id); } } // the route stays, so its apps do not go straight without a word
-        let all = self.profiles.iter().map(|p| { let on = self.on.contains(&p.id); let (mut percent, mut says) = match tors.remove(&p.id) { Some(Ok(s)) => s, _ if p.kind == Kind::Ovpn => self.tunnels.get(&p.id).filter(|_| on).map_or((0, String::new()), |t| (t.percent, t.says.clone())), _ => (if on && p.kind != Kind::Tor { 100 } else { 0 }, String::new()) }; let mut dry = String::new(); if on && percent >= 100 && p.places.trim().is_empty() { (percent, says, dry) = self.behind(&p.id); } Line { id: p.id.clone(), name: p.name.clone(), kind: p.kind, host: p.host.clone(), port: p.port, user: p.user.clone(), has_password: !p.secret.is_empty(), exit: p.exit.clone(), only: p.only, apps: p.apps.clone(), every: p.every, guard: p.guard, places: p.places.clone(), on, percent, says, error: self.errors.get(&p.id).cloned().or_else(|| self.tunnels.get(&p.id).filter(|_| on).map(|t| t.error.clone())).filter(|e| !e.is_empty()).or_else(|| (on && p.kind == Kind::Card && lan::card_ip(&p.host).is_none()).then(|| format!("{} is not connected. Start its program first.", p.host))).or_else(|| Some(dry).filter(|d| !d.is_empty())).unwrap_or_default(), note: if on && p.every { self.past() } else { String::new() } } }).collect();
+        let all = self.profiles.iter().map(|p| { let on = self.on.contains(&p.id); let (mut percent, mut says) = match tors.remove(&p.id) { Some(Ok(s)) => s, _ if p.kind == Kind::Ovpn => self.tunnels.get(&p.id).filter(|_| on).map_or((0, String::new()), |t| (t.percent, t.says.clone())), _ => (if on && p.kind != Kind::Tor { 100 } else { 0 }, String::new()) }; let mut dry = String::new(); if on && percent >= 100 && p.places.trim().is_empty() { (percent, says, dry) = self.behind(&p.id); } Line { id: p.id.clone(), name: p.name.clone(), kind: p.kind, host: p.host.clone(), port: p.port, user: p.user.clone(), has_password: !p.secret.is_empty(), exit: land(p), only: p.only, apps: p.apps.clone(), every: p.every, guard: p.guard, places: p.places.clone(), on, percent, says, error: self.errors.get(&p.id).cloned().or_else(|| self.tunnels.get(&p.id).filter(|_| on).map(|t| t.error.clone())).filter(|e| !e.is_empty()).or_else(|| (on && p.kind == Kind::Card && lan::card_ip(&p.host).is_none()).then(|| format!("{} is not connected. Start its program first.", p.host))).or_else(|| Some(dry).filter(|d| !d.is_empty())).unwrap_or_default(), note: if on && p.every { self.past() } else { String::new() } } }).collect();
         let mut wires: HashMap<String, WireLine> = self.errors.iter().filter(|e| !self.profiles.iter().any(|p| p.id == *e.0)).map(|(id, e)| (id.clone(), WireLine { error: e.clone(), ..Default::default() })).collect();
         if let Some(w) = &self.wire { let (percent, says, error) = self.behind(&w.id); wires.insert(w.id.clone(), WireLine { percent, says, error, note: if w.whole { String::new() } else { self.past() } }); }
         State { all, wires, system: self.system, port: self.relay.as_ref().map(|r| r.port()), tor: tor::program().is_some(), ovpn: ovpn::program().is_some(), fyre: fyre::program().is_some(), others: fyre::others(), trips: self.relay.as_ref().map(|r| r.trips()).unwrap_or_default() }
@@ -418,6 +427,17 @@ mod tests {
             let port = answer(Do::State).unwrap()["port"].to_string(); let curl = r"C:\Windows\System32\curl.exe"; for app in [curl.to_lowercase(), r"c:\a\one.exe".into()] { answer(Do::Apps { id: id.clone(), only: true, apps: HashSet::from([app.clone()]) }).unwrap(); let o = std::process::Command::new(curl).args(["-s", "-m", "20", "-x", &format!("http://127.0.0.1:{port}"), "https://www.cloudflare.com/cdn-cgi/trace"]).output().unwrap(); println!("{app} selected, curl is seen in {:?}", String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("loc="))); } answer(Do::Run { id, on: false }).unwrap();
         }
         close(); assert!(good >= 2, "{good} of 3");
+    }
+    /// Only asks this computer, where nothing answers, so no tunnel comes up.
+    /// PCPIPER_DATA=<empty folder> PCPIPER_CA=<a certificate> cargo test -p pcpiper-native -- --ignored --nocapture a_lost_tunnel_ends
+    #[test]
+    #[ignore = "needs OpenVPN"]
+    fn a_lost_tunnel_ends() {
+        assert!(std::env::var_os("PCPIPER_DATA").is_some()); answer(Do::System { on: false }).unwrap(); let ca = std::fs::read_to_string(std::env::var("PCPIPER_CA").unwrap()).unwrap(); let app = || HashSet::from([r"c:\a\one.exe".to_string()]);
+        for id in ["lost", "next"] { answer(Do::Save { id: id.into(), name: "Free server".into(), kind: Kind::Ovpn, host: String::new(), port: 0, user: "vpn".into(), password: Some("vpn".into()), exit: String::new(), file: Some(format!("client\ndev tun\nproto tcp\nremote 127.0.0.1 9\n<ca>\n{ca}\n</ca>\n")), places: None }).unwrap(); answer(Do::Apps { id: id.into(), only: true, apps: app() }).unwrap(); }
+        let line = || answer(Do::State).unwrap()["all"][0].clone(); let t = Instant::now(); answer(Do::Run { id: "lost".into(), on: true }).unwrap(); assert!(answer(Do::Run { id: "next".into(), on: true }).is_err());
+        while line()["on"] == true { assert!(t.elapsed().as_secs() < 80); std::thread::sleep(Duration::from_millis(500)); } let l = line(); println!("off after {:?}: {}", t.elapsed(), l["error"]); assert!(l["error"].as_str().unwrap().contains("turned off"));
+        answer(Do::Run { id: "next".into(), on: true }).unwrap(); answer(Do::Run { id: "next".into(), on: false }).unwrap(); close();
     }
     #[test]
     #[ignore = "asks the Tor network"]

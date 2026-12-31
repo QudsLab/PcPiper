@@ -40,6 +40,8 @@ impl Profile {
     fn free(&self) -> bool { !self.host.is_empty() && (self.name == "Free server" || self.name.starts_with("Free, ")) }
     /// Nobody uses it yet.
     fn bare(&self) -> bool { self.only && self.apps.is_empty() }
+    /// Its server brings nothing. Not when this computer itself is offline.
+    fn lost(&self) -> bool { self.error.to_lowercase().contains("no internet c") || self.error.contains("turned off") && !self.error.starts_with("This computer") }
     fn waits(&self) -> bool { self.on && self.error.is_empty() && self.percent < 100.0 }
     fn ready(&self) -> bool { self.on && self.percent >= 100.0 }
     fn tunnel(&self) -> bool { matches!(self.kind.as_str(), "Wire" | "Ovpn") }
@@ -158,7 +160,7 @@ impl Vpn {
         cx.every("vpn", "account", 3.0, || Job::Tool(json!({ "account": null })));
         // Free servers come and go. When one brings nothing any more, its profile gets another one by itself.
         for p in &self.all { if p.ready() && p.error.is_empty() { self.moved.remove(&p.id); } }
-        if self.linked && self.picks.is_none() && !self.free.good.is_empty() { if let Some(p) = self.all.iter().find(|p| p.free() && p.error.to_lowercase().contains("no internet c") && self.moved.get(&p.id).is_none_or(|n| *n <= TRIES)).cloned() { let n = self.moved.entry(p.id.clone()).or_default(); *n += 1; if *n > TRIES { self.tor(cx, Some(&p)); } else { self.other(cx, &p); } } }
+        if self.linked && self.picks.is_none() && !self.free.good.is_empty() { if let Some(p) = self.all.iter().find(|p| p.free() && p.lost() && self.moved.get(&p.id).is_none_or(|n| *n <= TRIES)).cloned() { let n = self.moved.entry(p.id.clone()).or_default(); *n += 1; if *n > TRIES { self.tor(cx, Some(&p)); } else { self.other(cx, &p); } } }
         // A new one without apps asks for them as soon as it is here.
         if !self.run_next.is_empty() && !self.keeps { if let Some(p) = self.all.iter().find(|p| p.id == self.run_next && p.bare() && !p.on) { (self.chosen, self.choice) = (p.id.clone(), Some(true)); self.run_next.clear(); } }
         if !self.run_next.is_empty() { if let Some(p) = self.all.iter().find(|p| p.id == self.run_next && !p.on && !p.bare() && !self.keeps && !self.clash(&p.id, p.only, &p.apps).is_some_and(|c| self.busy.contains(&c.0.id))).cloned() { match self.lacks(&p) {

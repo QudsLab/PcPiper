@@ -13,6 +13,8 @@
 - **Free OpenVPN servers are not shown unless you ask for that kind,** with a note that they may not work. Your own OpenVPN files are not affected.
 - The list of free servers is looked up by itself, at most once a minute while the page is open. The large card is only there until you sign in.
 - **The VPN page is new:** one card for each profile, with its apps on it. Choosing apps, a new profile and all free servers open in windows of their own, browsers first. A new profile comes last, so nothing moves.
+- **A full OpenVPN server is asked again.** Free ones often turn people away for a moment. PcPiper took that for a wrong password and gave up; now it tries again for up to a minute.
+- **A VPN that does not come up is turned off by itself.** Before, it stayed on, kept its apps offline and kept other profiles from having them. A free profile then gets another server.
 - Delete several profiles at once. Each profile shows the flag of its country.
 - **Tor connects you when no free server does.** It is slower, but it gets through. Many free OpenVPN servers let you in and then send nothing on into the internet, so they are only taken when you choose one.
 - **OpenVPN works more than once.** Each tunnel that ended left a dead way out in Windows, and the next tunnel's traffic could go there and never come back. Tunnels now take theirs with them, and old ones are cleared before the next connection.
