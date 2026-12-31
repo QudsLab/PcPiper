@@ -46,7 +46,7 @@ const KINDS: [(&str, Kind); 4] = [("http", Kind::Http), ("socks4", Kind::Socks4)
 pub fn answer(d: Do) -> State {
     match d {
         // Whoever looks at the page finds the list of the website there, without pressing anything.
-        Do::State | Do::Since(_) => if with(|a| a.state.now.is_empty() && now() - a.asked > if a.state.good.is_empty() { 60 } else { AGAIN }) { load(); },
+        Do::State | Do::Since(_) => if with(|a| a.state.now.is_empty() && now() - a.asked >= AGAIN) { load(); },
         Do::Stop => STOP.store(true, Relaxed),
         // Only with an account: without one there is no list, and the page says so.
         Do::Find => if SITE.lock().unwrap_or_else(|e| e.into_inner()).is_some() && with(|a| { let free = a.state.now.is_empty(); if free { (a.state.now, a.state.done, a.state.total) = ("site", 0, 0); } free }) {
@@ -118,7 +118,7 @@ fn many<T: Send + Sync>(l: &[T], threads: usize, each: impl Fn(&T) -> bool + Syn
     });
 }
 /// The list of the website is asked for again after so many seconds.
-const AGAIN: i64 = 1800;
+const AGAIN: i64 = 60;
 /// Somebody signed in or out. The list is fetched at once, so it is there before the page is opened.
 pub fn site(to: Option<(String, String)>) {
     { let mut s = SITE.lock().unwrap_or_else(|e| e.into_inner()); if *s == to { return; } *s = to.clone(); }

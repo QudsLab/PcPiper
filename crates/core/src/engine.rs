@@ -353,7 +353,7 @@ impl Engine {
             s.set(&key(id, "server"), &server)?;
             let name: String = name.trim().chars().take(60).collect();
             let name = if name.is_empty() { server } else { name };
-            match all.iter_mut().find(|w| w.0 == id) { Some(w) => w.1 = name, None => all.push((id.into(), name)) }
+            match all.iter_mut().find(|w| w.0 == id) { Some(w) => w.1 = name, None => { s.set(&key(id, "only"), "true")?; all.push((id.into(), name)) } }
         }
         s.set("vpn.list", &serde_json::to_string(&all)?)
     }
@@ -977,7 +977,7 @@ mod tests {
         for (id, name) in [("a1", "Home"), ("b2", "")] { ok(e.answer(Request::VpnProfile { id: id.into(), name: name.into(), text: file(id) })); }
         ok(e.answer(Request::VpnApps { id: "a1".into(), only: false, apps: vec!["c:\\x.exe".into()] }));
         let l = all();
-        assert_eq!((l.len(), l[0].name.as_str(), l[0].only, l[0].apps.len(), l[1].name.as_str(), l[1].only), (2, "Home", false, 1, "b2:51820", false));
+        assert_eq!((l.len(), l[0].name.as_str(), l[0].only, l[0].apps.len(), l[1].name.as_str(), l[1].only), (2, "Home", false, 1, "b2:51820", true));
         ok(e.answer(Request::VpnProfile { id: "a1".into(), name: String::new(), text: String::new() }));
         assert_eq!(all().iter().map(|w| w.id.as_str()).collect::<Vec<_>>(), ["b2"]);
         assert!(matches!(e.answer(Request::VpnProfile { id: "../x".into(), name: String::new(), text: file("x") }), Reply::Error(_)));

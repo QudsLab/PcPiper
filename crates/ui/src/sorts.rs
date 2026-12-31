@@ -4,7 +4,7 @@
 use crate::{scene::*, wall::Some1};
 
 pub const DAILY: u8 = 0; pub const GAME: u8 = 1; pub const WORK: u8 = 2; pub const SYSTEM: u8 = 3; pub const ADVANCED: u8 = 4;
-const NAMES: [&str; 7] = ["Daily", "Games", "Work", "System", "Advanced", "All", "Chosen"];
+const NAMES: [&str; 7] = ["Daily", "Games", "Work", "System", "Advanced", "All", "Selected"];
 pub const ALL: usize = 5; const CHOSEN: usize = 6;
 
 /// Folders where games are.

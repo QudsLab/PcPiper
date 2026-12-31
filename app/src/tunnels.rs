@@ -7,7 +7,7 @@ mod ready;
 use crate::backend;
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet}, sync::{Mutex, MutexGuard}, time::{Duration, Instant}};
-use whoisthere_core::{free, fyre::{self, Fyre}, model::{Guard, Reply, Request, Tunneled}, ovpn, parts, relay::{dial, reaches, Kind, Places, Relay, Route, Trip}, tor::{self, Tor}, win::{fetch, lan, locked_for_me, proxy}, Res};
+use whoisthere_core::{free, fyre::{self, Fyre}, model::{Guard, Reply, Request, Tunneled}, ovpn, parts, relay::{self, dial, reaches, Kind, Places, Relay, Route, Trip}, tor::{self, Tor}, win::{fetch, lan, locked_for_me, proxy}, Res};
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct Profile {
@@ -79,7 +79,7 @@ struct Health { good: bool, ever: bool, fails: u32, since: Instant, next: Instan
 impl Health { fn new() -> Health { let t = Instant::now(); Health { good: false, ever: false, fails: 0, since: t, next: t } } }
 /// The WireGuard tunnel that runs.
 #[derive(Clone)]
-struct Lead { id: String, ip: String, /** Windows sends everything through it. */ whole: bool, only: bool, apps: HashSet<String> }
+struct Lead { id: String, name: String, ip: String, /** Windows sends everything through it. */ whole: bool, only: bool, apps: HashSet<String> }
 const NOTHING: &str = "Connected, but no internet comes through it now.";
 
 #[derive(Default)]
@@ -94,7 +94,7 @@ fn unhex(s: &str) -> Vec<u8> { (0..s.len() / 2).filter_map(|i| u8::from_str_radi
 fn password(p: &Profile) -> Res<String> { if p.secret.is_empty() { return Ok(String::new()); } Ok(String::from_utf8(locked_for_me(&unhex(&p.secret), false).ok_or("Another person or computer locked this password. Type it again.")?)?) }
 
 /// What the collector says about the WireGuard tunnel.
-fn wire() -> Option<Lead> { match backend::ask(&Request::Vpn) { Ok(Reply::Vpn(v)) => { let ip = v.ip; v.all.into_iter().find(|w| w.on).map(|w| Lead { whole: !w.only && w.apps.is_empty(), id: w.id, ip, only: w.only && !w.apps.is_empty(), apps: w.apps.into_iter().collect() }) } _ => None } }
+fn wire() -> Option<Lead> { match backend::ask(&Request::Vpn) { Ok(Reply::Vpn(v)) => { let ip = v.ip; v.all.into_iter().find(|w| w.on).map(|w| Lead { whole: !w.only && w.apps.is_empty(), id: w.id, name: w.name, ip, only: w.only, apps: w.apps.into_iter().collect() }) } _ => None } }
 /// Another VPN on this computer, which often stands in the way.
 fn other(ours: &[String]) -> Option<String> {
     const MARKS: [&str; 10] = ["wireguard tunnel", "wintun", "wiresock", "tap-windows", "data channel offload", "nordlynx", "tailscale", "vpn", "warp", "fortinet"];
@@ -119,22 +119,32 @@ fn key() -> Res<String> {
 /// Programs that carry the connections out: led back here they would go round in circles.
 fn carriers() -> Vec<String> {
     let own = std::env::current_exe().ok();
-    own.into_iter().chain([parts::Id::Tor, parts::Id::Ovpn, parts::Id::Wire].into_iter().filter_map(parts::found)).map(|p| p.to_string_lossy().to_lowercase()).chain([fyre::EXE.to_lowercase()]).collect()
+    own.into_iter().chain([parts::Id::Tor, parts::Id::Ovpn, parts::Id::Wire].into_iter().filter_map(parts::found)).map(|p| p.to_string_lossy().to_lowercase()).chain([fyre::EXE.to_lowercase()]).chain(tor::browsers().into_iter().flat_map(|t| { let own = t.ancestors().nth(3).map(|d| d.join("firefox.exe")); own.into_iter().chain([t]).collect::<Vec<_>>() }).map(|p| p.to_string_lossy().to_lowercase())).collect()
 }
 
-/// Only chosen apps, and some are chosen. Until then all go through: a VPN that is connected and carries nothing helps nobody.
-fn narrow(p: &Profile) -> bool { p.only && !p.apps.is_empty() }
-fn ease(p: &mut Profile) { p.every = true; if p.apps.is_empty() { p.only = false; } }
+/// Which apps take a way: only these, or all but these.
+type Who<'a> = (bool, &'a HashSet<String>);
+const CHOOSE: &str = "Select at least one app for it first.";
+/// An app that takes both ways. Some without a name: all apps do.
+fn both(a: Who, b: Who) -> Option<Option<String>> {
+    let first = |l: &HashSet<String>, out: &HashSet<String>, not: bool| { let mut l: Vec<&String> = l.iter().filter(|x| relay::chosen(out, std::slice::from_ref(*x)) != not).collect(); l.sort(); l.first().map(|x| Some(x.to_string())) };
+    match (a.0, b.0) { (true, true) => first(a.1, b.1, false), (true, false) => first(a.1, b.1, true), (false, true) => first(b.1, a.1, true), (false, false) => Some(None) }
+}
+/// Tor Browser brings its own way. A second one around it is slower, stands out, and often breaks it.
+fn tor_browser(path: &str) -> bool { let p = path.to_lowercase(); p.contains("\\tor browser\\") || p.contains("/tor browser") }
+/// Every profile also takes apps that ignore proxies.
+fn ease(p: &mut Profile) { p.every = true; }
 fn wire_route(w: &Lead) -> Res<Route> { Ok(Route { id: w.id.clone(), kind: Kind::Wire, host: w.ip.clone(), port: 0, user: String::new(), password: String::new(), only: w.only, apps: w.apps.clone(), places: Places::read("")? }) }
 impl All {
     fn load() -> All {
         let mut a = All { system: setting("relay.system").as_deref() != Some("false"), profiles: setting("relay.profiles").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(), ..Default::default() };
-        // Once: a profile without any app did nothing, and whoever connects a VPN means everything.
-        if setting("relay.eased").is_none() { for p in &mut a.profiles { ease(p); } if a.save().is_ok() { let _ = keep("relay.eased", "true".into()); } }
+        // Once: also apps that ignore the proxy setting.
+        if setting("relay.eased").is_none() { for p in &mut a.profiles { ease(p); } if a.save().is_ok() { let _ = keep("relay.eased", "true".into()); } } else if setting("relay.picks").is_none() { for p in a.profiles.iter_mut().filter(|p| p.apps.is_empty()) { p.only = true; } let _ = a.save(); } // an unreleased version had set these to all apps
+        let _ = keep("relay.picks", "true".into()); for p in &mut a.profiles { p.apps.retain(|x| !tor_browser(x)); }
         a
     }
     /// What the collector should hold back. Where ProxiFyre leads an app here, nothing may stand in its way.
-    fn guards(&self) -> Vec<Guard> { self.profiles.iter().filter(|p| p.guard && !p.every && self.on.contains(&p.id)).map(|p| Guard { only: narrow(p), apps: p.apps.iter().cloned().collect(), free: carriers() }).collect() }
+    fn guards(&self) -> Vec<Guard> { self.profiles.iter().filter(|p| p.guard && !p.every && self.on.contains(&p.id)).map(|p| Guard { only: p.only, apps: p.apps.iter().cloned().collect(), free: carriers() }).collect() }
     fn save(&self) -> Res<()> { keep("relay.profiles", serde_json::to_string(&self.profiles)?) }
     fn find(&mut self, id: &str) -> Res<&mut Profile> { self.profiles.iter_mut().find(|p| p.id == id).ok_or_else(|| "This profile is gone.".into()) }
     fn route(&self, p: &Profile) -> Res<Route> {
@@ -144,7 +154,7 @@ impl All {
             Kind::Ovpn => (self.tunnels.get(&p.id).map_or(String::new(), |t| t.ip.clone()), 0),
             _ => (p.host.clone(), p.port),
         };
-        Ok(Route { id: p.id.clone(), kind: p.kind, host, port, user: p.user.clone(), password: password(p)?, only: narrow(p), apps: p.apps.clone(), places: Places::read(&p.places)? })
+        Ok(Route { id: p.id.clone(), kind: p.kind, host, port, user: p.user.clone(), password: password(p)?, only: p.only, apps: p.apps.clone(), places: Places::read(&p.places)? })
     }
     /// Brings the relay, Tor and the setting of Windows in line with what is switched on.
     fn apply(&mut self) -> Res<()> {
@@ -170,7 +180,7 @@ impl All {
     }
     /// Starts, changes or ends ProxiFyre. Its trouble is told, but does not stop the rest.
     fn lead(&mut self, port: u16) {
-        let mut rules: Vec<fyre::Rule> = self.profiles.iter().filter(|p| self.on.contains(&p.id)).map(|p| fyre::Rule { id: &p.id, every: p.every, only: narrow(p), apps: &p.apps }).collect();
+        let mut rules: Vec<fyre::Rule> = self.profiles.iter().filter(|p| self.on.contains(&p.id)).map(|p| fyre::Rule { id: &p.id, every: p.every, only: p.only, apps: &p.apps }).collect();
         if let Some(w) = self.wire.as_ref().filter(|w| !w.whole) { rules.push(fyre::Rule { id: &w.id, every: true, only: w.only, apps: &w.apps }); }
         let want = match key() { Ok(k) => fyre::settings(&rules, port, &k, &carriers()), Err(e) => { self.fyre_error = e.to_string(); return; } };
         if self.fyre.as_ref().is_some_and(|f| f.with == want) { return; }
@@ -186,8 +196,8 @@ impl All {
         self.errors.remove(id); self.health.remove(id);
         let p = self.find(id)?.clone();
         if on {
-            // Everything can only go one way, so the one before it ends.
-            if !narrow(&p) { self.alone(id); }
+            // An app can only go one way.
+            if p.only && p.apps.is_empty() { return Err(CHOOSE.into()); } self.free_for(id, (p.only, &p.apps))?;
             if p.kind == Kind::Tor && !self.tors.contains_key(id) { let t = Tor::start(&backend::data_dir().join("tor").join(id), &p.exit)?; self.tors.insert(id.into(), t); }
             if p.kind == Kind::Ovpn { tunnel(&p, true)?; }
             self.on.insert(id.into()); self.look();
@@ -202,10 +212,13 @@ impl All {
         self.tunnels = new;
         if moved { let _ = self.apply(); }
     }
-    /// Ends the others that take all apps.
-    fn alone(&mut self, but: &str) {
-        let l: Vec<String> = self.profiles.iter().filter(|p| p.id != but && !narrow(p) && self.on.contains(&p.id)).map(|p| p.id.clone()).collect(); for id in l { let _ = self.run(&id, false); }
-        if let Some(w) = self.wire.clone().filter(|w| w.id != but && !w.only) { self.wire = None; self.health.remove(&w.id); let _ = backend::ask(&Request::VpnRun { id: w.id, on: false }); }
+    /// No other way that runs may have one of these apps. None is ended for it: its other apps would go on without it, and nobody would notice.
+    fn free_for(&self, id: &str, who: Who) -> Res<()> {
+        let l = self.profiles.iter().filter(|p| self.on.contains(&p.id)).map(|p| (&p.id, &p.name, (p.only, &p.apps))).chain(self.wire.iter().map(|w| (&w.id, &w.name, (w.only, &w.apps))));
+        if let Some((name, app)) = l.filter(|x| x.0 != id).find_map(|x| both(who, x.2).map(|a| (x.1, a))) {
+            return Err(match app { Some(a) => { let a = a.rsplit(['\\', '/']).next().unwrap_or(&a).to_string(); format!("{a} already goes through {name}. Turn {name} off first, or take {a} out of one of them.") } None => format!("All apps already go through {name}. Turn it off first.") }.into());
+        }
+        Ok(())
     }
     /// As long as something runs, it is checked whether the internet comes through it.
     fn look(&mut self) { if !std::mem::replace(&mut self.looks, true) { std::thread::spawn(looks); } }
@@ -280,17 +293,20 @@ pub fn answer(d: Do) -> Res<serde_json::Value> {
     if let Do::Ready(d) = d { return ready::answer(d, |id| all().as_ref().is_some_and(|a| match id { parts::Id::Wire => a.wire.is_some(), parts::Id::Tor => !a.tors.is_empty(), parts::Id::Fyre => a.fyre.is_some(), _ => a.profiles.iter().any(|p| p.kind == Kind::Ovpn && a.on.contains(&p.id)) })); }
     // Windows takes seconds to make the tunnel; nobody else waits for it.
     if let Do::Wire { id, on } = d {
+        if on { if let Reply::Vpn(v) = backend::ask(&Request::Vpn)? { if let Some(w) = v.all.into_iter().find(|w| w.id == id) { let apps: HashSet<String> = w.apps.into_iter().collect(); if w.only && apps.is_empty() { return Err(CHOOSE.into()); } let mut g = all(); let a = g.get_or_insert_with(All::load); let was = a.wire.take(); let r = a.free_for(&id, (w.only, &apps)); a.wire = was; r?; } } }
         { let mut g = all(); let a = g.get_or_insert_with(All::load); a.errors.remove(&id); if let Some(w) = a.wire.take() { a.health.remove(&w.id); } a.health.remove(&id); let _ = a.apply(); }
         if let Reply::Error(e) = backend::ask(&Request::VpnRun { id: id.clone(), on })? { return Err(e.into()); }
-        let new = wire(); let mut g = all(); let a = g.get_or_insert_with(All::load); a.wire = new; if on { if a.wire.as_ref().is_some_and(|w| !w.only) { a.alone(&id); } a.look(); }
+        let new = wire(); let mut g = all(); let a = g.get_or_insert_with(All::load); a.wire = new; if on { a.look(); }
         a.apply()?; return Ok(serde_json::to_value(a.state())?);
     }
-    if let Do::WireApps { id, only, apps } = d {
+    if let Do::WireApps { id, only, mut apps } = d {
+        apps.retain(|x| !tor_browser(x)); let runs = { let mut g = all(); let a = g.get_or_insert_with(All::load); let runs = a.wire.as_ref().is_some_and(|w| w.id == id); if runs { a.free_for(&id, (only, &apps.iter().cloned().collect()))?; } runs };
+        if runs && only && apps.is_empty() { answer(Do::Wire { id: id.clone(), on: false })?; } // nobody uses it any more
         // Then the tunnel is made anew.
         { let mut g = all(); let a = g.get_or_insert_with(All::load); if a.wire.as_ref().is_some_and(|w| w.id == id && w.whole != (!only && apps.is_empty())) { a.wire = None; } }
         let was = all().as_ref().is_some_and(|a| a.health.contains_key(&id));
         if let Reply::Error(e) = backend::ask(&Request::VpnApps { id: id.clone(), only, apps })? { return Err(e.into()); }
-        let new = wire(); let mut g = all(); let a = g.get_or_insert_with(All::load); if was || a.wire.is_some() { a.health.remove(&id); a.wire = new; if a.wire.as_ref().is_some_and(|w| !w.only) { a.alone(&id); } a.look(); a.apply()?; }
+        let new = wire(); let mut g = all(); let a = g.get_or_insert_with(All::load); if was || a.wire.is_some() { a.health.remove(&id); a.wire = new; a.look(); a.apply()?; }
         return Ok(serde_json::to_value(a.state())?);
     }
     if let Do::Exits = d { return Ok(serde_json::to_value(tor::exits(&backend::data_dir().join("tor")))?); }
@@ -330,14 +346,17 @@ pub fn answer(d: Do) -> Res<serde_json::Value> {
             let old = a.profiles.iter().find(|p| p.id == id).cloned();
             let places = places.or(old.as_ref().map(|o| o.places.clone())).unwrap_or_default().trim().to_string(); Places::read(&places)?;
             let secret = match password { None => old.as_ref().map_or(String::new(), |o| o.secret.clone()), Some(p) if p.is_empty() => String::new(), Some(p) => hex(&locked_for_me(p.as_bytes(), true).ok_or("Windows could not lock the password.")?) };
-            let p = Profile { id: id.clone(), name, kind, host, port, user, secret, exit, only: old.as_ref().is_some_and(|o| o.only), every: old.as_ref().is_none_or(|o| o.every), guard: old.as_ref().is_some_and(|o| o.guard), places, apps: old.map_or_else(HashSet::new, |o| o.apps) };
+            let p = Profile { id: id.clone(), name, kind, host, port, user, secret, exit, only: old.as_ref().is_none_or(|o| o.only), every: old.as_ref().is_none_or(|o| o.every), guard: old.as_ref().is_some_and(|o| o.guard), places, apps: old.map_or_else(HashSet::new, |o| o.apps) };
             // Another server in the same profile: the tunnel to the one before ends first.
             let was = a.on.contains(&id); if was && a.profiles.iter().any(|o| o.id == id && o.kind == Kind::Ovpn && (o.kind != p.kind || o.host != p.host)) { a.run(&id, false)?; }
             match a.profiles.iter_mut().find(|p| p.id == id) { Some(o) => *o = p, None => a.profiles.push(p) }
             a.save()?;
             if was { a.tors.remove(&id); a.run(&id, true)?; }
         }
-        Do::Apps { id, only, apps } => { let p = a.find(&id)?; (p.only, p.apps) = (only, apps); let all = !narrow(p); a.save()?; if a.on.contains(&id) { if all { a.alone(&id); } a.apply()?; } }
+        Do::Apps { id, only, mut apps } => {
+            apps.retain(|x| !tor_browser(x)); let on = a.on.contains(&id); if on { a.free_for(&id, (only, &apps))?; }
+            let none = only && apps.is_empty(); let p = a.find(&id)?; (p.only, p.apps) = (only, apps); a.save()?; if on { if none { a.run(&id, false)?; } else { a.apply()?; } } // without an app nobody uses it any more
+        }
         Do::Remove { id } => { a.run(&id, false)?; a.profiles.retain(|p| p.id != id); a.save()?; let _ = keep(&file_key(&id), String::new()); let _ = std::fs::remove_dir_all(backend::data_dir().join("tor").join(&id)); }
         Do::Run { id, on } => a.run(&id, on)?,
         Do::System { on } => { a.system = on; keep("relay.system", on.to_string())?; a.apply()?; }
@@ -360,6 +379,13 @@ pub fn close() { if let Some(mut a) = all().take() { a.fyre = None; a.give_back(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn one_app_has_one_way() {
+        let l = |l: &[&str]| l.iter().map(|a| a.to_string()).collect::<HashSet<_>>(); let (a, b, ab, none) = (l(&["c:\\a.exe"]), l(&["c:\\b.exe"]), l(&["c:\\a.exe", "c:\\b.exe"]), l(&[])); let yes = Some(Some("c:\\a.exe".to_string()));
+        assert_eq!((both((true, &a), (true, &b)), both((true, &a), (true, &ab)), both((true, &none), (true, &ab))), (None, yes.clone(), None));
+        assert_eq!((both((true, &a), (false, &none)), both((false, &b), (true, &a)), both((true, &a), (false, &ab)), both((false, &a), (false, &b))), (yes.clone(), yes, None, Some(None)));
+        assert!(tor_browser("C:\\Users\\x\\Desktop\\Tor Browser\\Browser\\firefox.exe") && !tor_browser("c:\\program files\\mozilla firefox\\firefox.exe"));
+    }
     /// A server that takes connections and brings nothing is said to be broken and turned off; one that works is connected. The proxy setting of Windows is left alone.
     #[test]
     #[ignore = "asks the internet"]
@@ -369,10 +395,11 @@ mod tests {
         let before = proxy::read(); answer(Do::System { on: false }).unwrap();
         let save = |id: &str, kind, host: &str, port| { answer(Do::Save { id: id.into(), name: String::new(), kind, host: host.into(), port, user: String::new(), password: None, exit: String::new(), file: None, places: None }).unwrap(); };
         let line = |id: &str| { let v = answer(Do::State).unwrap(); v["all"].as_array().unwrap().iter().find(|l| l["id"] == id).unwrap().clone() };
-        save("dead", Kind::Socks, "127.0.0.1", port); let v = answer(Do::Run { id: "dead".into(), on: true }).unwrap(); let l = &v["all"][0]; assert_eq!((&l["only"], &l["every"], l["percent"].as_u64()), (&false.into(), &true.into(), Some(95)), "{l}");
+        save("dead", Kind::Socks, "127.0.0.1", port); let pick = |id: &str, apps: &[&str]| answer(Do::Apps { id: id.into(), only: true, apps: apps.iter().map(|a| a.to_string()).collect() }).unwrap();
+        assert!(answer(Do::Run { id: "dead".into(), on: true }).unwrap_err().to_string().contains("Select at least one app")); pick("dead", &[r"c:\a\one.exe"]); let v = answer(Do::Run { id: "dead".into(), on: true }).unwrap(); let l = &v["all"][0]; assert_eq!((&l["only"], &l["every"], l["percent"].as_u64()), (&true.into(), &true.into(), Some(95)), "{l}");
         let t = Instant::now(); while line("dead")["on"] == true { assert!(line("dead")["percent"].as_u64() < Some(100) && t.elapsed().as_secs() < 60); std::thread::sleep(Duration::from_millis(300)); }
         std::thread::sleep(Duration::from_secs(2)); println!("after {:?}: {}", t.elapsed(), line("dead")["error"]); assert!(line("dead")["error"].as_str().unwrap().contains("turned off"));
-        let cards: Vec<_> = lan::cards().into_iter().filter(|c| c.2.is_some()).collect(); let mut good = 0; for (i, c) in cards.iter().enumerate() { let id = format!("card{i}"); save(&id, Kind::Card, &c.0, 0); answer(Do::Run { id: id.clone(), on: true }).unwrap(); let t = Instant::now(); while line(&id)["percent"] == 95 && t.elapsed().as_secs() < 5 { std::thread::sleep(Duration::from_millis(200)); } good += (line(&id)["percent"] == 100) as u8; if i > 0 { assert_eq!(line(&format!("card{}", i - 1))["on"], false, "one for everything"); } }
+        let cards: Vec<_> = lan::cards().into_iter().filter(|c| c.2.is_some()).collect(); let mut good = 0; for (i, c) in cards.iter().enumerate() { let id = format!("card{i}"); save(&id, Kind::Card, &c.0, 0); pick(&id, &[r"c:\a\one.exe"]); if i > 0 { let e = answer(Do::Run { id: id.clone(), on: true }).unwrap_err().to_string(); assert!(e.contains("one.exe already goes through"), "{e}"); answer(Do::Run { id: format!("card{}", i - 1), on: false }).unwrap(); } answer(Do::Run { id: id.clone(), on: true }).unwrap(); let t = Instant::now(); while line(&id)["percent"] == 95 && t.elapsed().as_secs() < 5 { std::thread::sleep(Duration::from_millis(200)); } good += (line(&id)["percent"] == 100) as u8; }
         assert!(good > 0); close(); assert_eq!(format!("{before:?}"), format!("{:?}", proxy::read()));
     }
     /// As a person does it: there is no proxy in the list, one press, and the internet has to come through. Three times.
@@ -384,11 +411,11 @@ mod tests {
         for n in 0..3 {
             let t = Instant::now(); let v = match answer(Do::Pick { land: None, any: true, kind: None, not: had.clone(), first: None }) { Ok(v) => v, Err(e) => { println!("none after {:?}: {e}", t.elapsed()); continue; } }; let found = t.elapsed();
             let (host, id) = (v["host"].as_str().unwrap().to_string(), format!("p{n}")); had.push(host.clone());
-            answer(Do::Save { id: id.clone(), name: "Free server".into(), kind: serde_json::from_value(v["kind"].clone()).unwrap(), host, port: v["port"].as_u64().unwrap() as u16, user: String::new(), password: None, exit: String::new(), file: None, places: None }).unwrap(); answer(Do::Run { id: id.clone(), on: true }).unwrap();
+            answer(Do::Save { id: id.clone(), name: "Free server".into(), kind: serde_json::from_value(v["kind"].clone()).unwrap(), host, port: v["port"].as_u64().unwrap() as u16, user: String::new(), password: None, exit: String::new(), file: None, places: None }).unwrap(); answer(Do::Apps { id: id.clone(), only: false, apps: HashSet::new() }).unwrap(); answer(Do::Run { id: id.clone(), on: true }).unwrap();
             let line = || answer(Do::State).unwrap()["all"].as_array().unwrap().iter().find(|l| l["id"] == id.as_str()).unwrap().clone(); while line()["percent"] == 95 && t.elapsed().as_secs() < 90 { std::thread::sleep(Duration::from_millis(200)); }
             let l = line(); println!("{} {} found after {found:?}, {}% after {:?} {}", v["kind"], v["country"], l["percent"], t.elapsed(), l["error"]); good += (l["percent"] == 100) as u8;
-            // What a program that follows the proxy setting sees, with "only chosen apps" and none chosen.
-            answer(Do::Apps { id: id.clone(), only: true, apps: HashSet::new() }).unwrap(); let port = answer(Do::State).unwrap()["port"].to_string(); let o = std::process::Command::new("curl").args(["-s", "-m", "20", "-x", &format!("http://127.0.0.1:{port}"), "https://www.cloudflare.com/cdn-cgi/trace"]).output().unwrap(); println!("seen from outside: {:?}", String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("loc="))); answer(Do::Run { id, on: false }).unwrap();
+            // What the only selected app sees, and what another one sees.
+            let port = answer(Do::State).unwrap()["port"].to_string(); let curl = r"C:\Windows\System32\curl.exe"; for app in [curl.to_lowercase(), r"c:\a\one.exe".into()] { answer(Do::Apps { id: id.clone(), only: true, apps: HashSet::from([app.clone()]) }).unwrap(); let o = std::process::Command::new(curl).args(["-s", "-m", "20", "-x", &format!("http://127.0.0.1:{port}"), "https://www.cloudflare.com/cdn-cgi/trace"]).output().unwrap(); println!("{app} selected, curl is seen in {:?}", String::from_utf8_lossy(&o.stdout).lines().find(|l| l.starts_with("loc="))); } answer(Do::Run { id, on: false }).unwrap();
         }
         close(); assert!(good >= 2, "{good} of 3");
     }
@@ -396,7 +423,7 @@ mod tests {
     #[ignore = "asks the Tor network"]
     fn tor_brings_the_internet() {
         assert!(std::env::var_os("PCPIPER_DATA").is_some()); answer(Do::System { on: false }).unwrap(); let t = Instant::now();
-        answer(Do::Save { id: "tor".into(), name: "Tor".into(), kind: Kind::Tor, host: String::new(), port: 0, user: String::new(), password: None, exit: String::new(), file: None, places: None }).unwrap(); answer(Do::Run { id: "tor".into(), on: true }).unwrap();
+        answer(Do::Save { id: "tor".into(), name: "Tor".into(), kind: Kind::Tor, host: String::new(), port: 0, user: String::new(), password: None, exit: String::new(), file: None, places: None }).unwrap(); answer(Do::Apps { id: "tor".into(), only: false, apps: HashSet::new() }).unwrap(); answer(Do::Run { id: "tor".into(), on: true }).unwrap();
         let line = || answer(Do::State).unwrap()["all"][0].clone(); while line()["percent"].as_u64() < Some(100) && line()["on"] == true && t.elapsed().as_secs() < 100 { std::thread::sleep(Duration::from_millis(500)); }
         let l = line(); println!("Tor: {}% after {:?} {} {}", l["percent"], t.elapsed(), l["says"], l["error"]); let ok = l["percent"] == 100; close(); assert!(ok);
     }
