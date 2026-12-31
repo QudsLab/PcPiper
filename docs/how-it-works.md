@@ -51,7 +51,7 @@ No tunnel opens by itself, and all of them close with PcPiper, also when it is e
 
 ## Free servers
 
-Only with an account. The list comes from the PcPiper website, already tested, 500 servers at a time until all that your account has are here: when you sign in, and again every half hour while the VPN page is open. The times beside the servers were measured by the website. When the website has none and you press "Search public lists" or "Look again", the program reads public lists itself and tries up to 600 addresses, 16 at a time, until 24 work. The log shows these connections under the name "Free servers". A server is offered only when it leaves encrypted connections alone. Whoever runs it still sees which sites you visit and everything that is not encrypted.
+Only with an account. The list comes from the PcPiper website, already tested, one part after the other until all that your account has are here: when you sign in, and again every half hour while the VPN page is open. The times beside the servers were measured by the website. When the website has none and you press "Search public lists" or "Look again", the program reads public lists itself and tries up to 600 addresses, 16 at a time, until 24 work. The log shows these connections under the name "Free servers". A server is offered only when it leaves encrypted connections alone. Whoever runs it still sees which sites you visit and everything that is not encrypted.
 
 ## Packets
 
