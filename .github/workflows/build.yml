@@ -13,11 +13,11 @@ jobs:
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: {save-if: "${{ github.ref == 'refs/heads/main' }}"}
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             target/files.json
@@ -43,7 +43,7 @@ jobs:
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: {save-if: "${{ github.ref == 'refs/heads/main' }}"}
       - run: cargo test --locked -p whoisthere-core -- --ignored --nocapture installs_for_real
@@ -57,11 +57,11 @@ jobs:
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: {save-if: "${{ github.ref == 'refs/heads/main' }}"}
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             target/files.json
@@ -87,13 +87,13 @@ jobs:
           Start-Process curl.exe '-s', '--limit-rate', '300k', '-o', 'NUL', 'https://speed.cloudflare.com/__down?bytes=40000000' -WindowStyle Hidden
           $p = Start-Process $exe 'tour', "$PWD\tour" -Wait -PassThru; if ($p.ExitCode -ne 0) { throw "It ended with $($p.ExitCode)" }
           python tools/check_tour.py tour; if ($LASTEXITCODE -ne 0) { throw 'Something was not right' }
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: {name: "tour-windows-${{ matrix.chip }}", path: tour}
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: {subject-path: output/*.exe}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: "package-windows-${{ matrix.chip }}", path: output/*.exe}
 
   linux:
@@ -103,11 +103,11 @@ jobs:
     runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: {save-if: "${{ github.ref == 'refs/heads/main' }}"}
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             target/files.json
@@ -133,13 +133,13 @@ jobs:
           pcpiper remote status | grep -q 'is off'; pcpiper remote show | grep -q '"processor"'; if pcpiper remote on; then exit 1; fi
           pcpiper --version; desktop-file-validate /usr/share/applications/pcpiper.desktop || true
           sudo apt-get remove -y pcpiper; test ! -e /usr/bin/pcpiper
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: {name: "tour-linux-${{ matrix.chip }}", path: tour}
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: {subject-path: "output/*.deb\noutput/*.rpm"}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: "package-linux-${{ matrix.chip }}", path: "output/*.deb\noutput/*.rpm"}
 
   # The packages on other Linux systems than the one they were built on.
@@ -149,8 +149,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: {name: package-linux-x64, path: package}
       - run: |
           cat > run.sh <<'S'
@@ -175,11 +175,11 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with: {save-if: "${{ github.ref == 'refs/heads/main' }}"}
       # That one keeps what others wrote. This one keeps our own parts, and only what changed since is built again.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             target/files.json
@@ -215,15 +215,15 @@ jobs:
           test "$(lipo -archs /Applications/PcPiper.app/Contents/MacOS/PcPiper)" = x86_64; codesign --verify --strict /Applications/PcPiper.app
           curl -s --limit-rate 300k -o /dev/null 'https://speed.cloudflare.com/__down?bytes=40000000' &
           arch -x86_64 /Applications/PcPiper.app/Contents/MacOS/PcPiper tour "$PWD/tour"; python3 tools/check_tour.py tour; mv tour tour-x64
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: {name: tour-macos, path: tour*}
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: {subject-path: output/*.dmg}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: package-macos-arm64, path: output/*-arm64.dmg}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: {name: package-macos-x64, path: output/*-x64.dmg}
       - if: always()
         run: cargo test --locked --no-fail-fast -p whoisthere-core -p whoisthere-model -p pcpiper-native -p pcpiper-ui -- --test-threads=1 --nocapture
